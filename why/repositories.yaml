@@ -2,7 +2,9 @@ repository:
   alias: ledger
   source: github:please-behave/ledger
 linked:
-  - alias: why
-    source: github:please-behave/why
   - alias: cli
     source: github:please-behave/cli
+  - alias: why
+    source: github:please-behave/why
+  - alias: why-spec
+    source: github:why-first/why

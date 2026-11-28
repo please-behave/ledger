@@ -1,6 +1,6 @@
 # Components
 
-A component is a cohesive part of the compiled product with one responsibility. Every file below `src` and every file the sources embed at compile time, such as contract schemas and migrations, belongs to exactly one component. The [Why standard](https://github.com/please-behave/why/tree/main/standard) defines the structure.
+A component is a cohesive part of the compiled product with one responsibility. Every file below `src` and every file the sources embed at compile time, such as contract schemas and migrations, belongs to exactly one component. The [Why specification](https://github.com/why-first/why/tree/main/spec) defines the structure.
 
 - **One responsibility.** The name states what the component is responsible for. Split a component when its scope needs "and" between unrelated matters.
 - **Files, exactly.** `files` lists every file by its path from the repository root, without wildcards or directories.
