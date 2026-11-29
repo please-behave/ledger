@@ -1,10 +1,10 @@
 # Attestation
 
-Producer: the ledger. Consumer: the cockpit. All paths of this API start with `/v0/`; the compatibility version is in [api.yaml](api.yaml). [attestation.schema.json](attestation.schema.json) defines the structure of the response.
+Producer: the ledger. Consumer: the cockpit. All paths of this API start with `/v1/`; the compatibility version is in [api.yaml](api.yaml). [attestation.schema.json](attestation.schema.json) defines the structure of the response.
 
 ## Read
 
-`GET /v0/attestations/{id}` carries the attestation's identifier in the path.
+`GET /v1/attestations/{id}` carries the attestation's identifier in the path.
 
 | Status | Meaning |
 | --- | --- |

@@ -3,7 +3,7 @@
 Producer: the ledger. Consumer: the cockpit. The compatibility version is in
 [api.yaml](api.yaml). [rule.schema.json](rule.schema.json) defines the response.
 
-`GET /v0/rules/detail` takes the three required query parameters `source`,
+`GET /v1/rules/detail` takes the three required query parameters `source`,
 `path` and `id`. URL-encode each value as a query parameter so characters
 such as slashes, ampersands and plus signs survive transport. The identity
 fields follow the [registration contract](../ingest/rule-registration.md).
@@ -37,6 +37,6 @@ them as untrusted data and escape them for the display context.
 
 The read changes nothing.
 
-The `owner` and `rule_sets` fields are additive changes to the `v0` response.
+The `owner` and `rule_sets` fields are optional additions; consumers that ignore additional response fields remain compatible.
 Consumers that ignore additional response fields can continue reading the
 same version.

@@ -1,6 +1,6 @@
 # Release detail
 
-`GET /v0/releases/detail?repository=<repository>&version=<version>` takes
+`GET /v1/releases/detail?repository=<repository>&version=<version>` takes
 the URL-encoded repository and opaque version. Both are matched as stored
 and have the same constraints as the [release fact](../ingest/release-fact.md).
 The compatibility version is in [api.yaml](api.yaml), and the

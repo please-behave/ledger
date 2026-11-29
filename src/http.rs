@@ -34,25 +34,25 @@ pub fn router(pool: PgPool) -> Router {
 
 pub fn router_with_overview_config(pool: PgPool, config: OverviewConfig) -> Router {
     Router::new()
-        .route("/v0/attestations", get(history))
-        .route("/v0/attestations/latest", get(latest))
-        .route("/v0/attestations/{id}", get(read))
-        .route("/v0/repositories/commit-evidence", get(commit_evidence))
+        .route("/v1/attestations", get(history))
+        .route("/v1/attestations/latest", get(latest))
+        .route("/v1/attestations/{id}", get(read))
+        .route("/v1/repositories/commit-evidence", get(commit_evidence))
         .route(
-            "/v0/repositories/overview",
+            "/v1/repositories/overview",
             get(repository_overview).layer(Extension(config)),
         )
-        .route("/v0/releases", get(release_history))
-        .route("/v0/releases/latest", get(latest_releases))
-        .route("/v0/releases/detail", get(release_detail))
-        .route("/v0/deployments", get(deployments))
-        .route("/v0/rules", get(rules))
-        .route("/v0/rules/detail", get(rule_detail))
-        .route("/v0/rule-sets", get(rule_sets))
-        .route("/v0/rule-sets/detail", get(rule_set_detail))
-        .route("/v0/rule-sets/compliance", get(rule_set_compliance))
+        .route("/v1/releases", get(release_history))
+        .route("/v1/releases/latest", get(latest_releases))
+        .route("/v1/releases/detail", get(release_detail))
+        .route("/v1/deployments", get(deployments))
+        .route("/v1/rules", get(rules))
+        .route("/v1/rules/detail", get(rule_detail))
+        .route("/v1/rule-sets", get(rule_sets))
+        .route("/v1/rule-sets/detail", get(rule_set_detail))
+        .route("/v1/rule-sets/compliance", get(rule_set_compliance))
         .route(
-            "/v0/repositories/completed-rule-sets",
+            "/v1/repositories/completed-rule-sets",
             get(completed_rule_sets),
         )
         .route_layer(middleware::from_fn(log_read_request))

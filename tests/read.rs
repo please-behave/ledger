@@ -45,16 +45,16 @@ async fn read_json(address: SocketAddr, path: String) -> (u16, Value) {
 }
 
 async fn latest(address: SocketAddr) -> Vec<Value> {
-    let (status, body) = read_json(address, "/v0/attestations/latest".to_string()).await;
+    let (status, body) = read_json(address, "/v1/attestations/latest".to_string()).await;
     assert_eq!(status, 200);
     body.as_array().expect("an array").clone()
 }
 
 const SET_SOURCE: &str = "github.com/example/sets";
 const SET_COMPLIANCE: &str =
-    "/v0/rule-sets/compliance?source=github.com%2Fexample%2Fsets&path=.&id=baseline";
-const COMPLETED_SETS: &str = "/v0/repositories/completed-rule-sets";
-const COMMIT_EVIDENCE: &str = "/v0/repositories/commit-evidence";
+    "/v1/rule-sets/compliance?source=github.com%2Fexample%2Fsets&path=.&id=baseline";
+const COMPLETED_SETS: &str = "/v1/repositories/completed-rule-sets";
+const COMMIT_EVIDENCE: &str = "/v1/repositories/commit-evidence";
 
 async fn commit_evidence(address: SocketAddr, repository: &str, commit: &str) -> Value {
     let (status, body) = read_json(
@@ -80,7 +80,7 @@ async fn record_release(address: SocketAddr, repository: &str, version: &str, co
     assert_eq!(status, 201, "{receipt}");
 }
 
-const DEPLOYMENTS: &str = "/v0/deployments";
+const DEPLOYMENTS: &str = "/v1/deployments";
 
 async fn register_target(address: SocketAddr, sender: &str, target: &str) {
     let request = json!({"sender": sender, "targets": [{"name": target}]}).to_string();
@@ -306,10 +306,10 @@ async fn rule_set_compliance_uses_only_the_newest_check_evidence() {
         )
         .await;
         let (_, releases) =
-            read_json(address, format!("/v0/releases?repository={repository}")).await;
+            read_json(address, format!("/v1/releases?repository={repository}")).await;
         let (_, release) = read_json(
             address,
-            format!("/v0/releases/detail?repository={repository}&version=v1"),
+            format!("/v1/releases/detail?repository={repository}&version=v1"),
         )
         .await;
         assert_eq!(
@@ -448,9 +448,9 @@ async fn release_reads_page_by_receipt_and_show_late_evidence() {
     let address = start_service(pool.clone()).await;
     let newest_commit = commit('1');
     let repository = "github.com/example/project";
-    let history = "/v0/releases?repository=github.com%2Fexample%2Fproject";
-    let latest = "/v0/releases/latest";
-    let detail = "/v0/releases/detail?repository=github.com%2Fexample%2Fproject&version=v1%2F%2B";
+    let history = "/v1/releases?repository=github.com%2Fexample%2Fproject";
+    let latest = "/v1/releases/latest";
+    let detail = "/v1/releases/detail?repository=github.com%2Fexample%2Fproject&version=v1%2F%2B";
     let cursor = "%7B%22repository%22%3A%22github.com%2Fexample%2Fproject%22%2C%22version%22%3A%22v1%2F%2B%22%7D";
 
     record_release(address, repository, "v99", COMMIT).await;
@@ -480,7 +480,7 @@ async fn release_reads_page_by_receipt_and_show_late_evidence() {
     assert_eq!(
         read(
             address,
-            "/v0/releases/detail?repository=another&version=unknown"
+            "/v1/releases/detail?repository=another&version=unknown"
         )
         .await
         .0,
@@ -543,20 +543,20 @@ async fn release_reads_page_by_receipt_and_show_late_evidence() {
     }
 
     assert_eq!(
-        read_json(address, "/v0/releases?repository=missing".into()).await,
+        read_json(address, "/v1/releases?repository=missing".into()).await,
         (200, json!([]))
     );
     for path in [
-        "/v0/releases".into(),
+        "/v1/releases".into(),
         format!("{history}&limit=0"),
         format!("{history}&limit=201"),
         format!("{history}&limit=1&limit=2"),
         format!("{latest}?repository=another"),
         format!("{latest}?before=invalid"),
         format!("{latest}?before={}", cursor.replace("v1%2F%2B", "unknown")),
-        format!("/v0/releases?repository=another&before={cursor}"),
-        "/v0/releases/detail?repository=another&version=%00".into(),
-        "/v0/releases/detail?repository=another&version=v2&extra=1".into(),
+        format!("/v1/releases?repository=another&before={cursor}"),
+        "/v1/releases/detail?repository=another&version=%00".into(),
+        "/v1/releases/detail?repository=another&version=v2&extra=1".into(),
     ] {
         assert_eq!(read_json(address, path.clone()).await.0, 400, "{path}");
     }
@@ -796,7 +796,7 @@ async fn counts_and_results_follow_the_stored_attestation() {
     let id = ingest(address, envelope("r", &["ci"], COMMIT, &statuses)).await;
 
     let summaries = latest(address).await;
-    let (status, attestation) = read_json(address, format!("/v0/attestations/{id}")).await;
+    let (status, attestation) = read_json(address, format!("/v1/attestations/{id}")).await;
 
     assert_eq!(summaries[0]["warn_count"], 3);
     assert_eq!(summaries[0]["not_run_count"], 2);
@@ -880,7 +880,7 @@ async fn attestation_detail_returns_the_stored_rule_set_bindings() {
 
     for (report, expected) in [(bound, enriched), (unbound, json!([]))] {
         let id = ingest(address, report).await;
-        let (status, attestation) = read_json(address, format!("/v0/attestations/{id}")).await;
+        let (status, attestation) = read_json(address, format!("/v1/attestations/{id}")).await;
         assert_eq!(status, 200);
         assert_eq!(attestation["rule_sets"], expected);
         validator.validate(&attestation).unwrap();
@@ -909,7 +909,7 @@ async fn results_return_the_stored_rule_identity_when_present() {
     report["attestation"]["results"][1]["rule"] = identity.clone();
     let id = ingest(address, report).await;
 
-    let (status, attestation) = read_json(address, format!("/v0/attestations/{id}")).await;
+    let (status, attestation) = read_json(address, format!("/v1/attestations/{id}")).await;
 
     assert_eq!(status, 200);
     let results = attestation["results"].as_array().expect("results");
@@ -966,7 +966,7 @@ async fn verification_reflects_a_registration_that_arrives_after_ingest() {
     });
     let id = ingest(address, report).await;
 
-    let (status, mut before) = read_json(address, format!("/v0/attestations/{id}")).await;
+    let (status, mut before) = read_json(address, format!("/v1/attestations/{id}")).await;
     assert_eq!(status, 200);
     let unregistered = json!({"status": "unverified", "reason": "unregistered"});
     for result in before["results"].as_array().unwrap() {
@@ -991,7 +991,7 @@ async fn verification_reflects_a_registration_that_arrives_after_ingest() {
         ])
     );
 
-    let (status, after) = read_json(address, format!("/v0/attestations/{id}")).await;
+    let (status, after) = read_json(address, format!("/v1/attestations/{id}")).await;
     assert_eq!(status, 200);
     before["results"][0]["verification"] = json!({"status": "verified"});
     before["results"][0]["name"] = named["name"].clone();
@@ -1020,7 +1020,7 @@ async fn an_attestation_without_results_has_zero_counts() {
     let id = ingest(address, envelope("r", &["ci"], COMMIT, &[])).await;
 
     let summaries = latest(address).await;
-    let (status, attestation) = read_json(address, format!("/v0/attestations/{id}")).await;
+    let (status, attestation) = read_json(address, format!("/v1/attestations/{id}")).await;
 
     assert_eq!(summaries[0]["warn_count"], 0);
     assert_eq!(summaries[0]["not_run_count"], 0);
@@ -1039,10 +1039,10 @@ async fn unknown_and_malformed_identifiers_are_told_apart() {
 
     let (unknown, _) = read(
         address,
-        "/v0/attestations/0190a8c2-0000-7000-8000-000000000000",
+        "/v1/attestations/0190a8c2-0000-7000-8000-000000000000",
     )
     .await;
-    let (malformed, _) = read(address, "/v0/attestations/not-a-uuid").await;
+    let (malformed, _) = read(address, "/v1/attestations/not-a-uuid").await;
 
     assert_eq!(unknown, 404);
     assert_eq!(malformed, 400);
@@ -1072,10 +1072,10 @@ async fn reading_changes_nothing() {
     let before = snapshot().await;
 
     latest(address).await;
-    read_json(address, format!("/v0/attestations/{id}")).await;
-    read(address, "/v0/attestations/not-a-uuid").await;
-    read_json(address, "/v0/attestations".to_string()).await;
-    read(address, "/v0/attestations?limit=0").await;
+    read_json(address, format!("/v1/attestations/{id}")).await;
+    read(address, "/v1/attestations/not-a-uuid").await;
+    read_json(address, "/v1/attestations".to_string()).await;
+    read(address, "/v1/attestations?limit=0").await;
 
     assert_eq!(snapshot().await, before);
 }
@@ -1103,7 +1103,7 @@ async fn insert_sequential(pool: &PgPool, count: i64) {
 }
 
 async fn history_ids(address: SocketAddr, query: &str) -> Vec<String> {
-    let (status, body) = read_json(address, format!("/v0/attestations{query}")).await;
+    let (status, body) = read_json(address, format!("/v1/attestations{query}")).await;
     assert_eq!(status, 200);
     body.as_array()
         .expect("an array")
@@ -1133,7 +1133,7 @@ async fn history_returns_the_summaries_of_the_latest_read() {
     let address = start_service(migrated_pool(&postgres).await).await;
     ingest(address, envelope("r", &["ci"], COMMIT, &["WARN", "PASS"])).await;
 
-    let (_, history) = read_json(address, "/v0/attestations".to_string()).await;
+    let (_, history) = read_json(address, "/v1/attestations".to_string()).await;
 
     assert_eq!(history, Value::Array(latest(address).await));
 }
@@ -1265,7 +1265,7 @@ async fn history_rejects_invalid_paging_parameters() {
         "?repository=github.com%2Fowner%2Fproject%00",
         "?offset=1",
     ] {
-        let path = format!("/v0/attestations{query}");
+        let path = format!("/v1/attestations{query}");
         let (status, _) = tokio::task::spawn_blocking(move || get(address, &path))
             .await
             .expect("the request finishes");
@@ -1273,7 +1273,7 @@ async fn history_rejects_invalid_paging_parameters() {
     }
 }
 
-const OVERVIEW: &str = "/v0/repositories/overview";
+const OVERVIEW: &str = "/v1/repositories/overview";
 
 async fn overview(address: SocketAddr) -> Value {
     let (status, body) = read(address, OVERVIEW).await;

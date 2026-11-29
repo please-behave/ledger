@@ -1,6 +1,6 @@
 # Latest releases
 
-`GET /v0/releases/latest` returns the newest recorded release of every
+`GET /v1/releases/latest` returns the newest recorded release of every
 repository that has a release. The ledger selects each repository's release
 by greatest receipt time, breaking ties by descending version text. It then
 applies the ordering and paging of the [release history](releases.md).

@@ -1,6 +1,6 @@
 # Repository overview
 
-`GET /v0/repositories/overview` returns `200` with a heartbeat summary
+`GET /v1/repositories/overview` returns `200` with a heartbeat summary
 and all repository entries from one read. The compatibility version
 is in [api.yaml](api.yaml) and the
 [response schema](repository-overview.schema.json) defines the shape.

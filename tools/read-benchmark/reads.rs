@@ -14,39 +14,39 @@ pub async fn cases(router: &Router, attestation: &Attestation) -> Result<Vec<Str
     let rule = [("source", RULES), ("path", "checks"), ("id", "check-0")];
     let set = [("source", RULES), ("path", "sets"), ("id", "set-0")];
     let mut reads = vec![
-        "/v0/attestations/latest".to_owned(),
-        format!("/v0/attestations/{}", attestation.id),
-        "/v0/repositories/overview".to_owned(),
+        "/v1/attestations/latest".to_owned(),
+        format!("/v1/attestations/{}", attestation.id),
+        "/v1/repositories/overview".to_owned(),
         uri(
-            "/v0/repositories/commit-evidence",
+            "/v1/repositories/commit-evidence",
             scope
                 .into_iter()
                 .chain([("commit", attestation.commit.as_str())]),
         ),
         uri(
-            "/v0/releases/detail",
+            "/v1/releases/detail",
             scope
                 .into_iter()
                 .chain([("version", attestation.version.as_str())]),
         ),
-        uri("/v0/rules/detail", rule),
-        uri("/v0/rule-sets/detail", set),
-        uri("/v0/rule-sets/compliance", set),
-        "/v0/repositories/completed-rule-sets".to_owned(),
+        uri("/v1/rules/detail", rule),
+        uri("/v1/rule-sets/detail", set),
+        uri("/v1/rule-sets/compliance", set),
+        "/v1/repositories/completed-rule-sets".to_owned(),
     ];
 
     for (path, filter, limit, cursor) in [
-        ("/v0/attestations", &[][..], 10, Cursor::Id),
-        ("/v0/attestations", &[], 100, Cursor::Id),
-        ("/v0/attestations", &scope, 100, Cursor::Id),
-        ("/v0/releases/latest", &[], 10, Cursor::Release),
-        ("/v0/releases/latest", &[], 100, Cursor::Release),
-        ("/v0/releases", &scope, 100, Cursor::Release),
-        ("/v0/deployments", &[], 10, Cursor::Id),
-        ("/v0/deployments", &[], 100, Cursor::Id),
-        ("/v0/deployments", &scope, 100, Cursor::Id),
-        ("/v0/rules", &[], 100, Cursor::Registry),
-        ("/v0/rule-sets", &[], 100, Cursor::Registry),
+        ("/v1/attestations", &[][..], 10, Cursor::Id),
+        ("/v1/attestations", &[], 100, Cursor::Id),
+        ("/v1/attestations", &scope, 100, Cursor::Id),
+        ("/v1/releases/latest", &[], 10, Cursor::Release),
+        ("/v1/releases/latest", &[], 100, Cursor::Release),
+        ("/v1/releases", &scope, 100, Cursor::Release),
+        ("/v1/deployments", &[], 10, Cursor::Id),
+        ("/v1/deployments", &[], 100, Cursor::Id),
+        ("/v1/deployments", &scope, 100, Cursor::Id),
+        ("/v1/rules", &[], 100, Cursor::Registry),
+        ("/v1/rule-sets", &[], 100, Cursor::Registry),
     ] {
         let page_size = limit.to_string();
         let query = filter

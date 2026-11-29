@@ -4,7 +4,7 @@ The ledger serves this read to the cockpit. The compatibility version is in
 [api.yaml](api.yaml). The [response schema](rule-set-compliance.schema.json)
 defines the entries.
 
-`GET /v0/rule-sets/compliance` takes the required `source`, `path` and `id`
+`GET /v1/rule-sets/compliance` takes the required `source`, `path` and `id`
 query parameters. URL-encode them as for [registered rules](rule.md).
 
 | Status | Meaning |

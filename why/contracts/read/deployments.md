@@ -1,6 +1,6 @@
 # Current deployments
 
-`GET /v0/deployments` returns a JSON array with the current deployment for
+`GET /v1/deployments` returns a JSON array with the current deployment for
 each target owner, target name and subject repository in scope. The ledger
 selects each current event by greatest receipt time and then greatest event
 ID. It pages the selected events in that same descending order. See

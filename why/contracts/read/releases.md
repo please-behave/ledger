@@ -1,6 +1,6 @@
 # Release history
 
-`GET /v0/releases?repository=<repository>` returns recorded releases for the
+`GET /v1/releases?repository=<repository>` returns recorded releases for the
 specified repository. The compatibility version is in [api.yaml](api.yaml).
 The [response schema](releases.schema.json) defines the list entries and cursor.
 

@@ -75,7 +75,7 @@ async fn read_requests_log_timing_and_omit_request_data() {
             .clone()
             .oneshot(
                 Request::get(format!(
-                    "/v0/attestations/{path_id}?private_query=private-value"
+                    "/v1/attestations/{path_id}?private_query=private-value"
                 ))
                 .header("x-private-header", "private-header-value")
                 .body(Body::from("private-body"))
@@ -97,7 +97,7 @@ async fn read_requests_log_timing_and_omit_request_data() {
     for ((line, entry), status) in timing_lines.iter().zip([200, 400, 500]) {
         assert_eq!(entry["level"], "INFO");
         let fields = &entry["fields"];
-        assert_eq!(fields["route"], "/v0/attestations/{id}");
+        assert_eq!(fields["route"], "/v1/attestations/{id}");
         assert_eq!(fields["status"], status);
         assert!(fields["duration_ms"].as_f64().unwrap() >= 0.0);
         for private in [

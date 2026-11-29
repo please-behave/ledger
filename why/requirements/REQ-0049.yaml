@@ -2,7 +2,7 @@ id: REQ-0049
 name: Attestation History by Repository
 area: attestations
 description: >-
-  When `repository` is supplied to `GET /v0/attestations`, the ledger must
+  When `repository` is supplied to `GET /v1/attestations`, the ledger must
   page only through attestations whose stored repository identity exactly
   matches the decoded parameter. The read must answer with `400` if the
   parameter is repeated, empty or contains a NUL character.

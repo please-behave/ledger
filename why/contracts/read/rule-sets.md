@@ -4,7 +4,7 @@ The ledger serves this read to the cockpit. The compatibility version is in
 [api.yaml](api.yaml). The [response schema](rule-sets.schema.json) also defines
 the decoded cursor.
 
-`GET /v0/rule-sets` returns `200` and a JSON array with one summary per Rule Set
+`GET /v1/rule-sets` returns `200` and a JSON array with one summary per Rule Set
 identity (`source`, `path` and `id`). Each summary describes the greatest
 registered `version`, comparing major and then minor numerically. Its `name`
 is the stored name or the local ID when the name is absent. The ledger omits

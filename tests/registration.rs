@@ -69,7 +69,7 @@ fn rule_cursor(summary: &Value) -> Value {
 }
 
 fn rules_after(cursor: &Value, limit: usize) -> String {
-    registry_after("/v0/rules", cursor, limit)
+    registry_after("/v1/rules", cursor, limit)
 }
 
 fn registry_after(route: &str, cursor: &Value, limit: usize) -> String {
@@ -137,7 +137,7 @@ async fn registry_pages_summaries_and_reads_all_versions() {
     assert_eq!(retry[0]["outcome"], "unchanged");
     assert_eq!(retry[0]["digest"], greatest_receipt[0]["digest"]);
 
-    let first_page = rules_page(address, "/v0/rules?limit=1").await;
+    let first_page = rules_page(address, "/v1/rules?limit=1").await;
     let scan = &first_page[0]["scan"];
     assert_eq!(scan["registrations"], 7);
     assert_eq!(
@@ -163,7 +163,7 @@ async fn registry_pages_summaries_and_reads_all_versions() {
     );
 
     let (status, body) = read_registry(
-        address, "/v0/rules/detail?source=github.com%2Fteam%2Frules&path=checks%2Fquality+%26+style%2B&id=summary",
+        address, "/v1/rules/detail?source=github.com%2Fteam%2Frules&path=checks%2Fquality+%26+style%2B&id=summary",
     )
     .await;
     assert_eq!(status, 200);
@@ -200,7 +200,7 @@ async fn registry_pages_summaries_and_reads_all_versions() {
 
     let (status, body) = read_registry(
         address,
-        "/v0/rules/detail?source=github.com%2Fteam%2Frules&path=checks%2Fother&id=summary",
+        "/v1/rules/detail?source=github.com%2Fteam%2Frules&path=checks%2Fother&id=summary",
     )
     .await;
     assert_eq!(status, 200);
@@ -245,7 +245,7 @@ async fn registry_orders_names_across_pages_even_after_new_registrations() {
     )
     .await;
 
-    let mut summaries = rules_page(address, "/v0/rules?limit=2").await;
+    let mut summaries = rules_page(address, "/v1/rules?limit=2").await;
     let first_cursor = rule_cursor(summaries.last().unwrap());
     outcomes(
         address,
@@ -279,7 +279,7 @@ async fn registry_orders_names_across_pages_even_after_new_registrations() {
         assert_eq!(summary["scan"], first_cursor["scan"]);
     }
 
-    let fresh = rules_page(address, "/v0/rules").await;
+    let fresh = rules_page(address, "/v1/rules").await;
     assert_eq!(fresh.len(), expected.len() + 1);
     assert_eq!(fresh.last().unwrap()["id"], "second");
     assert_eq!(fresh.last().unwrap()["version"], "2.0");
@@ -323,32 +323,32 @@ async fn registry_distinguishes_empty_reads_from_bad_requests() {
     let database = postgres().await;
     let address = start_service(migrated_pool(&database).await).await;
     assert_eq!(
-        read_registry(address, "/v0/rules").await,
+        read_registry(address, "/v1/rules").await,
         (200, "[]".into())
     );
     assert_eq!(
         read_registry(
             address,
-            "/v0/rules/detail?source=github.com/team/rules&path=checks/quality&id=absent"
+            "/v1/rules/detail?source=github.com/team/rules&path=checks/quality&id=absent"
         )
         .await
         .0,
         404
     );
     for path in [
-        "/v0/rules?limit=0",
-        "/v0/rules?limit=201",
-        "/v0/rules?limit=bad",
-        "/v0/rules?limit=1&limit=2",
-        "/v0/rules?before=bad",
-        "/v0/rules?before=%7B%7D&before=%7B%7D",
-        "/v0/rules?before=%7B%7D",
-        "/v0/rules?before=%5B%22repo%22%2C%22rules%22%2C%22one%22%5D",
-        "/v0/rules?extra=1",
-        "/v0/rules/detail?source=repo&path=rules",
-        "/v0/rules/detail?source=repo&path=rules&id=",
-        "/v0/rules/detail?source=repo&path=rules&id=one&id=two",
-        "/v0/rules/detail?source=repo&path=rules&id=one&extra=1",
+        "/v1/rules?limit=0",
+        "/v1/rules?limit=201",
+        "/v1/rules?limit=bad",
+        "/v1/rules?limit=1&limit=2",
+        "/v1/rules?before=bad",
+        "/v1/rules?before=%7B%7D&before=%7B%7D",
+        "/v1/rules?before=%7B%7D",
+        "/v1/rules?before=%5B%22repo%22%2C%22rules%22%2C%22one%22%5D",
+        "/v1/rules?extra=1",
+        "/v1/rules/detail?source=repo&path=rules",
+        "/v1/rules/detail?source=repo&path=rules&id=",
+        "/v1/rules/detail?source=repo&path=rules&id=one&id=two",
+        "/v1/rules/detail?source=repo&path=rules&id=one&extra=1",
     ] {
         assert_eq!(read_registry(address, path).await.0, 400, "{path}");
     }
@@ -656,7 +656,7 @@ async fn rule_reads_include_memberships_for_the_exact_registered_version() {
     };
     let baseline = membership("baseline", "2.10", "  <b>Baseline</b> & more\r\n");
     let second = membership("second", "1.0", "second");
-    let page = rules_page(address, "/v0/rules").await;
+    let page = rules_page(address, "/v1/rules").await;
     assert_eq!(page.len(), 3);
     for summary in &page {
         assert_eq!(summary["version"], "1.10");
@@ -671,7 +671,7 @@ async fn rule_reads_include_memberships_for_the_exact_registered_version() {
 
     let versions = rules_page(
         address,
-        "/v0/rules/detail?source=github.com/example/catalog&path=.please/checks/format&id=format",
+        "/v1/rules/detail?source=github.com/example/catalog&path=.please/checks/format&id=format",
     )
     .await;
     assert_eq!(versions.len(), 2);
@@ -794,9 +794,9 @@ async fn set_registrations_preserve_the_original_and_store_new_versions() {
 // @verifies REQ-0038, REQ-0039
 #[tokio::test(flavor = "multi_thread")]
 async fn reads_paged_rule_sets_and_full_version_histories() {
-    const LIST: &str = "/v0/rule-sets";
+    const LIST: &str = "/v1/rule-sets";
     const DETAIL: &str =
-        "/v0/rule-sets/detail?source=github.com%2Fexample%2Fsets&path=quality%2Fone%20%26%20two%2B";
+        "/v1/rule-sets/detail?source=github.com%2Fexample%2Fsets&path=quality%2Fone%20%26%20two%2B";
     let database = postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool).await;
@@ -837,7 +837,7 @@ async fn reads_paged_rule_sets_and_full_version_histories() {
             .iter()
             .all(|entry| entry["outcome"] == "created")
     );
-    let page = rules_page(address, "/v0/rule-sets?limit=1").await;
+    let page = rules_page(address, "/v1/rule-sets?limit=1").await;
     assert_eq!(
         page,
         [json!({
@@ -898,8 +898,8 @@ async fn reads_paged_rule_sets_and_full_version_histories() {
     let bad_cursor = registry_after(LIST, &stale_anchor, 2);
     for path in [
         bad_cursor.as_str(),
-        "/v0/rule-sets?limit=201",
-        "/v0/rule-sets?limit=1&limit=2",
+        "/v1/rule-sets?limit=201",
+        "/v1/rule-sets?limit=1&limit=2",
         DETAIL,
     ] {
         assert_eq!(read_registry(address, path).await.0, 400, "{path}");

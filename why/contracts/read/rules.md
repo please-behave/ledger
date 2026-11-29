@@ -3,7 +3,7 @@
 Producer: the ledger. Consumer: the cockpit. The compatibility version is in
 [api.yaml](api.yaml). [rules.schema.json](rules.schema.json) defines the response.
 
-`GET /v0/rules` returns `200` and a JSON array with one summary per rule
+`GET /v1/rules` returns `200` and a JSON array with one summary per rule
 identity. Each summary describes the greatest registered version, comparing
 the major and then minor components numerically. Its `owner` is that version's
 [first registering sender](rule.md), as stored. The display name is that
@@ -45,6 +45,6 @@ The read changes nothing. The ledger returns texts as stored. Consumers must
 treat them as untrusted data and escape them for the display context. For all
 versions of one identity, see [Registered rule versions](rule.md).
 
-The `owner` and `rule_sets` fields are additive changes to the `v0` response.
+The `owner` and `rule_sets` fields are optional additions; consumers that ignore additional response fields remain compatible.
 Consumers that ignore additional response fields can continue reading the
 same version.
