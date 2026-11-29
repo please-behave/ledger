@@ -58,7 +58,7 @@ async fn event_count(pool: &PgPool) -> i64 {
         .expect("count deployment events")
 }
 
-// REQ-0053: changes and rollbacks append events, retries leave history intact.
+// @verifies REQ-0053: changes and rollbacks append events, retries leave history intact.
 #[tokio::test]
 async fn records_changes_and_rollbacks_without_requiring_release_facts() {
     let database = postgres().await;
@@ -112,7 +112,7 @@ async fn records_changes_and_rollbacks_without_requiring_release_facts() {
     assert_eq!(event_count(&pool).await, 4);
 }
 
-// REQ-0052: malformed reports and targets outside the sender's registrations are rejected.
+// @verifies REQ-0052: malformed reports and targets outside the sender's registrations are rejected.
 #[tokio::test]
 async fn rejects_invalid_or_unregistered_deployments() {
     let database = postgres().await;
@@ -153,7 +153,7 @@ async fn rejects_invalid_or_unregistered_deployments() {
     assert_eq!(event_count(&pool).await, 0);
 }
 
-// REQ-0053: concurrent retries create one event per owner, target and subject.
+// @verifies REQ-0053: concurrent retries create one event per owner, target and subject.
 #[tokio::test]
 async fn scopes_current_deployments_and_serializes_concurrent_retries() {
     let database = postgres().await;

@@ -24,7 +24,7 @@ impl Write for LogBuffer {
     }
 }
 
-// REQ-0062: each completed read logs its outcome and timing without request data.
+// @verifies REQ-0062: each completed read logs its outcome and timing without request data.
 #[tokio::test]
 async fn read_requests_log_timing_and_omit_request_data() {
     let postgres = postgres().await;

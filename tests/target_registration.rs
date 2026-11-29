@@ -29,7 +29,7 @@ async fn receipt(address: SocketAddr, request: &Value) -> Value {
     serde_json::from_str(&body).expect("a JSON receipt")
 }
 
-// REQ-0051: targets are owner-scoped and retries preserve the first registration.
+// @verifies REQ-0051: targets are owner-scoped and retries preserve the first registration.
 #[tokio::test]
 async fn registers_targets_in_request_order_and_preserves_the_first_description() {
     let database = postgres().await;
@@ -91,7 +91,7 @@ async fn registers_targets_in_request_order_and_preserves_the_first_description(
     );
 }
 
-// REQ-0050: invalid or oversized batches create no targets.
+// @verifies REQ-0050: invalid or oversized batches create no targets.
 #[tokio::test]
 async fn rejects_an_entire_batch_when_any_entry_is_invalid() {
     let database = postgres().await;
@@ -141,7 +141,7 @@ async fn rejects_an_entire_batch_when_any_entry_is_invalid() {
     assert_eq!(count, 0);
 }
 
-// REQ-0051: overlapping concurrent batches agree on the winning registration.
+// @verifies REQ-0051: overlapping concurrent batches agree on the winning registration.
 #[tokio::test]
 async fn concurrent_batches_create_each_target_once() {
     let database = postgres().await;

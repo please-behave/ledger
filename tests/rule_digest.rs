@@ -1,4 +1,4 @@
-// REQ-0023
+// @verifies REQ-0023
 use anyhow::Result;
 use ledger::rule_digest::{RuleDigestInput, RuleKind, rule_digest};
 use serde::Deserialize;

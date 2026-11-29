@@ -82,10 +82,10 @@ fn id_of(body: &str) -> Uuid {
         .expect("the id is a UUID")
 }
 
-// REQ-0010: a valid envelope is appended with all of its results.
-// REQ-0013: the received envelope is stored as received.
-// REQ-0024: an envelope with no rule metadata is still accepted.
-// REQ-0036, REQ-0037: omitted bindings are accepted and stored as an empty list.
+// @verifies REQ-0010: a valid envelope is appended with all of its results.
+// @verifies REQ-0013: the received envelope is stored as received.
+// @verifies REQ-0024: an envelope with no rule metadata is still accepted.
+// @verifies REQ-0036, REQ-0037: omitted bindings are accepted and stored as an empty list.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_valid_envelope_is_stored_with_its_results() {
     let postgres = postgres().await;
@@ -139,9 +139,9 @@ async fn a_valid_envelope_is_stored_with_its_results() {
     }
 }
 
-// REQ-0013: the complete envelope is preserved.
-// REQ-0024: a result can carry an identity with or without a version and digest.
-// REQ-0025: result columns preserve the supplied metadata and the run-scoped ID.
+// @verifies REQ-0013: the complete envelope is preserved.
+// @verifies REQ-0024: a result can carry an identity with or without a version and digest.
+// @verifies REQ-0025: result columns preserve the supplied metadata and the run-scoped ID.
 #[tokio::test(flavor = "multi_thread")]
 async fn optional_rule_metadata_is_preserved_in_rows_and_the_document() {
     let postgres = postgres().await;
@@ -189,7 +189,7 @@ async fn optional_rule_metadata_is_preserved_in_rows_and_the_document() {
     );
 }
 
-// REQ-0036, REQ-0037: empty and unregistered bindings are stored as supplied.
+// @verifies REQ-0036, REQ-0037: empty and unregistered bindings are stored as supplied.
 #[tokio::test(flavor = "multi_thread")]
 async fn bound_rule_sets_are_stored_with_the_attestation() {
     let postgres = postgres().await;
@@ -218,7 +218,7 @@ async fn bound_rule_sets_are_stored_with_the_attestation() {
     assert_eq!(count(&pool, "attestation_results").await, 6);
 }
 
-// REQ-0011, REQ-0036: invalid bindings are rejected before any evidence is stored.
+// @verifies REQ-0011, REQ-0036: invalid bindings are rejected before any evidence is stored.
 #[tokio::test(flavor = "multi_thread")]
 async fn invalid_bound_rule_sets_are_rejected() {
     let postgres = postgres().await;
@@ -256,7 +256,7 @@ async fn invalid_bound_rule_sets_are_rejected() {
     assert_nothing_stored(&pool).await;
 }
 
-// REQ-0011, REQ-0024: metadata outside the contract is rejected atomically.
+// @verifies REQ-0011, REQ-0024: metadata outside the contract is rejected atomically.
 #[tokio::test(flavor = "multi_thread")]
 async fn invalid_rule_metadata_is_rejected_and_leaves_nothing_behind() {
     let postgres = postgres().await;
@@ -304,7 +304,7 @@ async fn invalid_rule_metadata_is_rejected_and_leaves_nothing_behind() {
     assert_nothing_stored(&pool).await;
 }
 
-// REQ-0011: an invalid body is answered with 400 and leaves nothing behind.
+// @verifies REQ-0011: an invalid body is answered with 400 and leaves nothing behind.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_invalid_structure_is_rejected_and_leaves_nothing_behind() {
     let postgres = postgres().await;
@@ -344,7 +344,7 @@ async fn an_invalid_structure_is_rejected_and_leaves_nothing_behind() {
     assert_nothing_stored(&pool).await;
 }
 
-// REQ-0011: a violated database constraint is answered with 400.
+// @verifies REQ-0011: a violated database constraint is answered with 400.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_violated_constraint_is_rejected_and_leaves_nothing_behind() {
     let postgres = postgres().await;
@@ -359,7 +359,7 @@ async fn a_violated_constraint_is_rejected_and_leaves_nothing_behind() {
     assert_nothing_stored(&pool).await;
 }
 
-// REQ-0012: nothing remains when storing the results fails.
+// @verifies REQ-0012: nothing remains when storing the results fails.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failing_result_leaves_no_attestation_behind() {
     let postgres = postgres().await;
@@ -380,7 +380,7 @@ async fn a_failing_result_leaves_no_attestation_behind() {
     assert_nothing_stored(&pool).await;
 }
 
-// REQ-0014: identifiers are version 7 UUIDs that grow with every attestation.
+// @verifies REQ-0014: identifiers are version 7 UUIDs that grow with every attestation.
 #[tokio::test(flavor = "multi_thread")]
 async fn identifiers_are_time_ordered() {
     let postgres = postgres().await;

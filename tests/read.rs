@@ -146,7 +146,7 @@ fn compliance_evidence(
     report
 }
 
-// REQ-0040, REQ-0041, REQ-0046, REQ-0048, REQ-0055: the reads share check evidence.
+// @verifies REQ-0040, REQ-0041, REQ-0046, REQ-0048, REQ-0055: the reads share check evidence.
 #[tokio::test(flavor = "multi_thread")]
 async fn rule_set_compliance_uses_only_the_newest_check_evidence() {
     let postgres = postgres().await;
@@ -356,7 +356,7 @@ async fn rule_set_compliance_uses_only_the_newest_check_evidence() {
     );
 }
 
-// REQ-0045, REQ-0046: receipt ordering and sender provenance belong to the exact commit.
+// @verifies REQ-0045, REQ-0046: receipt ordering and sender provenance belong to the exact commit.
 #[tokio::test(flavor = "multi_thread")]
 async fn commit_evidence_selects_the_newest_check_for_the_exact_pair() {
     let postgres = postgres().await;
@@ -440,7 +440,7 @@ async fn commit_evidence_selects_the_newest_check_for_the_exact_pair() {
     }
 }
 
-// REQ-0047, REQ-0048: release reads page by receipt and observe late evidence.
+// @verifies REQ-0047, REQ-0048: release reads page by receipt and observe late evidence.
 #[tokio::test(flavor = "multi_thread")]
 async fn release_reads_page_by_receipt_and_show_late_evidence() {
     let postgres = postgres().await;
@@ -562,7 +562,7 @@ async fn release_reads_page_by_receipt_and_show_late_evidence() {
     }
 }
 
-// REQ-0019, REQ-0054, REQ-0055: current deployment pages reflect late releases and evidence.
+// @verifies REQ-0019, REQ-0054, REQ-0055: current deployment pages reflect late releases and evidence.
 #[tokio::test(flavor = "multi_thread")]
 async fn deployment_read_pages_current_events_and_resolves_references_at_read_time() {
     let postgres = postgres().await;
@@ -731,7 +731,7 @@ async fn deployment_read_pages_current_events_and_resolves_references_at_read_ti
     );
 }
 
-// REQ-0015: the newest attestation of every repository and execution points, in a stable order.
+// @verifies REQ-0015: the newest attestation of every repository and execution points, in a stable order.
 #[tokio::test(flavor = "multi_thread")]
 async fn latest_selects_the_newest_attestation_of_every_combination_in_order() {
     let postgres = postgres().await;
@@ -776,7 +776,7 @@ async fn latest_selects_the_newest_attestation_of_every_combination_in_order() {
     assert_eq!(summaries[3]["id"], newest_b);
 }
 
-// REQ-0015: nothing stored is an empty list.
+// @verifies REQ-0015: nothing stored is an empty list.
 #[tokio::test(flavor = "multi_thread")]
 async fn latest_is_empty_without_attestations() {
     let postgres = postgres().await;
@@ -785,9 +785,9 @@ async fn latest_is_empty_without_attestations() {
     assert!(latest(address).await.is_empty());
 }
 
-// REQ-0016: the summary counts WARN and NOT_RUN results.
-// REQ-0020: the summary counts all results.
-// REQ-0017: the attestation has the summary fields and its results in stored order.
+// @verifies REQ-0016: the summary counts WARN and NOT_RUN results.
+// @verifies REQ-0020: the summary counts all results.
+// @verifies REQ-0017: the attestation has the summary fields and its results in stored order.
 #[tokio::test(flavor = "multi_thread")]
 async fn counts_and_results_follow_the_stored_attestation() {
     let postgres = postgres().await;
@@ -842,8 +842,8 @@ async fn counts_and_results_follow_the_stored_attestation() {
     assert_eq!(attestation["results"][0]["kind"], "check");
 }
 
-// REQ-0042: the detail read returns reported bindings, or an empty array without them.
-// REQ-0061: only matching Rule Set versions contribute their stored descriptions.
+// @verifies REQ-0042: the detail read returns reported bindings, or an empty array without them.
+// @verifies REQ-0061: only matching Rule Set versions contribute their stored descriptions.
 #[tokio::test(flavor = "multi_thread")]
 async fn attestation_detail_returns_the_stored_rule_set_bindings() {
     let postgres = postgres().await;
@@ -894,7 +894,7 @@ async fn attestation_detail_returns_the_stored_rule_set_bindings() {
     );
 }
 
-// REQ-0032: the detail read returns stored identities with optional versions.
+// @verifies REQ-0032: the detail read returns stored identities with optional versions.
 #[tokio::test(flavor = "multi_thread")]
 async fn results_return_the_stored_rule_identity_when_present() {
     let postgres = postgres().await;
@@ -920,9 +920,9 @@ async fn results_return_the_stored_rule_identity_when_present() {
     assert!(results[2].get("rule").is_none());
 }
 
-// REQ-0028: a later registration resolves results against the full identity and version.
-// REQ-0031: the registered name is optional and independent of verification.
-// REQ-0061: the same version match supplies an optional stored description.
+// @verifies REQ-0028: a later registration resolves results against the full identity and version.
+// @verifies REQ-0031: the registered name is optional and independent of verification.
+// @verifies REQ-0061: the same version match supplies an optional stored description.
 #[tokio::test(flavor = "multi_thread")]
 async fn verification_reflects_a_registration_that_arrives_after_ingest() {
     let postgres = postgres().await;
@@ -1011,8 +1011,8 @@ async fn verification_reflects_a_registration_that_arrives_after_ingest() {
         .unwrap();
 }
 
-// REQ-0016, REQ-0020: an attestation without results has zero counts and an empty result list.
-// REQ-0017: its results are an empty list.
+// @verifies REQ-0016, REQ-0020: an attestation without results has zero counts and an empty result list.
+// @verifies REQ-0017: its results are an empty list.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_attestation_without_results_has_zero_counts() {
     let postgres = postgres().await;
@@ -1030,7 +1030,7 @@ async fn an_attestation_without_results_has_zero_counts() {
     assert_eq!(attestation["results"], json!([]));
 }
 
-// REQ-0018: an unknown identifier is 404 and a malformed one is 400.
+// @verifies REQ-0018: an unknown identifier is 404 and a malformed one is 400.
 #[tokio::test(flavor = "multi_thread")]
 async fn unknown_and_malformed_identifiers_are_told_apart() {
     let postgres = postgres().await;
@@ -1048,7 +1048,7 @@ async fn unknown_and_malformed_identifiers_are_told_apart() {
     assert_eq!(malformed, 400);
 }
 
-// REQ-0019: reading, the history included, leaves the stored data as it was.
+// @verifies REQ-0019: reading, the history included, leaves the stored data as it was.
 #[tokio::test(flavor = "multi_thread")]
 async fn reading_changes_nothing() {
     let postgres = postgres().await;
@@ -1112,7 +1112,7 @@ async fn history_ids(address: SocketAddr, query: &str) -> Vec<String> {
         .collect()
 }
 
-// REQ-0021: all attestations, newest first, even when they were received at the same instant.
+// @verifies REQ-0021: all attestations, newest first, even when they were received at the same instant.
 #[tokio::test(flavor = "multi_thread")]
 async fn history_orders_by_identifier_from_greatest_to_smallest() {
     let postgres = postgres().await;
@@ -1126,7 +1126,7 @@ async fn history_orders_by_identifier_from_greatest_to_smallest() {
     assert_eq!(ids, expected);
 }
 
-// REQ-0021: the summary is the one of the latest read.
+// @verifies REQ-0021: the summary is the one of the latest read.
 #[tokio::test(flavor = "multi_thread")]
 async fn history_returns_the_summaries_of_the_latest_read() {
     let postgres = postgres().await;
@@ -1138,7 +1138,7 @@ async fn history_returns_the_summaries_of_the_latest_read() {
     assert_eq!(history, Value::Array(latest(address).await));
 }
 
-// REQ-0021: nothing stored is an empty list.
+// @verifies REQ-0021: nothing stored is an empty list.
 #[tokio::test(flavor = "multi_thread")]
 async fn history_is_empty_without_attestations() {
     let postgres = postgres().await;
@@ -1147,7 +1147,7 @@ async fn history_is_empty_without_attestations() {
     assert!(history_ids(address, "").await.is_empty());
 }
 
-// REQ-0021: the default limit is 100 and the greatest limit is 200.
+// @verifies REQ-0021: the default limit is 100 and the greatest limit is 200.
 #[tokio::test(flavor = "multi_thread")]
 async fn history_defaults_to_100_and_allows_at_most_200() {
     let postgres = postgres().await;
@@ -1160,7 +1160,7 @@ async fn history_defaults_to_100_and_allows_at_most_200() {
     assert_eq!(history_ids(address, "?limit=200").await.len(), 200);
 }
 
-// REQ-0021: `before` excludes the given identifier and everything above it.
+// @verifies REQ-0021: `before` excludes the given identifier and everything above it.
 #[tokio::test(flavor = "multi_thread")]
 async fn history_before_returns_only_smaller_identifiers() {
     let postgres = postgres().await;
@@ -1179,7 +1179,7 @@ async fn history_before_returns_only_smaller_identifiers() {
     assert_eq!(greatest.len(), 5);
 }
 
-// REQ-0021: pages read in sequence return every attestation exactly once, even with arrivals between reads.
+// @verifies REQ-0021: pages read in sequence return every attestation exactly once, even with arrivals between reads.
 #[tokio::test(flavor = "multi_thread")]
 async fn history_pages_return_every_attestation_once() {
     let postgres = postgres().await;
@@ -1203,7 +1203,7 @@ async fn history_pages_return_every_attestation_once() {
     assert_eq!(seen, expected);
 }
 
-// REQ-0049: filter by exact identity before taking each page.
+// @verifies REQ-0049: filter by exact identity before taking each page.
 #[tokio::test(flavor = "multi_thread")]
 async fn history_pages_only_through_the_requested_repository() {
     let postgres = postgres().await;
@@ -1241,7 +1241,7 @@ async fn history_pages_only_through_the_requested_repository() {
     );
 }
 
-// REQ-0022, REQ-0049: every malformed or out-of-range parameter is 400.
+// @verifies REQ-0022, REQ-0049: every malformed or out-of-range parameter is 400.
 #[tokio::test(flavor = "multi_thread")]
 async fn history_rejects_invalid_paging_parameters() {
     let postgres = postgres().await;
@@ -1347,7 +1347,7 @@ async fn database_now(pool: &PgPool) -> chrono::DateTime<chrono::Utc> {
         .unwrap()
 }
 
-// REQ-0059, REQ-0060: one read includes only applicable repositories and scopes,
+// @verifies REQ-0059, REQ-0060: one read includes only applicable repositories and scopes,
 // and selects the newest reports independently of the state of observed-head evidence.
 #[tokio::test]
 async fn repository_overview_selects_reports_and_uses_covering_heartbeats() {
@@ -1526,7 +1526,7 @@ async fn repository_overview_selects_reports_and_uses_covering_heartbeats() {
     assert_eq!(stored, (true, 1));
 }
 
-// REQ-0060: pending starts at the first uncovered observation, overdue advances
+// @verifies REQ-0060: pending starts at the first uncovered observation, overdue advances
 // with elapsed time, and a late check changes evidence for its exact observed head.
 #[tokio::test]
 async fn repository_overview_derives_pending_and_overdue_from_observation_time() {

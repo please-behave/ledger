@@ -62,7 +62,7 @@ fn assert_migration_logs(output: &std::process::Output, applied: &[&Migration]) 
     assert_eq!(migration_logs(output), expected);
 }
 
-// REQ-0003: liveness does not depend on the database.
+// @verifies REQ-0003: liveness does not depend on the database.
 #[tokio::test(flavor = "multi_thread")]
 async fn healthz_answers_without_a_database() {
     let pool = database::connect_lazily(UNREACHABLE_DATABASE).expect("a lazy pool");
@@ -71,7 +71,7 @@ async fn healthz_answers_without_a_database() {
     assert_eq!(status(address, "/healthz").await, 200);
 }
 
-// REQ-0004: readiness fails without a database.
+// @verifies REQ-0004: readiness fails without a database.
 #[tokio::test(flavor = "multi_thread")]
 async fn readyz_fails_when_the_database_is_unreachable() {
     let pool = database::connect_lazily(UNREACHABLE_DATABASE).expect("a lazy pool");
@@ -80,8 +80,8 @@ async fn readyz_fails_when_the_database_is_unreachable() {
     assert_eq!(status(address, "/readyz").await, 503);
 }
 
-// REQ-0001: starting the service never migrates.
-// REQ-0004: readiness follows the schema.
+// @verifies REQ-0001: starting the service never migrates.
+// @verifies REQ-0004: readiness follows the schema.
 #[tokio::test(flavor = "multi_thread")]
 async fn readyz_follows_the_schema_and_starting_never_migrates() {
     let postgres = postgres().await;
@@ -100,7 +100,7 @@ async fn readyz_follows_the_schema_and_starting_never_migrates() {
     assert_eq!(status(address, "/readyz").await, 200);
 }
 
-// REQ-0004: a missing migration makes the build not ready.
+// @verifies REQ-0004: a missing migration makes the build not ready.
 #[tokio::test(flavor = "multi_thread")]
 async fn readyz_fails_when_a_required_migration_is_missing() {
     let postgres = postgres().await;
@@ -115,8 +115,8 @@ async fn readyz_fails_when_a_required_migration_is_missing() {
     assert_eq!(status(address, "/readyz").await, 503);
 }
 
-// REQ-0001: the migrate subcommand applies the schema.
-// REQ-0002: report applied migrations, or that a repeat run has nothing to apply.
+// @verifies REQ-0001: the migrate subcommand applies the schema.
+// @verifies REQ-0002: report applied migrations, or that a repeat run has nothing to apply.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_migrate_subcommand_applies_the_schema_repeatedly() {
     let postgres = postgres().await;
@@ -131,7 +131,7 @@ async fn the_migrate_subcommand_applies_the_schema_repeatedly() {
     assert!(database::schema_ready(&pool).await);
 }
 
-// REQ-0002: report only the migrations applied by this run.
+// @verifies REQ-0002: report only the migrations applied by this run.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_migrate_subcommand_reports_only_the_newest_migration() {
     let postgres = postgres().await;

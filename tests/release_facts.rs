@@ -53,7 +53,7 @@ async fn stored_fact(pool: &PgPool, repository: &str) -> (String, String, String
     .expect("read the stored release fact")
 }
 
-// REQ-0044: the first fact, its receipt time and its provenance survive retries and conflicts.
+// @verifies REQ-0044: the first fact, its receipt time and its provenance survive retries and conflicts.
 #[tokio::test]
 async fn records_the_first_fact_for_each_repository_and_version() {
     let database = postgres().await;
@@ -107,7 +107,7 @@ async fn records_the_first_fact_for_each_repository_and_version() {
     assert_eq!(attestations, 0);
 }
 
-// REQ-0043: invalid and mismatched sender submissions leave storage empty.
+// @verifies REQ-0043: invalid and mismatched sender submissions leave storage empty.
 #[tokio::test]
 async fn rejects_invalid_release_facts() {
     let database = postgres().await;
@@ -148,7 +148,7 @@ async fn rejects_invalid_release_facts() {
     assert_eq!(count, 0);
 }
 
-// REQ-0044: concurrent submissions for one version agree on the winner.
+// @verifies REQ-0044: concurrent submissions for one version agree on the winner.
 #[tokio::test]
 async fn concurrent_commits_create_one_fact_and_report_one_conflict() {
     let database = postgres().await;

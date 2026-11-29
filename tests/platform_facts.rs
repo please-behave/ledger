@@ -77,7 +77,7 @@ async fn counts(pool: &PgPool) -> (i64, i64, i64) {
     .expect("count facts")
 }
 
-// REQ-0057, REQ-0058: retries preserve facts, while new snapshots reconcile inventory.
+// @verifies REQ-0057, REQ-0058: retries preserve facts, while new snapshots reconcile inventory.
 #[tokio::test]
 async fn reconciles_inventory_and_records_each_head_observation_once() {
     let database = postgres().await;
@@ -215,7 +215,7 @@ async fn reconciles_inventory_and_records_each_head_observation_once() {
     assert_eq!(counts(&pool).await, (2, 3, 1));
 }
 
-// REQ-0058: use the predecessor in observation time, preserving stored successors.
+// @verifies REQ-0058: use the predecessor in observation time, preserving stored successors.
 #[tokio::test]
 async fn deduplicates_late_heads_across_overlapping_scopes() {
     let database = postgres().await;
@@ -263,7 +263,7 @@ async fn deduplicates_late_heads_across_overlapping_scopes() {
     );
 }
 
-// REQ-0057, REQ-0058: a scope affects only the repositories it covers.
+// @verifies REQ-0057, REQ-0058: a scope affects only the repositories it covers.
 #[tokio::test]
 async fn reconciles_overlapping_scopes_by_completion_time() {
     let database = postgres().await;
@@ -317,7 +317,7 @@ async fn reconciles_overlapping_scopes_by_completion_time() {
     assert_eq!(counts(&pool).await, (4, 1, 5));
 }
 
-// REQ-0056: invalid payloads leave every fact untouched.
+// @verifies REQ-0056: invalid payloads leave every fact untouched.
 #[tokio::test]
 async fn rejects_invalid_platform_syncs() {
     let database = postgres().await;
@@ -406,7 +406,7 @@ async fn rejects_invalid_platform_syncs() {
     report(address, &precise).await;
 }
 
-// REQ-0056: a storage failure rolls back the entire sync and allows retry.
+// @verifies REQ-0056: a storage failure rolls back the entire sync and allows retry.
 #[tokio::test]
 async fn rolls_back_inventory_and_heartbeat_if_head_storage_fails() {
     let database = postgres().await;

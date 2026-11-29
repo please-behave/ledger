@@ -87,7 +87,7 @@ async fn rules_page(address: SocketAddr, path: &str) -> Vec<Value> {
     serde_json::from_str(&body).unwrap()
 }
 
-// REQ-0029, REQ-0030
+// @verifies REQ-0029, REQ-0030
 #[tokio::test(flavor = "multi_thread")]
 async fn registry_pages_summaries_and_reads_all_versions() {
     let database = postgres().await;
@@ -209,7 +209,7 @@ async fn registry_pages_summaries_and_reads_all_versions() {
     assert_eq!(only_version[0]["owner"], greatest_owner);
 }
 
-// REQ-0029
+// @verifies REQ-0029
 #[tokio::test(flavor = "multi_thread")]
 async fn registry_orders_names_across_pages_even_after_new_registrations() {
     let database = postgres().await;
@@ -317,7 +317,7 @@ async fn registry_orders_names_across_pages_even_after_new_registrations() {
     );
 }
 
-// REQ-0029, REQ-0030
+// @verifies REQ-0029, REQ-0030
 #[tokio::test(flavor = "multi_thread")]
 async fn registry_distinguishes_empty_reads_from_bad_requests() {
     let database = postgres().await;
@@ -371,7 +371,7 @@ async fn stored_review(pool: &PgPool) -> Value {
     .expect("the original review registration")
 }
 
-// REQ-0023, REQ-0026
+// @verifies REQ-0023, REQ-0026
 #[tokio::test(flavor = "multi_thread")]
 async fn registrations_match_vectors_and_preserve_the_original() {
     let database = postgres().await;
@@ -455,7 +455,7 @@ async fn registrations_match_vectors_and_preserve_the_original() {
     assert_eq!(mixed[1]["digest"], stored_digest);
 }
 
-// REQ-0026
+// @verifies REQ-0026
 #[tokio::test(flavor = "multi_thread")]
 async fn concurrent_repetitions_create_one_registration() {
     let database = postgres().await;
@@ -471,7 +471,7 @@ async fn concurrent_repetitions_create_one_registration() {
     assert_eq!(first[0]["digest"], second[0]["digest"]);
 }
 
-// REQ-0027
+// @verifies REQ-0027
 #[tokio::test(flavor = "multi_thread")]
 async fn invalid_batches_leave_the_registry_empty() {
     let database = postgres().await;
@@ -593,7 +593,7 @@ async fn set_outcomes(address: SocketAddr, batch: Value) -> Value {
     registration_outcomes(address, RULE_SET_ROUTE, batch.to_string()).await
 }
 
-// REQ-0029, REQ-0030
+// @verifies REQ-0029, REQ-0030
 #[tokio::test(flavor = "multi_thread")]
 async fn rule_reads_include_memberships_for_the_exact_registered_version() {
     let database = postgres().await;
@@ -723,7 +723,7 @@ async fn stored_set(pool: &PgPool) -> Value {
     .expect("the original set version")
 }
 
-// REQ-0034, REQ-0035
+// @verifies REQ-0034, REQ-0035
 #[tokio::test(flavor = "multi_thread")]
 async fn set_registrations_preserve_the_original_and_store_new_versions() {
     const SET_DIGEST: &str =
@@ -791,7 +791,7 @@ async fn set_registrations_preserve_the_original_and_store_new_versions() {
     assert_eq!(receipts[2]["digest"], new_digest);
 }
 
-// REQ-0038, REQ-0039
+// @verifies REQ-0038, REQ-0039
 #[tokio::test(flavor = "multi_thread")]
 async fn reads_paged_rule_sets_and_full_version_histories() {
     const LIST: &str = "/v0/rule-sets";
@@ -912,7 +912,7 @@ async fn reads_paged_rule_sets_and_full_version_histories() {
     );
 }
 
-// REQ-0035
+// @verifies REQ-0035
 #[tokio::test(flavor = "multi_thread")]
 async fn reports_all_invalid_members_without_inserting_the_failed_sets() {
     let database = postgres().await;
@@ -944,7 +944,7 @@ async fn reports_all_invalid_members_without_inserting_the_failed_sets() {
     assert_eq!(stored_ids, ["empty"]);
 }
 
-// REQ-0033
+// @verifies REQ-0033
 #[tokio::test(flavor = "multi_thread")]
 async fn rejects_malformed_rule_set_batches_before_any_writes() {
     let database = postgres().await;

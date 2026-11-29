@@ -78,7 +78,7 @@ async fn migrations_applied(pool: &PgPool) -> i64 {
         .expect("count the migrations")
 }
 
-// REQ-0002: migrate creates the complete schema and succeeds again without change.
+// @verifies REQ-0002: migrate creates the complete schema and succeeds again without change.
 #[tokio::test]
 async fn migrate_creates_the_schema_and_is_idempotent() {
     let database = postgres().await;
@@ -111,7 +111,7 @@ async fn migrate_creates_the_schema_and_is_idempotent() {
     assert_eq!(migrations_applied(&pool).await, applied);
 }
 
-// REQ-0028: legacy results read as unregistered after the schema is expanded.
+// @verifies REQ-0028: legacy results read as unregistered after the schema is expanded.
 #[tokio::test]
 async fn rule_identity_migrations_preserve_existing_rows_and_legacy_inserts() {
     const MIGRATIONS: Migrator = sqlx::migrate!();
@@ -786,7 +786,7 @@ async fn valid_rows_are_accepted() {
     assert!(received, "the database sets the receipt time");
 }
 
-// REQ-0005: a missing field is rejected.
+// @verifies REQ-0005: a missing field is rejected.
 #[tokio::test]
 async fn missing_fields_are_rejected() {
     let database = postgres().await;
@@ -805,7 +805,7 @@ async fn missing_fields_are_rejected() {
     }
 }
 
-// REQ-0006: a commit must be 40 or 64 hexadecimal characters.
+// @verifies REQ-0006: a commit must be 40 or 64 hexadecimal characters.
 #[tokio::test]
 async fn invalid_commits_are_rejected() {
     let database = postgres().await;
@@ -826,7 +826,7 @@ async fn invalid_commits_are_rejected() {
     }
 }
 
-// REQ-0007: the overall status is PASS, FAIL or ERROR.
+// @verifies REQ-0007: the overall status is PASS, FAIL or ERROR.
 #[tokio::test]
 async fn invalid_overall_statuses_are_rejected() {
     let database = postgres().await;
@@ -844,7 +844,7 @@ async fn invalid_overall_statuses_are_rejected() {
     }
 }
 
-// REQ-0008: a rule result has a known kind and status.
+// @verifies REQ-0008: a rule result has a known kind and status.
 #[tokio::test]
 async fn invalid_rule_result_values_are_rejected() {
     let database = postgres().await;
@@ -891,7 +891,7 @@ async fn invalid_rule_result_values_are_rejected() {
     }
 }
 
-// REQ-0009: a rule result belongs to a stored attestation and has a unique position.
+// @verifies REQ-0009: a rule result belongs to a stored attestation and has a unique position.
 #[tokio::test]
 async fn rule_results_keep_their_integrity() {
     let database = postgres().await;
