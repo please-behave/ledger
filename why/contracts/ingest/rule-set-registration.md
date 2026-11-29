@@ -1,7 +1,7 @@
 # Rule Set registration
 
 The gateway sends the authenticated sender, commit and sets to
-`POST /v0/rule-set-registrations`. The [request schema](rule-set-registration.schema.json)
+`POST /v1/rule-set-registrations`. The [request schema](rule-set-registration.schema.json)
 defines the JSON body. The body limit is 2 MiB (2,097,152 bytes), including the
 envelope. Limits on text lengths count Unicode characters. Each source starts
 with a Git host without a port. The ledger rejects duplicate JSON keys at every

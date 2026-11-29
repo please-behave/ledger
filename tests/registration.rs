@@ -9,8 +9,8 @@ use std::net::SocketAddr;
 use support::{get, migrated_pool, post, postgres};
 use tokio::net::TcpListener;
 
-const ROUTE: &str = "/v0/rule-registrations";
-const RULE_SET_ROUTE: &str = "/v0/rule-set-registrations";
+const ROUTE: &str = "/v1/rule-registrations";
+const RULE_SET_ROUTE: &str = "/v1/rule-set-registrations";
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 const RETRY_COMMIT: &str = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
 

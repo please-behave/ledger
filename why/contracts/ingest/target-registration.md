@@ -1,7 +1,7 @@
 # Deployment target registration
 
 The gateway sends the authenticated sender and its targets to
-`POST /v0/target-registrations`. The [request schema](target-registration.schema.json)
+`POST /v1/target-registrations`. The [request schema](target-registration.schema.json)
 defines the JSON body. The body limit is 2 MiB (2,097,152 bytes). Text lengths
 count Unicode characters. The ledger rejects duplicate JSON keys and validates
 the whole batch before writing.

@@ -7,7 +7,7 @@ use std::net::SocketAddr;
 use support::{migrated_pool, post, postgres};
 use tokio::net::TcpListener;
 
-const PATH: &str = "/v0/target-registrations";
+const PATH: &str = "/v1/target-registrations";
 const OWNER: &str = "github.com/owner/project";
 
 async fn start_service(pool: PgPool) -> SocketAddr {

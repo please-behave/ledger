@@ -44,7 +44,7 @@ async fn read_requests_log_timing_and_omit_request_data() {
     let response = app
         .clone()
         .oneshot(
-            Request::post("/v0/attestations")
+            Request::post("/v1/attestations")
                 .body(Body::from(
                     attestation_envelope(
                         "github.com/example/private-body",

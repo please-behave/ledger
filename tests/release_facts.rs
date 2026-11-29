@@ -7,7 +7,7 @@ use std::net::SocketAddr;
 use support::{migrated_pool, post, postgres};
 use tokio::net::TcpListener;
 
-const PATH: &str = "/v0/facts/releases";
+const PATH: &str = "/v1/facts/releases";
 const REPOSITORY: &str = "github.com/owner/project";
 const VERSION: &str = " November release ";
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";

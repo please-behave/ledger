@@ -1,6 +1,6 @@
 # Deployment fact
 
-The gateway sends one JSON object to `POST /v0/facts/deployments`. The
+The gateway sends one JSON object to `POST /v1/facts/deployments`. The
 [request schema](deployment-fact.schema.json) defines the body. The body
 limit is 2 MiB (2,097,152 bytes). The ledger rejects duplicate JSON keys.
 

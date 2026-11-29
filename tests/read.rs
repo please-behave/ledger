@@ -23,7 +23,7 @@ async fn start_service(pool: PgPool) -> SocketAddr {
 async fn ingest(address: SocketAddr, envelope: Value) -> String {
     let body = envelope.to_string();
     let (status, body) =
-        tokio::task::spawn_blocking(move || post(address, "/v0/attestations", &body))
+        tokio::task::spawn_blocking(move || post(address, "/v1/attestations", &body))
             .await
             .expect("the request finishes");
     assert_eq!(status, 201);
@@ -74,7 +74,7 @@ async fn record_release(address: SocketAddr, repository: &str, version: &str, co
     })
     .to_string();
     let (status, receipt) =
-        tokio::task::spawn_blocking(move || post(address, "/v0/facts/releases", &body))
+        tokio::task::spawn_blocking(move || post(address, "/v1/facts/releases", &body))
             .await
             .expect("release submission finishes");
     assert_eq!(status, 201, "{receipt}");
@@ -85,7 +85,7 @@ const DEPLOYMENTS: &str = "/v1/deployments";
 async fn register_target(address: SocketAddr, sender: &str, target: &str) {
     let request = json!({"sender": sender, "targets": [{"name": target}]}).to_string();
     let (status, receipt) =
-        tokio::task::spawn_blocking(move || post(address, "/v0/target-registrations", &request))
+        tokio::task::spawn_blocking(move || post(address, "/v1/target-registrations", &request))
             .await
             .expect("target registration finishes");
     assert_eq!(status, 200, "{receipt}");
@@ -93,7 +93,7 @@ async fn register_target(address: SocketAddr, sender: &str, target: &str) {
 
 async fn record_deployment(address: SocketAddr, request: Value) {
     let (status, receipt) = tokio::task::spawn_blocking(move || {
-        post(address, "/v0/facts/deployments", &request.to_string())
+        post(address, "/v1/facts/deployments", &request.to_string())
     })
     .await
     .expect("deployment submission finishes");
@@ -161,7 +161,7 @@ async fn rule_set_compliance_uses_only_the_newest_check_evidence() {
         .collect();
     let outcomes = register_for_compliance(
         address,
-        "/v0/rule-registrations",
+        "/v1/rule-registrations",
         json!({"sender": "ci", "commit": COMMIT, "rules": rules}),
     )
     .await;
@@ -190,7 +190,7 @@ async fn rule_set_compliance_uses_only_the_newest_check_evidence() {
     }
     register_for_compliance(
         address,
-        "/v0/rule-set-registrations",
+        "/v1/rule-set-registrations",
         json!({"sender": "ci", "commit": COMMIT, "sets": registered_sets}),
     )
     .await;
@@ -433,7 +433,7 @@ async fn commit_evidence_selects_the_newest_check_for_the_exact_pair() {
         report["auth_method"] = unsupported;
         let body = report.to_string();
         let (status, _) =
-            tokio::task::spawn_blocking(move || post(address, "/v0/attestations", &body))
+            tokio::task::spawn_blocking(move || post(address, "/v1/attestations", &body))
                 .await
                 .expect("ingest finishes");
         assert_eq!(status, 400);
@@ -858,7 +858,7 @@ async fn attestation_detail_returns_the_stored_rule_set_bindings() {
     let description = "Résumé <baseline> & checks\n".repeat(100);
     register_for_compliance(
         address,
-        "/v0/rule-set-registrations",
+        "/v1/rule-set-registrations",
         json!({"sender": "ci", "commit": COMMIT, "sets": [
             {"source": SET_SOURCE, "path": ".", "id": "baseline", "version": "1.0", "members": []},
             {"source": SET_SOURCE, "path": ".", "id": "baseline", "version": "2.0", "members": [],
@@ -978,7 +978,7 @@ async fn verification_reflects_a_registration_that_arrives_after_ingest() {
     let request =
         json!({"sender": "catalog-ci", "commit": COMMIT, "rules": [unnamed, named]}).to_string();
     let (status, receipt) =
-        tokio::task::spawn_blocking(move || post(address, "/v0/rule-registrations", &request))
+        tokio::task::spawn_blocking(move || post(address, "/v1/rule-registrations", &request))
             .await
             .expect("the request finishes");
     assert_eq!(status, 200, "{receipt}");
@@ -1321,7 +1321,7 @@ async fn sync_at(
         "completed_at": completed_at, "inventory": inventory, "heads": heads
     });
     let (status, body) = tokio::task::spawn_blocking(move || {
-        post(address, "/v0/facts/platform-syncs", &request.to_string())
+        post(address, "/v1/facts/platform-syncs", &request.to_string())
     })
     .await
     .unwrap();

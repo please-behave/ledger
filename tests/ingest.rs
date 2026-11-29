@@ -56,7 +56,7 @@ async fn start_service(pool: PgPool) -> SocketAddr {
 }
 
 async fn ingest(address: SocketAddr, body: String) -> (u16, String) {
-    tokio::task::spawn_blocking(move || post(address, "/v0/attestations", &body))
+    tokio::task::spawn_blocking(move || post(address, "/v1/attestations", &body))
         .await
         .expect("the request finishes")
 }

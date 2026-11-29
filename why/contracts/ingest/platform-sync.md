@@ -1,12 +1,12 @@
 # Platform sync
 
 Collectors send a completed sync to the ledger with
-`POST /v0/facts/platform-syncs` on the internal network. The ledger owns
+`POST /v1/facts/platform-syncs` on the internal network. The ledger owns
 this contract. The first producer is `github-collector`. The gateway must
 not forward this route. The ledger trusts the collector's sender label
 inside the private network (why:DEC-0007, why:DEC-0024).
 
-The `/v0/` prefix declares the experimental compatibility version in
+The `/v1/` prefix declares the compatibility version in
 [api.yaml](api.yaml). The [request schema](platform-sync.schema.json)
 defines the JSON body. The body limit is 16 MiB (16,777,216 bytes).
 The ledger rejects duplicate JSON keys.

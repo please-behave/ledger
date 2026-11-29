@@ -1,10 +1,10 @@
 # Attestation envelope
 
-Producer: the gateway. Consumer: the ledger. All paths of this API start with `/v0/`; the compatibility version is in [api.yaml](api.yaml). [attestation.schema.json](attestation.schema.json) defines the structure of the envelope. The gateway authenticates the sender and validates the public attestation. The ledger parses the envelope and validates any rule metadata and bound Rule Sets against this contract.
+Producer: the gateway. Consumer: the ledger. All paths of this API start with `/v1/`; the compatibility version is in [api.yaml](api.yaml). [attestation.schema.json](attestation.schema.json) defines the structure of the envelope. The gateway authenticates the sender and validates the public attestation. The ledger parses the envelope and validates any rule metadata and bound Rule Sets against this contract.
 
 ## Ingest
 
-`POST /v0/attestations` carries one envelope as a JSON body.
+`POST /v1/attestations` carries one envelope as a JSON body.
 
 | Status | Meaning |
 | --- | --- |

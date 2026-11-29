@@ -7,7 +7,7 @@ use std::net::SocketAddr;
 use support::{migrated_pool, post, postgres};
 use tokio::net::TcpListener;
 
-const PATH: &str = "/v0/facts/platform-syncs";
+const PATH: &str = "/v1/facts/platform-syncs";
 const FIRST: &str = "2026-11-26T10:00:00Z";
 const SECOND: &str = "2026-11-26T10:05:00Z";
 const THIRD: &str = "2026-11-26T10:10:00Z";
@@ -132,7 +132,7 @@ async fn reconciles_inventory_and_records_each_head_observation_once() {
     });
     assert_eq!(
         tokio::task::spawn_blocking(move || {
-            post(address, "/v0/attestations", &attestation.to_string())
+            post(address, "/v1/attestations", &attestation.to_string())
         })
         .await
         .expect("the attestation submission finishes")

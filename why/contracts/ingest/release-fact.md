@@ -1,6 +1,6 @@
 # Release fact
 
-The gateway sends one JSON object to the ledger at `POST /v0/facts/releases`.
+The gateway sends one JSON object to the ledger at `POST /v1/facts/releases`.
 The [request schema](release-fact.schema.json) defines the body. The body limit
 is 2 MiB (2,097,152 bytes). The ledger rejects duplicate keys.
 

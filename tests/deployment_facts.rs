@@ -7,7 +7,7 @@ use std::net::SocketAddr;
 use support::{migrated_pool, post, postgres};
 use tokio::net::TcpListener;
 
-const PATH: &str = "/v0/facts/deployments";
+const PATH: &str = "/v1/facts/deployments";
 const SENDER: &str = "github.com/owner/infra";
 const SUBJECT: &str = "github.com/owner/software";
 const TARGET: &str = "production";
@@ -39,7 +39,7 @@ async fn submit(address: SocketAddr, path: &'static str, body: String) -> (u16, 
 async fn register(address: SocketAddr, sender: &str, target: &str) {
     let body = json!({"sender": sender, "targets": [{"name": target}]});
     assert_eq!(
-        submit(address, "/v0/target-registrations", body.to_string())
+        submit(address, "/v1/target-registrations", body.to_string())
             .await
             .0,
         200

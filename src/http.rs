@@ -58,29 +58,29 @@ pub fn router_with_overview_config(pool: PgPool, config: OverviewConfig) -> Rout
         .route_layer(middleware::from_fn(log_read_request))
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
-        .route("/v0/attestations", post(ingest))
+        .route("/v1/attestations", post(ingest))
         .route(
-            "/v0/rule-registrations",
+            "/v1/rule-registrations",
             post(register).layer(DefaultBodyLimit::max(MAX_INGEST_BODY_BYTES)),
         )
         .route(
-            "/v0/rule-set-registrations",
+            "/v1/rule-set-registrations",
             post(register_sets).layer(DefaultBodyLimit::max(MAX_INGEST_BODY_BYTES)),
         )
         .route(
-            "/v0/target-registrations",
+            "/v1/target-registrations",
             post(register_targets).layer(DefaultBodyLimit::max(MAX_INGEST_BODY_BYTES)),
         )
         .route(
-            "/v0/facts/releases",
+            "/v1/facts/releases",
             post(record_release).layer(DefaultBodyLimit::max(MAX_INGEST_BODY_BYTES)),
         )
         .route(
-            "/v0/facts/deployments",
+            "/v1/facts/deployments",
             post(record_deployment).layer(DefaultBodyLimit::max(MAX_INGEST_BODY_BYTES)),
         )
         .route(
-            "/v0/facts/platform-syncs",
+            "/v1/facts/platform-syncs",
             post(record_platform_sync).layer(DefaultBodyLimit::max(MAX_PLATFORM_SYNC_BYTES)),
         )
         .with_state(pool)

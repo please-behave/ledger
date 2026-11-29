@@ -22,7 +22,7 @@ The ledger stores its data in PostgreSQL and is configured through environment v
 
 `ledger migrate` applies the embedded migrations and logs each applied migration's version and name. If it applies none, it logs that the schema is already up to date. Starting `ledger` never migrates. `GET /healthz` answers while the process runs, and `GET /readyz` answers only when the database is reachable and has the schema this build requires.
 
-The ledger accepts attestations with `POST /v0/attestations` and serves them with `GET /v1/attestations`, `GET /v1/attestations/latest` and `GET /v1/attestations/{id}`; the contracts are in [why/contracts](why/contracts).
+The ledger accepts attestations with `POST /v1/attestations` and serves them with `GET /v1/attestations`, `GET /v1/attestations/latest` and `GET /v1/attestations/{id}`; the contracts are in [why/contracts](why/contracts).
 
 Trusted collectors send repository inventory, default-branch head observations and sync heartbeats through the ledger's [internal platform sync endpoint](why/contracts/ingest/platform-sync.md).
 The ledger appends a head only when it differs from the nearest stored earlier observation for that repository and branch, or when no earlier observation exists. Exact retries leave the original observation intact.
