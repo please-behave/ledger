@@ -12,3 +12,5 @@ code:
   - src/**
 tests:
   - tests/**
+docs:
+  - README.md
