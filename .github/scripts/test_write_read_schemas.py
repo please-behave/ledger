@@ -48,7 +48,7 @@ class ReadSchemasArchiveTest(unittest.TestCase):
         for name, content in files.items():
             if name == "manifest.json":
                 continue
-            for reference in read_schemas.references(json.loads(content)):
+            for reference in read_schemas.references(cast("object", json.loads(content))):
                 if reference:
                     self.assertIn(read_schemas.resolve(CONTRACTS, name, reference), files)
 

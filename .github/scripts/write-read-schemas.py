@@ -76,7 +76,9 @@ def collect(contracts: Path, roots: set[str]) -> dict[str, bytes]:
         if name in files:
             continue
         files[name] = (contracts / name).read_bytes()
-        pending += [resolve(contracts, name, reference) for reference in sorted(references(json.loads(files[name]))) if reference]
+        pending += [
+            resolve(contracts, name, reference) for reference in sorted(references(cast("object", json.loads(files[name])))) if reference
+        ]
     return files
 
 
@@ -104,7 +106,7 @@ def main(argv: list[str]) -> int:
         return 2
     output = Path(argv[2])
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_bytes(archive(Path(argv[1])))
+    _ = output.write_bytes(archive(Path(argv[1])))
     return 0
 
 
