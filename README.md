@@ -31,7 +31,7 @@ The ledger appends a head only when it differs from the nearest stored earlier o
 
 Each completed Read API request emits one JSON log line at `INFO` with the message `read request`. The `route` field contains the route pattern (for example, `/v1/attestations/{id}`), `status` contains the HTTP response code, and `duration_ms` measures server time through response creation in milliseconds. This includes error responses. The line omits query parameters, path identifiers, headers and bodies.
 
-It is released as the container image `ghcr.io/please-behave/ledger`. The purpose and principles of Please Behave are in the [Why repository](https://github.com/please-behave/why).
+It is released as the container image `ghcr.io/please-behave/ledger`. Each release also carries the Read API schemas as `ledger-read-schemas.tar.gz`; see [the Read API schemas](why/contracts/read/README.md). The purpose and principles of Please Behave are in the [Why repository](https://github.com/please-behave/why).
 
 ## Read benchmark
 

@@ -2,7 +2,8 @@
   "root": "dist",
   "targets": {
     "linux-amd64": [
-      "ledger-linux-amd64.tar"
+      "ledger-linux-amd64.tar",
+      "assets/ledger-read-schemas.tar.gz"
     ],
     "linux-arm64": [
       "ledger-linux-arm64.tar"

@@ -82,6 +82,9 @@ jobs:
           --label "org.opencontainers.image.revision=${GITHUB_SHA}"
           --output type=oci,dest=dist/ledger-${{ matrix.target }}.tar
           .
+      - name: Build the read API schema archive
+        if: matrix.target == 'linux-amd64'
+        run: python3 -B .github/scripts/write_read_schemas.py why/contracts dist/assets/ledger-read-schemas.tar.gz
       - name: Validate candidate
         uses: christianpflugradt/repository-catalog/actions/release/governance@003d0743138d474c7936023f71155e468aafe3d4 # updates/actions/release
         with:
@@ -131,9 +134,11 @@ jobs:
           operation: verify
           version: ${{ needs.plan.outputs.version }}
       - name: Publish the image and the release
-        uses: christianpflugradt/repository-catalog/actions/release/publish-image@003d0743138d474c7936023f71155e468aafe3d4 # updates/actions/release
+        uses: christianpflugradt/repository-catalog/actions/release/publish@003d0743138d474c7936023f71155e468aafe3d4 # updates/actions/release
         with:
           version: ${{ needs.plan.outputs.version }}
           source-sha: ${{ needs.plan.outputs.source_sha }}
+          images: 'true'
+          assets: dist/assets/ledger-read-schemas.tar.gz
           gateway-url: ${{ secrets.GATEWAY_URL }}
           force: ${{ inputs.force }}
