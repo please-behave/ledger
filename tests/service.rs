@@ -1,4 +1,8 @@
-mod support;
+mod support {
+    pub mod http_get;
+    pub mod http_response;
+    pub mod postgres;
+}
 
 use ledger::{database, http};
 use serde_json::{Value, json};
@@ -6,7 +10,8 @@ use sqlx::PgPool;
 use sqlx::migrate::{Migration, Migrator};
 use std::net::SocketAddr;
 use std::process::Command;
-use support::{get_status, postgres};
+use support::http_get::get;
+use support::postgres::postgres;
 use tokio::net::TcpListener;
 
 const UNREACHABLE_DATABASE: &str = "postgres://postgres:none@127.0.0.1:1/postgres";
@@ -20,7 +25,7 @@ async fn start_service(pool: PgPool) -> SocketAddr {
 }
 
 async fn status(address: SocketAddr, path: &'static str) -> u16 {
-    tokio::task::spawn_blocking(move || get_status(address, path))
+    tokio::task::spawn_blocking(move || get(address, path).0)
         .await
         .expect("the request finishes")
 }

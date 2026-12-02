@@ -1,4 +1,8 @@
-mod support;
+mod support {
+    pub mod envelope;
+    pub mod migrated;
+    pub mod postgres;
+}
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
@@ -6,7 +10,9 @@ use ledger::http;
 use serde_json::Value;
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
-use support::{attestation_envelope, migrated_pool, postgres};
+use support::envelope::attestation_envelope;
+use support::migrated::migrated_pool;
+use support::postgres::postgres;
 use tower::ServiceExt;
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";

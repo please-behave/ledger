@@ -1,4 +1,10 @@
-mod support;
+mod support {
+    pub mod http_get;
+    pub mod http_post;
+    pub mod http_response;
+    pub mod migrated;
+    pub mod postgres;
+}
 
 use ledger::http;
 use serde::Deserialize;
@@ -7,7 +13,10 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::fmt::Write;
 use std::net::SocketAddr;
-use support::{get, migrated_pool, post, postgres};
+use support::http_get::get;
+use support::http_post::post;
+use support::migrated::migrated_pool;
+use support::postgres::postgres;
 use tokio::net::TcpListener;
 
 const ROUTE: &str = "/v1/rule-registrations";

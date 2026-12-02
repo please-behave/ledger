@@ -1,8 +1,12 @@
-mod support;
+mod support {
+    pub mod migrated;
+    pub mod postgres;
+}
 
 use sqlx::PgPool;
 use sqlx::migrate::Migrator;
-use support::{migrated_pool, postgres};
+use support::migrated::migrated_pool;
+use support::postgres::postgres;
 
 const ATTESTATION_ID: &str = "'0192f0a0-0000-7000-8000-000000000001'::uuid";
 const OTHER_ID: &str = "'0192f0a0-0000-7000-8000-000000000002'::uuid";

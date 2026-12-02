@@ -1,10 +1,17 @@
-mod support;
+mod support {
+    pub mod http_post;
+    pub mod http_response;
+    pub mod migrated;
+    pub mod postgres;
+}
 
 use ledger::http;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::net::SocketAddr;
-use support::{migrated_pool, post, postgres};
+use support::http_post::post;
+use support::migrated::migrated_pool;
+use support::postgres::postgres;
 use tokio::net::TcpListener;
 use uuid::Uuid;
 

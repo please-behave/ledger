@@ -1,10 +1,21 @@
-mod support;
+mod support {
+    pub mod envelope;
+    pub mod http_get;
+    pub mod http_post;
+    pub mod http_response;
+    pub mod migrated;
+    pub mod postgres;
+}
 
 use ledger::http;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::net::SocketAddr;
-use support::{attestation_envelope as envelope, get, migrated_pool, post, postgres};
+use support::envelope::attestation_envelope as envelope;
+use support::http_get::get;
+use support::http_post::post;
+use support::migrated::migrated_pool;
+use support::postgres::postgres;
 use tokio::net::TcpListener;
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";

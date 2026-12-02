@@ -31,7 +31,6 @@ tower = { version = "=0.5.3", features = ["util"] }
 
 [lints.rust]
 unsafe_code = "forbid"
-dead_code = "allow" # Every test crate compiles tests/support and uses a different part of it.
 
 [lints.clippy]
 all = { level = "deny", priority = -1 }
