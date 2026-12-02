@@ -1,7 +1,7 @@
 id = "python-tests"
 version = "1.0"
 name = "Python tests"
-description = "Python tests of the local rules pass"
+description = "Python tests of the workflow scripts and the local rules pass"
 enabled = true
 run_at = ["pre-push", "check"]
 

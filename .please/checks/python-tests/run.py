@@ -1,4 +1,4 @@
-"""Run the unit tests of every local rule directory as one suite."""
+"""Run the unit tests of the workflow scripts and every local rule directory as one suite."""
 
 import sys
 import unittest
@@ -6,8 +6,10 @@ from pathlib import Path
 
 
 def main() -> int:
+    root = Path.cwd()
+    directories = [root / ".github/scripts", *sorted((root / ".please/checks").iterdir())]
     suite = unittest.TestSuite()
-    for directory in sorted(filter(Path.is_dir, (Path.cwd() / ".please/checks").iterdir())):
+    for directory in filter(Path.is_dir, directories):
         suite.addTests(unittest.TestLoader().discover(str(directory), "test_*.py", top_level_dir=str(directory)))
     return 0 if unittest.TextTestRunner().run(suite).wasSuccessful() else 1
 
