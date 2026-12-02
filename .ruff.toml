@@ -1,1 +1,20 @@
 line-length = 140
+
+[lint]
+select = ["ALL"]
+ignore = [
+  # Always: every repository carries these.
+  "D",       # Require docstrings where they convey information the code cannot express.
+  "COM812",  # Ruff's formatter owns trailing comma placement.
+  "ISC001",  # Ruff's formatter can join string literals when it collapses lines.
+  "CPY001",  # The license lives in LICENSE, not in file headers.
+  # Scripts: standalone programs that print their result and call trusted tools.
+  "INP001",  # Workflow scripts and rule directories are standalone programs, not importable packages.
+  "T201",    # Scripts report their result on stdout by design.
+]
+
+[lint.per-file-ignores]
+# A crash is a technical failure reported as exit code 2, never a FAIL verdict, so the entry point catches every exception.
+".github/scripts/*.py" = ["BLE001"]
+# The same holds for the local test rule's entry point.
+".please/checks/python-tests/run.py" = ["BLE001"]
