@@ -1,3 +1,4 @@
+use crate::contract::{Contract, is_valid, parse_schema, validator};
 use crate::registration::{Outcome, RegistrationJson};
 use anyhow::{Result, ensure};
 use axum::http::uri::Authority;
@@ -5,12 +6,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use std::sync::LazyLock;
 
-static VALIDATOR: LazyLock<jsonschema::Validator> = LazyLock::new(|| {
-    let schema = serde_json::from_str(include_str!(
+static VALIDATOR: Contract = LazyLock::new(|| {
+    validator(&parse_schema(include_str!(
         "../why/contracts/ingest/rule-set-registration.schema.json"
-    ))
-    .expect("bundled Rule Set registration schema is JSON");
-    jsonschema::validator_for(&schema).expect("bundled Rule Set registration schema is valid")
+    ))?)
 });
 
 #[derive(Deserialize)]
@@ -71,7 +70,7 @@ impl RuleSetRequest {
     pub fn parse(body: &[u8]) -> Result<Self> {
         let RegistrationJson(document) = serde_json::from_slice(body)?;
         ensure!(
-            VALIDATOR.is_valid(&document),
+            is_valid(&VALIDATOR, &document)?,
             "invalid Rule Set registration"
         );
         // Decode the original bytes so the knowledge document can be stored verbatim.

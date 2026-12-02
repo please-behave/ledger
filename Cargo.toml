@@ -28,3 +28,23 @@ path = "tools/read-benchmark/main.rs"
 [dev-dependencies]
 testcontainers = "=0.28.0"
 tower = { version = "=0.5.3", features = ["util"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+dead_code = "allow" # Every test crate compiles tests/support and uses a different part of it.
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+# Typical AI slop and unsafe shortcuts.
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+allow_attributes = "deny"
+undocumented_unsafe_blocks = "deny"
+# Documentation lints that add nothing for unpublished crates.
+missing_errors_doc = "allow" # Crates are not published; signatures and tests state the failures.
+missing_panics_doc = "allow" # Panics are denied by lint, so the remaining ones are invariants.

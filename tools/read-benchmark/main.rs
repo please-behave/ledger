@@ -20,7 +20,7 @@ use uuid::Uuid;
 #[derive(Parser)]
 #[command(about = "Seed and benchmark the ledger reads in a new PostgreSQL schema")]
 struct Args {
-    /// PostgreSQL URL for a disposable database, using a role that can load auto_explain.
+    /// PostgreSQL URL for a disposable database, using a role that can load `auto_explain`.
     #[arg(long)]
     database_url: String,
     #[arg(long, default_value_t = 1)]
@@ -165,7 +165,7 @@ fn summarize(samples: &mut [Duration]) -> (Duration, Duration) {
     let middle = count / 2;
     let median = if count.is_multiple_of(2) {
         let lower = samples[middle - 1];
-        lower + (samples[middle] - lower) / 2
+        lower + samples[middle].abs_diff(lower) / 2
     } else {
         samples[middle]
     };

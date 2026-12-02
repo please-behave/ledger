@@ -26,6 +26,7 @@ files:
   - why/contracts/ingest/platform-sync.schema.json
 depends_on:
   - COMP-0001
+  - COMP-0003
 requirements:
   - REQ-0056
   - REQ-0057

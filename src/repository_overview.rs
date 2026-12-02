@@ -133,21 +133,20 @@ impl RepositoryFacts {
         config: &OverviewConfig,
         pending_age_seconds: Option<i64>,
     ) -> (RepositoryState, Option<usize>) {
-        use RepositoryState::*;
         match (&self.latest_check, &self.head, pending_age_seconds) {
-            _ if stale(self.completed_at, now, config) => (Unknown, None),
-            (None, _, _) => (NeverIntegrated, None),
-            (_, None, _) => (Unknown, None),
-            (_, Some(head), _) if head.direct_evidence => (Current, None),
+            _ if stale(self.completed_at, now, config) => (RepositoryState::Unknown, None),
+            (None, _, _) => (RepositoryState::NeverIntegrated, None),
+            (_, None, _) => (RepositoryState::Unknown, None),
+            (_, Some(head), _) if head.direct_evidence => (RepositoryState::Current, None),
             (_, _, Some(age)) if age >= config.grace_seconds => {
                 let overdue_seconds = age - config.grace_seconds;
                 let step = config
                     .overdue_step_seconds
                     .partition_point(|step| *step <= overdue_seconds);
-                (Overdue, Some(step))
+                (RepositoryState::Overdue, Some(step))
             }
-            (_, _, Some(_)) => (Pending, None),
-            _ => (Unknown, None),
+            (_, _, Some(_)) => (RepositoryState::Pending, None),
+            _ => (RepositoryState::Unknown, None),
         }
     }
 }

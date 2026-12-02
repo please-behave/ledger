@@ -518,14 +518,14 @@ const READ_RULE_MEMBERSHIPS: &str = r#",
     from selected_rules left join memberships using (source, path, id, version)
 "#;
 
-const GREATEST_SET_VERSIONS: &str = r#",
+const GREATEST_SET_VERSIONS: &str = r",
     set_versions as (
         select distinct on (source, path, id) source, path, id, version, name, members
         from rule_set_registrations
         order by source, path, id, split_part(version, '.', 1)::numeric desc,
                  split_part(version, '.', 2)::numeric desc
     )
-"#;
+";
 
 pub(crate) async fn registered_rules(
     pool: &PgPool,

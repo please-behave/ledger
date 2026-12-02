@@ -1,3 +1,4 @@
+use crate::contract::{Contract, is_valid, parse_schema, validator};
 use serde::{Deserialize, Deserializer, de::Error};
 use serde_json::Value;
 use std::sync::LazyLock;
@@ -9,13 +10,11 @@ const MAX_RULE_ID_CHARS: usize = 128;
 const MAX_RULE_VERSION_CHARS: usize = 64;
 const MAX_RULE_DIGEST_CHARS: usize = 128;
 
-static BOUND_RULE_SETS_VALIDATOR: LazyLock<jsonschema::Validator> = LazyLock::new(|| {
-    let schema: Value = serde_json::from_str(include_str!(
+static BOUND_RULE_SETS_VALIDATOR: Contract = LazyLock::new(|| {
+    let schema = parse_schema(include_str!(
         "../why/contracts/ingest/attestation.schema.json"
-    ))
-    .expect("bundled attestation schema is JSON");
-    jsonschema::draft202012::new(&schema["$defs"]["boundRuleSets"])
-        .expect("bundled Rule Set binding schema is valid")
+    ))?;
+    validator(&schema["$defs"]["boundRuleSets"])
 });
 
 #[derive(Deserialize)]
@@ -69,7 +68,7 @@ fn empty_rule_sets() -> Value {
 
 fn deserialize_rule_sets<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Value, D::Error> {
     let rule_sets = Value::deserialize(deserializer)?;
-    if BOUND_RULE_SETS_VALIDATOR.is_valid(&rule_sets) {
+    if is_valid(&BOUND_RULE_SETS_VALIDATOR, &rule_sets).map_err(D::Error::custom)? {
         Ok(rule_sets)
     } else {
         Err(D::Error::custom("invalid bound Rule Sets"))
@@ -177,6 +176,7 @@ pub enum Status {
 }
 
 impl Overall {
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Pass => "PASS",
@@ -187,6 +187,7 @@ impl Overall {
 }
 
 impl Kind {
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Check => "check",
@@ -197,6 +198,7 @@ impl Kind {
 }
 
 impl Status {
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Pass => "PASS",

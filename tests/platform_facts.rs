@@ -35,7 +35,7 @@ fn head(name: &str, commit: &str, observed_at: &str) -> Value {
     })
 }
 
-fn sync(scope: &str, completed_at: &str, inventory: Vec<Value>, heads: Vec<Value>) -> Value {
+fn sync(scope: &str, completed_at: &str, inventory: &[Value], heads: &[Value]) -> Value {
     json!({
         "sender": "github-collector",
         "platform": "github",
@@ -63,7 +63,7 @@ async fn submit(address: SocketAddr, body: String) -> (u16, String) {
 async fn report(address: SocketAddr, snapshot: &Value) {
     let (status, body) = submit(address, snapshot.to_string()).await;
     assert_eq!(status, 204);
-    assert!(body.is_empty());
+    assert_eq!(body, "");
 }
 
 async fn counts(pool: &PgPool) -> (i64, i64, i64) {
@@ -87,8 +87,8 @@ async fn reconciles_inventory_and_records_each_head_observation_once() {
     let first = sync(
         "Owner/*",
         FIRST,
-        vec![repository("Name"), repository("Other")],
-        vec![head("NAME", &COMMIT.to_ascii_uppercase(), FIRST)],
+        &[repository("Name"), repository("Other")],
+        &[head("NAME", &COMMIT.to_ascii_uppercase(), FIRST)],
     );
     tokio::join!(report(address, &first), report(address, &first));
     assert_eq!(counts(&pool).await, (2, 1, 1));
@@ -105,16 +105,16 @@ async fn reconciles_inventory_and_records_each_head_observation_once() {
     let next = sync(
         "owner/*",
         SECOND,
-        vec![changed.clone()],
-        vec![head("name", OTHER_COMMIT, SECOND)],
+        &[changed.clone()],
+        &[head("name", OTHER_COMMIT, SECOND)],
     );
     report(address, &next).await;
     report(address, &next).await;
     let unchanged = sync(
         "owner/*",
         THIRD,
-        vec![changed],
-        vec![head("name", OTHER_COMMIT, THIRD)],
+        &[changed],
+        &[head("name", OTHER_COMMIT, THIRD)],
     );
     report(address, &unchanged).await;
     assert_eq!(counts(&pool).await, (2, 2, 1));
@@ -167,8 +167,8 @@ async fn reconciles_inventory_and_records_each_head_observation_once() {
     let returned = sync(
         "owner/*",
         FOURTH,
-        vec![repository("name"), repository("other")],
-        vec![head("name", COMMIT, FOURTH)],
+        &[repository("name"), repository("other")],
+        &[head("name", COMMIT, FOURTH)],
     );
     report(address, &returned).await;
     report(address, &next).await;
@@ -231,8 +231,8 @@ async fn deduplicates_late_heads_across_overlapping_scopes() {
         let snapshot = sync(
             scope,
             completed_at,
-            vec![repository("name")],
-            vec![head("name", commit, observed_at)],
+            &[repository("name")],
+            &[head("name", commit, observed_at)],
         );
         report(address, &snapshot).await;
     }
@@ -241,8 +241,8 @@ async fn deduplicates_late_heads_across_overlapping_scopes() {
     let late_change = sync(
         "owner/name",
         FOURTH,
-        vec![repository("name")],
-        vec![head("name", OTHER_COMMIT, THIRD)],
+        &[repository("name")],
+        &[head("name", OTHER_COMMIT, THIRD)],
     );
     report(address, &late_change).await;
     let heads: Vec<(String, bool)> = sqlx::query_as(
@@ -269,7 +269,7 @@ async fn reconciles_overlapping_scopes_by_completion_time() {
     let database = postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
-    let initial = sync("owner/*", THIRD, vec![repository("name")], vec![]);
+    let initial = sync("owner/*", THIRD, &[repository("name")], &[]);
     let mut other_host = initial.clone();
     other_host["host"] = json!("git.example.org");
     report(address, &other_host).await;
@@ -282,8 +282,8 @@ async fn reconciles_overlapping_scopes_by_completion_time() {
     let late = sync(
         "owner/late",
         FIRST,
-        vec![repository("late")],
-        vec![old_head.clone()],
+        &[repository("late")],
+        std::slice::from_ref(&old_head),
     );
     report(address, &late).await;
     let marked_gone: bool = sqlx::query_scalar(
@@ -296,14 +296,9 @@ async fn reconciles_overlapping_scopes_by_completion_time() {
     .expect("read the inventory introduced by a late report");
     assert!(marked_gone);
 
-    let found = sync(
-        "owner/late",
-        FOURTH,
-        vec![repository("late")],
-        vec![old_head],
-    );
+    let found = sync("owner/late", FOURTH, &[repository("late")], &[old_head]);
     report(address, &found).await;
-    report(address, &sync("owner/name", FOURTH, vec![], vec![])).await;
+    report(address, &sync("owner/name", FOURTH, &[], &[])).await;
     let gone: Vec<(String, String, String)> = sqlx::query_as(
         "select platform, host, name from repository_inventory where gone_at is not null",
     )
@@ -328,8 +323,8 @@ async fn rejects_invalid_platform_syncs() {
     let snapshot = sync(
         "owner/name",
         FIRST,
-        vec![entry],
-        vec![head("name", COMMIT, FIRST)],
+        &[entry],
+        &[head("name", COMMIT, FIRST)],
     );
     let mut invalid = vec![
         ("/scope", json!("owner/*/name")),
@@ -421,8 +416,8 @@ async fn rolls_back_inventory_and_heartbeat_if_head_storage_fails() {
     let snapshot = sync(
         "owner/*",
         FIRST,
-        vec![repository("name")],
-        vec![head("name", COMMIT, FIRST)],
+        &[repository("name")],
+        &[head("name", COMMIT, FIRST)],
     );
     assert_eq!(submit(address, snapshot.to_string()).await.0, 500);
     assert_eq!(counts(&pool).await, (0, 0, 0));

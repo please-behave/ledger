@@ -7,6 +7,8 @@ scope:
     Validates an envelope against the bundled attestation schema and rejects unknown fields.
   - >-
     Provides the shared format checks for commits, versions, rule identities and the authentication method.
+  - >-
+    Provides the schema validation shared by every ingest document and reports a bundled schema that cannot be built as an error.
 out_of_scope:
   - description: Storing an attestation and its results.
     owner: COMP-0007
@@ -19,6 +21,7 @@ must_not:
     Accept a field that the contract does not define.
 files:
   - src/attestation.rs
+  - src/contract.rs
   - why/contracts/ingest/attestation.schema.json
 depends_on: []
 requirements:

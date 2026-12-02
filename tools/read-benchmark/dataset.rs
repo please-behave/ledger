@@ -8,7 +8,7 @@ pub const ATTESTATIONS: u32 = 20_000;
 pub const OWNER: &str = "benchmark";
 
 pub fn epoch() -> DateTime<Utc> {
-    DateTime::from_timestamp(1_767_225_600, 0).expect("benchmark epoch is valid")
+    DateTime::UNIX_EPOCH + TimeDelta::seconds(1_767_225_600)
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -57,13 +57,12 @@ impl Dataset {
             .saturating_sub(repositories / 20)
             .min(attestations);
         let mut data = Self {
-            repositories: ranking
-                .iter()
-                .enumerate()
+            repositories: (0..repositories)
+                .zip(&ranking)
                 .map(|(rank, (_, number))| Repository {
                     name: format!("repo-{number:06}"),
                     head: hex(&hash(seed, "head", *number)),
-                    profile: match rank as u32 {
+                    profile: match rank {
                         rank if rank >= active => Profile::NeverIntegrated,
                         rank if (1..=active / 10).contains(&rank) => Profile::Failing,
                         rank if (active / 10 + 1..=active / 5).contains(&rank) => Profile::Overdue,
@@ -80,7 +79,7 @@ impl Dataset {
             let repository = &mut data.repositories[rank as usize];
             let received_at =
                 epoch() - TimeDelta::days(3) - TimeDelta::minutes(i64::from(attestations - number));
-            let id = ((received_at.timestamp_millis() as u128) << 80)
+            let id = (u128::from(received_at.timestamp_millis().cast_unsigned()) << 80)
                 | (0x7000 << 64)
                 | (0x8000 << 48)
                 | u128::from(number);

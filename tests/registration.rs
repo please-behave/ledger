@@ -5,6 +5,7 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use std::fmt::Write;
 use std::net::SocketAddr;
 use support::{get, migrated_pool, post, postgres};
 use tokio::net::TcpListener;
@@ -76,8 +77,10 @@ fn registry_after(route: &str, cursor: &Value, limit: usize) -> String {
     let encoded: String = cursor
         .to_string()
         .bytes()
-        .map(|byte| format!("%{byte:02X}"))
-        .collect();
+        .fold(String::new(), |mut encoded, byte| {
+            write!(encoded, "%{byte:02X}").unwrap();
+            encoded
+        });
     format!("{route}?limit={limit}&before={encoded}")
 }
 
@@ -371,6 +374,14 @@ async fn stored_review(pool: &PgPool) -> Value {
     .expect("the original review registration")
 }
 
+#[derive(Deserialize)]
+struct ReviewInput {
+    name: String,
+    description: String,
+    prompt: String,
+    knowledge: Box<RawValue>,
+}
+
 // @verifies REQ-0023, REQ-0026
 #[tokio::test(flavor = "multi_thread")]
 async fn registrations_match_vectors_and_preserve_the_original() {
@@ -393,13 +404,6 @@ async fn registrations_match_vectors_and_preserve_the_original() {
         ])
     );
 
-    #[derive(Deserialize)]
-    struct ReviewInput {
-        name: String,
-        description: String,
-        prompt: String,
-        knowledge: Box<RawValue>,
-    }
     let review: ReviewInput = serde_json::from_str(vectors[1].input.get()).unwrap();
     let original = stored_review(&pool).await;
     assert_eq!(original["name"], review.name);
@@ -575,7 +579,7 @@ fn set_member() -> Value {
     rule
 }
 
-fn rule_set(members: Value) -> Value {
+fn rule_set(members: &Value) -> Value {
     json!({
         "source": "github.com/example/sets",
         "path": ".",
@@ -585,7 +589,7 @@ fn rule_set(members: Value) -> Value {
     })
 }
 
-fn set_batch(sets: Vec<Value>) -> Value {
+fn set_batch(sets: &[Value]) -> Value {
     json!({"sender": "ci", "commit": COMMIT, "sets": sets})
 }
 
@@ -619,24 +623,24 @@ async fn rule_reads_include_memberships_for_the_exact_registered_version() {
     latest_member["version"] = latest_rule["version"].clone();
     latest_member["digest"] = receipt[1]["digest"].clone();
 
-    let mut older = rule_set(json!([older_member]));
+    let mut older = rule_set(&json!([older_member]));
     older["version"] = json!("2.2");
-    let mut latest = rule_set(json!([latest_member]));
+    let mut latest = rule_set(&json!([latest_member]));
     latest["version"] = json!("2.10");
     latest["name"] = json!("  <b>Baseline</b> & more\r\n");
     let mut intermediate = latest.clone();
     intermediate["version"] = json!("2.3");
     intermediate["name"] = json!("Previous display name");
-    let mut second = rule_set(json!([latest_member]));
+    let mut second = rule_set(&json!([latest_member]));
     second["id"] = json!("second");
-    let mut archived = rule_set(json!([latest_member]));
+    let mut archived = rule_set(&json!([latest_member]));
     archived["id"] = json!("archive");
-    let mut empty = rule_set(json!([]));
+    let mut empty = rule_set(&json!([]));
     empty["id"] = json!("archive");
     empty["version"] = json!("2.0");
     let receipts = set_outcomes(
         address,
-        set_batch(vec![latest, empty, older, archived, intermediate, second]),
+        set_batch(&[latest, empty, older, archived, intermediate, second]),
     )
     .await;
     assert_eq!(receipts.as_array().unwrap().len(), 6);
@@ -737,7 +741,7 @@ async fn set_registrations_preserve_the_original_and_store_new_versions() {
     );
 
     let members = json!([set_member()]);
-    let mut set = rule_set(members.clone());
+    let mut set = rule_set(&members);
     set["name"] = json!("Original 📝");
     set["description"] = json!("  <data>.\r\nSecond line.");
     set["knowledge"] = json!({
@@ -748,7 +752,7 @@ async fn set_registrations_preserve_the_original_and_store_new_versions() {
         "admission": ["Formatting rules."],
         "execution_points": "Check"
     });
-    let created = set_outcomes(address, set_batch(vec![set.clone()])).await;
+    let created = set_outcomes(address, set_batch(&[set.clone()])).await;
     assert_eq!(
         created,
         json!([{"outcome": "created", "digest": SET_DIGEST}])
@@ -763,13 +767,13 @@ async fn set_registrations_preserve_the_original_and_store_new_versions() {
     assert_eq!(original["digest"], SET_DIGEST);
     assert!(original["registered_at"].is_string());
 
-    let mut retry = rule_set(members);
+    let mut retry = rule_set(&members);
     retry["name"] = json!("Different display name");
     let mut changed = retry.clone();
     changed["members"][0]["enabled"] = json!(true);
     let mut next = changed.clone();
     next["version"] = json!("1.1");
-    let mut request = set_batch(vec![retry, changed, next]);
+    let mut request = set_batch(&[retry, changed, next]);
     request["commit"] = json!(RETRY_COMMIT);
     request["sender"] = json!("another-ci");
     let receipts = set_outcomes(address, request).await;
@@ -800,10 +804,10 @@ async fn reads_paged_rule_sets_and_full_version_histories() {
     let database = postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool).await;
-    assert!(rules_page(address, LIST).await.is_empty());
+    assert_eq!(rules_page(address, LIST).await, Vec::<Value>::new());
     outcomes(address, batch("ci", COMMIT, vectors()[0].input.get())).await;
 
-    let mut latest = rule_set(json!([set_member()]));
+    let mut latest = rule_set(&json!([set_member()]));
     latest["path"] = json!("quality/one & two+");
     latest["version"] = json!("10.0");
     latest["name"] = json!("<b>Baseline</b>");
@@ -825,11 +829,11 @@ async fn reads_paged_rule_sets_and_full_version_histories() {
     let mut oldest = older.clone();
     oldest["version"] = json!("2.2");
     oldest["members"] = json!([]);
-    let mut other = rule_set(json!([]));
+    let mut other = rule_set(&json!([]));
     other["id"] = json!("other");
 
     let sets = vec![latest.clone(), older.clone(), oldest.clone(), other];
-    let receipts = set_outcomes(address, set_batch(sets)).await;
+    let receipts = set_outcomes(address, set_batch(&sets)).await;
     assert!(
         receipts
             .as_array()
@@ -873,7 +877,7 @@ async fn reads_paged_rule_sets_and_full_version_histories() {
 
     latest["version"] = json!("10.1");
     latest["name"] = json!("Z renamed");
-    let mut request = set_batch(vec![latest]);
+    let mut request = set_batch(&[latest]);
     request["commit"] = json!(RETRY_COMMIT);
     assert_eq!(
         set_outcomes(address, request).await[0]["outcome"],
@@ -925,10 +929,10 @@ async fn reports_all_invalid_members_without_inserting_the_failed_sets() {
     missing["version"] = json!("1.1");
     let mut mismatch = matching.clone();
     mismatch["digest"] = json!(format!("v1:sha256:{}", "0".repeat(64)));
-    let invalid = rule_set(json!([missing, matching, mismatch]));
-    let mut valid = rule_set(json!([]));
+    let invalid = rule_set(&json!([missing, matching, mismatch]));
+    let mut valid = rule_set(&json!([]));
     valid["id"] = json!("empty");
-    let receipts = set_outcomes(address, set_batch(vec![invalid, valid])).await;
+    let receipts = set_outcomes(address, set_batch(&[invalid, valid])).await;
     assert_eq!(
         receipts[0],
         json!({"outcome": "invalid_members", "failures": [
@@ -950,7 +954,7 @@ async fn rejects_malformed_rule_set_batches_before_any_writes() {
     let database = postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
-    let valid = rule_set(json!([]));
+    let valid = rule_set(&json!([]));
     let mut unknown_field = valid.clone();
     unknown_field["members"] = json!([set_member()]);
     unknown_field["members"][0]["unexpected"] = json!(true);
@@ -965,15 +969,15 @@ async fn rejects_malformed_rule_set_batches_before_any_writes() {
         long_name,
         bad_host,
         bad_knowledge,
-        rule_set(json!(vec![set_member(); 257])),
+        rule_set(&json!(vec![set_member(); 257])),
     ] {
-        let body = set_batch(vec![valid.clone(), invalid]).to_string();
+        let body = set_batch(&[valid.clone(), invalid]).to_string();
         assert_eq!(submit_to(address, RULE_SET_ROUTE, body).await.0, 400);
     }
-    let mut body = set_batch(vec![valid.clone()]).to_string();
+    let mut body = set_batch(std::slice::from_ref(&valid)).to_string();
     let duplicate = body.replace(r#""version":"1.0""#, r#""version":"1.0","version":"1.0""#);
     assert_eq!(submit_to(address, RULE_SET_ROUTE, duplicate).await.0, 400);
-    let oversized_batch = set_batch(vec![valid; 101]).to_string();
+    let oversized_batch = set_batch(&vec![valid; 101]).to_string();
     assert_eq!(
         submit_to(address, RULE_SET_ROUTE, oversized_batch).await.0,
         400

@@ -115,7 +115,7 @@ async fn migrate_creates_the_schema_and_is_idempotent() {
 #[tokio::test]
 async fn rule_identity_migrations_preserve_existing_rows_and_legacy_inserts() {
     const MIGRATIONS: Migrator = sqlx::migrate!();
-    const ORIGINAL_SCHEMA: i64 = 20261121000000;
+    const ORIGINAL_SCHEMA: i64 = 20_261_121_000_000;
     let database = postgres().await;
     let pool = ledger::database::connect(&database.url)
         .await
@@ -176,7 +176,7 @@ async fn rule_identity_migrations_preserve_existing_rows_and_legacy_inserts() {
 #[tokio::test]
 async fn rule_registry_migration_preserves_attestations_and_keys_versions() {
     const MIGRATIONS: Migrator = sqlx::migrate!();
-    const PRE_REGISTRY_SCHEMA: i64 = 20261122000001;
+    const PRE_REGISTRY_SCHEMA: i64 = 20_261_122_000_001;
     let database = postgres().await;
     let pool = ledger::database::connect(&database.url)
         .await
@@ -231,7 +231,7 @@ async fn rule_registry_migration_preserves_attestations_and_keys_versions() {
 #[tokio::test]
 async fn rule_set_registry_migration_preserves_rules_and_stores_set_versions() {
     const MIGRATIONS: Migrator = sqlx::migrate!();
-    const PRE_SET_REGISTRY_SCHEMA: i64 = 20261122000002;
+    const PRE_SET_REGISTRY_SCHEMA: i64 = 20_261_122_000_002;
     const SOURCE: &str = "github.com/owner/name";
     const DIGEST: &str =
         "v1:sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -331,7 +331,7 @@ async fn rule_set_registry_migration_preserves_rules_and_stores_set_versions() {
 #[tokio::test]
 async fn rule_set_binding_migration_preserves_attestations_and_legacy_inserts() {
     const MIGRATIONS: Migrator = sqlx::migrate!();
-    const PRE_BINDING_SCHEMA: i64 = 20261125000000;
+    const PRE_BINDING_SCHEMA: i64 = 20_261_125_000_000;
 
     let database = postgres().await;
     let pool = ledger::database::connect(&database.url)
@@ -403,7 +403,7 @@ async fn rule_set_binding_migration_preserves_attestations_and_legacy_inserts() 
 #[tokio::test]
 async fn release_fact_migration_preserves_attestations_and_keys_releases_by_repository() {
     const MIGRATIONS: Migrator = sqlx::migrate!();
-    const PRE_RELEASE_FACT_SCHEMA: i64 = 20261125000001;
+    const PRE_RELEASE_FACT_SCHEMA: i64 = 20_261_125_000_001;
     const REPOSITORY: &str = "example.com/owner/project";
     const VERSION: &str = "November release";
     const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -491,7 +491,7 @@ async fn release_fact_migration_preserves_attestations_and_keys_releases_by_repo
 #[tokio::test]
 async fn deployment_target_migration_preserves_attestations_and_keys_targets_by_owner() {
     const MIGRATIONS: Migrator = sqlx::migrate!();
-    const PRE_TARGET_SCHEMA: i64 = 20261125000002;
+    const PRE_TARGET_SCHEMA: i64 = 20_261_125_000_002;
     const OWNER: &str = "github.com/owner/project";
     const NAME: &str = "production.eu-west_1";
     const DESCRIPTION: &str = "Production in Europe";
@@ -570,7 +570,7 @@ async fn deployment_target_migration_preserves_attestations_and_keys_targets_by_
 #[tokio::test]
 async fn deployment_event_migration_preserves_targets_and_accepts_rollback_history() {
     const MIGRATIONS: Migrator = sqlx::migrate!();
-    const PRE_DEPLOYMENT_SCHEMA: i64 = 20261126000000;
+    const PRE_DEPLOYMENT_SCHEMA: i64 = 20_261_126_000_000;
     const OWNER: &str = "github.com/owner/infra";
     const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
@@ -653,7 +653,7 @@ async fn deployment_event_migration_preserves_targets_and_accepts_rollback_histo
 #[tokio::test]
 async fn platform_fact_migration_preserves_attestations_and_keys_facts() {
     const MIGRATIONS: Migrator = sqlx::migrate!();
-    const PRE_PLATFORM_FACTS_SCHEMA: i64 = 20261126000002;
+    const PRE_PLATFORM_FACTS_SCHEMA: i64 = 20_261_126_000_002;
     const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
     const OTHER_COMMIT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 

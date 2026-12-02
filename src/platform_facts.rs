@@ -1,4 +1,5 @@
-use anyhow::{Result, ensure};
+use crate::contract::{Contract, is_valid, parse_schema};
+use anyhow::{Context, Result, anyhow, ensure};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -7,15 +8,14 @@ use sqlx::types::Json;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
-static VALIDATOR: LazyLock<jsonschema::Validator> = LazyLock::new(|| {
-    let schema = serde_json::from_str(include_str!(
+static VALIDATOR: Contract = LazyLock::new(|| {
+    let schema = parse_schema(include_str!(
         "../why/contracts/ingest/platform-sync.schema.json"
-    ))
-    .expect("bundled platform sync schema is JSON");
+    ))?;
     jsonschema::options()
         .should_validate_formats(true)
         .build(&schema)
-        .expect("bundled platform sync schema is valid")
+        .map_err(|error| anyhow!("invalid bundled schema: {error}"))
 });
 
 #[derive(Deserialize)]
@@ -55,7 +55,7 @@ impl PlatformSync {
         // Typed decoding rejects duplicate keys, which a JSON value would silently collapse.
         let mut sync: Self = serde_json::from_slice(body)?;
         let document = serde_json::from_slice(body)?;
-        ensure!(VALIDATOR.is_valid(&document), "invalid platform sync");
+        ensure!(is_valid(&VALIDATOR, &document)?, "invalid platform sync");
 
         sync.host.make_ascii_lowercase();
         if sync.platform == "github" {
@@ -71,7 +71,7 @@ impl PlatformSync {
             head.commit_sha.make_ascii_lowercase();
         }
 
-        let (_, scoped_name) = sync.scope_parts();
+        let (_, scoped_name) = sync.scope_parts().context("invalid scope")?;
         let mut branches = HashMap::new();
         for entry in &sync.inventory {
             ensure!(
@@ -100,13 +100,15 @@ impl PlatformSync {
         Ok(sync)
     }
 
-    fn scope_parts(&self) -> (&str, Option<&str>) {
-        let (owner, name) = self.scope.split_once('/').expect("validated scope");
-        (owner, (name != "*").then_some(name))
+    fn scope_parts(&self) -> Option<(&str, Option<&str>)> {
+        let (owner, name) = self.scope.split_once('/')?;
+        Some((owner, (name != "*").then_some(name)))
     }
 
     pub(crate) async fn store(&self, pool: &PgPool) -> Result<(), sqlx::Error> {
-        let (owner, scoped_name) = self.scope_parts();
+        let (owner, scoped_name) = self
+            .scope_parts()
+            .ok_or_else(|| sqlx::Error::Protocol("scope was not validated".into()))?;
         let mut transaction = pool.begin().await?;
         // An owner-wide scope overlaps every single-repository scope for the same owner.
         sqlx::query(

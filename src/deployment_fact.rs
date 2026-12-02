@@ -1,15 +1,14 @@
 use crate::attestation::AuthMethod;
+use crate::contract::{Contract, is_valid, parse_schema, validator};
 use crate::registration::RegistrationJson;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 
-static VALIDATOR: LazyLock<jsonschema::Validator> = LazyLock::new(|| {
-    let schema = serde_json::from_str(include_str!(
+static VALIDATOR: Contract = LazyLock::new(|| {
+    validator(&parse_schema(include_str!(
         "../why/contracts/ingest/deployment-fact.schema.json"
-    ))
-    .expect("bundled deployment fact schema is JSON");
-    jsonschema::validator_for(&schema).expect("bundled deployment fact schema is valid")
+    ))?)
 });
 
 #[derive(Deserialize)]
@@ -25,7 +24,7 @@ pub(crate) struct DeploymentFact {
 impl DeploymentFact {
     pub fn parse(body: &[u8]) -> Result<Self> {
         let RegistrationJson(document) = serde_json::from_slice(body)?;
-        ensure!(VALIDATOR.is_valid(&document), "invalid deployment fact");
+        ensure!(is_valid(&VALIDATOR, &document)?, "invalid deployment fact");
         Ok(serde_json::from_value(document)?)
     }
 }

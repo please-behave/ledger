@@ -1,5 +1,6 @@
 pub mod attestation;
 pub mod config;
+mod contract;
 pub mod database;
 mod deployment_fact;
 pub mod http;

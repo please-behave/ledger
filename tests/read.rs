@@ -146,11 +146,7 @@ fn compliance_evidence(
     report
 }
 
-// @verifies REQ-0040, REQ-0041, REQ-0046, REQ-0048, REQ-0055: the reads share check evidence.
-#[tokio::test(flavor = "multi_thread")]
-async fn rule_set_compliance_uses_only_the_newest_check_evidence() {
-    let postgres = postgres().await;
-    let address = start_service(migrated_pool(&postgres).await).await;
+async fn register_compliance_rules(address: SocketAddr) -> Vec<Value> {
     let rules: Vec<Value> = (0..5)
         .map(|index| {
             json!({
@@ -171,9 +167,6 @@ async fn rule_set_compliance_uses_only_the_newest_check_evidence() {
             "version": rule["version"], "digest": outcomes[index]["digest"], "enabled": index != 2
         })
     }).collect();
-    let baseline = set_binding("baseline", "1.0", &["check"]);
-    let secondary = set_binding("secondary", "1.0", &["check"]);
-    let unregistered = set_binding("baseline", "9.0", &["check"]);
     let mut registered_sets = Vec::new();
     for (id, version, name, members) in [
         ("baseline", "1.0", Some("Baseline"), &members[..]),
@@ -194,6 +187,61 @@ async fn rule_set_compliance_uses_only_the_newest_check_evidence() {
         json!({"sender": "ci", "commit": COMMIT, "sets": registered_sets}),
     )
     .await;
+    rules
+}
+
+async fn releases_and_deployments_carry_commit_evidence(address: SocketAddr) {
+    register_target(address, "ci", "production").await;
+    for repository in ["complete", "incomplete", "unknown"] {
+        record_release(address, repository, "v1", COMMIT).await;
+        record_deployment(
+            address,
+            json!({
+                "target": "production", "repository": repository, "version": "v1",
+                "sender": "ci", "auth_method": "api_key"
+            }),
+        )
+        .await;
+        let (_, releases) =
+            read_json(address, format!("/v1/releases?repository={repository}")).await;
+        let (_, release) = read_json(
+            address,
+            format!("/v1/releases/detail?repository={repository}&version=v1"),
+        )
+        .await;
+        assert_eq!(
+            release["evidence"],
+            commit_evidence(address, repository, COMMIT).await
+        );
+        let completed = if repository == "complete" {
+            json!([
+                {"source": SET_SOURCE, "path": ".", "id": "baseline", "version": "1.0", "name": "Baseline"},
+                {"source": SET_SOURCE, "path": ".", "id": "secondary", "version": "1.0", "name": "secondary"}
+            ])
+        } else {
+            json!([])
+        };
+        assert_eq!(
+            releases[0]["evidence"],
+            json!({"overall": release["evidence"]["overall"], "completed_rule_sets": completed})
+        );
+        let (status, deployments) =
+            read_json(address, format!("{DEPLOYMENTS}?repository={repository}")).await;
+        assert_eq!(status, 200);
+        assert_eq!(deployments[0]["state"], "evidence");
+        assert_eq!(deployments[0]["evidence"], releases[0]["evidence"]);
+    }
+}
+
+// @verifies REQ-0040, REQ-0041, REQ-0046, REQ-0048, REQ-0055: the reads share check evidence.
+#[tokio::test(flavor = "multi_thread")]
+async fn rule_set_compliance_uses_only_the_newest_check_evidence() {
+    let postgres = postgres().await;
+    let address = start_service(migrated_pool(&postgres).await).await;
+    let rules = register_compliance_rules(address).await;
+    let baseline = set_binding("baseline", "1.0", &["check"]);
+    let secondary = set_binding("secondary", "1.0", &["check"]);
+    let unregistered = set_binding("baseline", "9.0", &["check"]);
 
     for (repository, points, bindings) in [
         (
@@ -294,46 +342,7 @@ async fn rule_set_compliance_uses_only_the_newest_check_evidence() {
              "registered": false, "complete": false, "non_passing_members": []}
         ])
     );
-    register_target(address, "ci", "production").await;
-    for repository in ["complete", "incomplete", "unknown"] {
-        record_release(address, repository, "v1", COMMIT).await;
-        record_deployment(
-            address,
-            json!({
-                "target": "production", "repository": repository, "version": "v1",
-                "sender": "ci", "auth_method": "api_key"
-            }),
-        )
-        .await;
-        let (_, releases) =
-            read_json(address, format!("/v1/releases?repository={repository}")).await;
-        let (_, release) = read_json(
-            address,
-            format!("/v1/releases/detail?repository={repository}&version=v1"),
-        )
-        .await;
-        assert_eq!(
-            release["evidence"],
-            commit_evidence(address, repository, COMMIT).await
-        );
-        let completed = if repository == "complete" {
-            json!([
-                {"source": SET_SOURCE, "path": ".", "id": "baseline", "version": "1.0", "name": "Baseline"},
-                {"source": SET_SOURCE, "path": ".", "id": "secondary", "version": "1.0", "name": "secondary"}
-            ])
-        } else {
-            json!([])
-        };
-        assert_eq!(
-            releases[0]["evidence"],
-            json!({"overall": release["evidence"]["overall"], "completed_rule_sets": completed})
-        );
-        let (status, deployments) =
-            read_json(address, format!("{DEPLOYMENTS}?repository={repository}")).await;
-        assert_eq!(status, 200);
-        assert_eq!(deployments[0]["state"], "evidence");
-        assert_eq!(deployments[0]["evidence"], releases[0]["evidence"]);
-    }
+    releases_and_deployments_carry_commit_evidence(address).await;
     for repository in ["no-longer-bound", "ignored-binding"] {
         assert_eq!(
             commit_evidence(address, repository, COMMIT).await["rule_sets"],
@@ -562,6 +571,36 @@ async fn release_reads_page_by_receipt_and_show_late_evidence() {
     }
 }
 
+async fn assert_deployment_queries_rejected(
+    address: SocketAddr,
+    filtered: &str,
+    other_cursor: &str,
+) {
+    for query in [
+        "limit=0",
+        "limit=201",
+        "limit=1&limit=2",
+        "repository=",
+        "repository=%00",
+        "before=0",
+        "before=invalid",
+        "before=9999",
+        "extra=1",
+    ] {
+        assert_eq!(
+            read_json(address, format!("{DEPLOYMENTS}?{query}")).await.0,
+            400,
+            "{query}"
+        );
+    }
+    assert_eq!(
+        read_json(address, format!("{filtered}&before={other_cursor}"))
+            .await
+            .0,
+        400
+    );
+}
+
 // @verifies REQ-0019, REQ-0054, REQ-0055: current deployment pages reflect late releases and evidence.
 #[tokio::test(flavor = "multi_thread")]
 async fn deployment_read_pages_current_events_and_resolves_references_at_read_time() {
@@ -654,29 +693,7 @@ async fn deployment_read_pages_current_events_and_resolves_references_at_read_ti
         (200, json!([]))
     );
 
-    for query in [
-        "limit=0",
-        "limit=201",
-        "limit=1&limit=2",
-        "repository=",
-        "repository=%00",
-        "before=0",
-        "before=invalid",
-        "before=9999",
-        "extra=1",
-    ] {
-        assert_eq!(
-            read_json(address, format!("{DEPLOYMENTS}?{query}")).await.0,
-            400,
-            "{query}"
-        );
-    }
-    assert_eq!(
-        read_json(address, format!("{filtered}&before={other_cursor}"))
-            .await
-            .0,
-        400
-    );
+    assert_deployment_queries_rejected(address, &filtered, other_cursor).await;
 
     let released_commit = commit('a');
     ingest(
@@ -782,7 +799,7 @@ async fn latest_is_empty_without_attestations() {
     let postgres = postgres().await;
     let address = start_service(migrated_pool(&postgres).await).await;
 
-    assert!(latest(address).await.is_empty());
+    assert_eq!(latest(address).await, Vec::<Value>::new());
 }
 
 // @verifies REQ-0016: the summary counts WARN and NOT_RUN results.
@@ -1144,7 +1161,7 @@ async fn history_is_empty_without_attestations() {
     let postgres = postgres().await;
     let address = start_service(migrated_pool(&postgres).await).await;
 
-    assert!(history_ids(address, "").await.is_empty());
+    assert_eq!(history_ids(address, "").await, Vec::<String>::new());
 }
 
 // @verifies REQ-0021: the default limit is 100 and the greatest limit is 200.
@@ -1175,7 +1192,7 @@ async fn history_before_returns_only_smaller_identifiers() {
 
     assert_eq!(stored, [sequential_id(2), sequential_id(1)]);
     assert_eq!(unknown.len(), 5);
-    assert!(smallest.is_empty());
+    assert_eq!(smallest, Vec::<String>::new());
     assert_eq!(greatest.len(), 5);
 }
 
@@ -1229,15 +1246,13 @@ async fn history_pages_only_through_the_requested_repository() {
 
     let next = history_ids(address, &format!("{query}&before={}", first[1])).await;
     assert_eq!(next, [oldest]);
-    assert!(
-        history_ids(address, "?repository=github.com/owner/Project")
-            .await
-            .is_empty()
+    assert_eq!(
+        history_ids(address, "?repository=github.com/owner/Project").await,
+        Vec::<String>::new()
     );
-    assert!(
-        history_ids(address, "?repository=github.com/owner/missing")
-            .await
-            .is_empty()
+    assert_eq!(
+        history_ids(address, "?repository=github.com/owner/missing").await,
+        Vec::<String>::new()
     );
 }
 

@@ -38,6 +38,7 @@ impl Default for OverviewConfig {
 }
 
 impl OverviewConfig {
+    #[must_use]
     pub fn with_heartbeat_staleness(mut self, duration: TimeDelta) -> Self {
         self.heartbeat_staleness = duration;
         self

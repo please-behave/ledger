@@ -163,7 +163,7 @@ async fn the_migrate_subcommand_fails_when_a_migration_fails() {
 
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("cannot apply the migrations"));
-    assert!(migration_logs(&output).is_empty());
+    assert_eq!(migration_logs(&output), Vec::<serde_json::Value>::new());
 }
 
 #[test]

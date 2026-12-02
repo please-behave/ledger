@@ -575,7 +575,7 @@ fn version_history<T>(versions: Result<Vec<T>, sqlx::Error>) -> Result<Json<Vec<
 fn storage_failure(error: &sqlx::Error) -> StatusCode {
     let violates_constraint = error
         .as_database_error()
-        .and_then(|error| error.code())
+        .and_then(sqlx::error::DatabaseError::code)
         .is_some_and(|code| code.starts_with("23"));
     if violates_constraint {
         StatusCode::BAD_REQUEST
