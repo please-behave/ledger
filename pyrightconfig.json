@@ -1,3 +1,4 @@
 {
-  "typeCheckingMode": "all"
+  "typeCheckingMode": "all",
+  "extraPaths": [".github/scripts"]
 }

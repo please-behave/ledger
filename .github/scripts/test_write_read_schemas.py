@@ -1,4 +1,3 @@
-import importlib.util
 import io
 import json
 import re
@@ -8,14 +7,10 @@ import unittest
 from pathlib import Path
 from typing import cast
 
+import write_read_schemas as read_schemas
+
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACTS = ROOT / "why/contracts"
-spec = importlib.util.spec_from_file_location("read_schemas", ROOT / ".github/scripts/write-read-schemas.py")
-if spec is None or spec.loader is None:
-    message = "Cannot load write-read-schemas.py"
-    raise ImportError(message)
-read_schemas = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(read_schemas)
 
 
 def unpack(content: bytes) -> dict[str, bytes]:
@@ -76,7 +71,3 @@ class ReadSchemasArchiveTest(unittest.TestCase):
             _ = (contracts / "read/a.schema.json").write_text('{"$ref": "b.schema.json#/x"}')
             with self.assertRaisesRegex(ValueError, "does not exist"):
                 _ = read_schemas.archive(contracts)
-
-
-if __name__ == "__main__":
-    unittest.main()

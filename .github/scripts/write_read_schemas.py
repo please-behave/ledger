@@ -46,7 +46,9 @@ def references(schema: object) -> set[str]:
         }
         return found.union(*(references(value) for value in cast("dict[str, object]", schema).values()))
     if isinstance(schema, list):
-        return set().union(*(references(value) for value in cast("list[object]", schema)))
+        listed: set[str] = set()
+        listed.update(*(references(value) for value in cast("list[object]", schema)))
+        return listed
     return set()
 
 
@@ -57,7 +59,7 @@ def resolve(contracts: Path, source: str, reference: str) -> str:
             if not parts:
                 message = f"{source} references {reference} outside the contracts"
                 raise ValueError(message)
-            parts.pop()
+            _ = parts.pop()
         elif part != ".":
             parts.append(part)
     name = "/".join(parts)
@@ -102,7 +104,7 @@ def archive(contracts: Path) -> bytes:
 
 def main(argv: list[str]) -> int:
     if len(argv) != ARGUMENT_COUNT:
-        print("usage: write-read-schemas.py <contracts directory> <archive>", file=sys.stderr)
+        print("usage: write_read_schemas.py <contracts directory> <archive>", file=sys.stderr)
         return 2
     output = Path(argv[2])
     output.parent.mkdir(parents=True, exist_ok=True)
