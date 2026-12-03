@@ -790,6 +790,87 @@ async fn valid_rows_are_accepted() {
     assert!(received, "the database sets the receipt time");
 }
 
+// @verifies REQ-0005: a non-check attestation can omit its commit and carry an agent.
+#[tokio::test]
+async fn optional_attestation_fields_migration_preserves_existing_and_legacy_rows() {
+    const MIGRATIONS: Migrator = sqlx::migrate!();
+    const PRE_AGENT_SCHEMA: i64 = 20_261_126_000_003;
+    const COMMIT: &str = "0123456789ABCDEF0123456789ABCDEF01234567";
+
+    let database = postgres().await;
+    let pool = ledger::database::connect(&database.url)
+        .await
+        .expect("connect");
+    MIGRATIONS
+        .run_to(PRE_AGENT_SCHEMA, &pool)
+        .await
+        .expect("apply the preceding schema");
+    let quoted_commit = format!("'{COMMIT}'");
+    insert_attestation(&pool, &[("commit_sha", &quoted_commit)])
+        .await
+        .expect("insert an existing attestation");
+
+    ledger::database::migrate(&pool)
+        .await
+        .expect("expand attestation storage");
+    insert_attestation(&pool, &[("id", OTHER_ID)])
+        .await
+        .expect("insert an attestation through the old columns");
+
+    let stored: Vec<(String, Option<String>)> =
+        sqlx::query_as("select commit_sha, agent from attestations order by id")
+            .fetch_all(&pool)
+            .await
+            .expect("read both attestations");
+    assert_eq!(
+        stored,
+        [
+            (COMMIT.into(), None),
+            (SHA1.trim_matches('\'').into(), None)
+        ]
+    );
+
+    let insert = |points: &[&str], agent: Option<&str>| {
+        sqlx::query_as::<_, (Option<String>, Option<String>)>(
+            "insert into attestations
+                 (id, sender, repository, execution_points, overall, schema_version, document, agent)
+             values ($1, 'ci', 'github.com/owner/name', $2, 'PASS', 1, '{}', $3)
+             returning commit_sha, agent",
+        )
+        .bind(uuid::Uuid::now_v7())
+        .bind(points.iter().map(|point| (*point).to_owned()).collect::<Vec<_>>())
+        .bind(agent.map(str::to_owned))
+        .fetch_one(&pool)
+    };
+    let agent = format!(" {} ", "é".repeat(254));
+    for agent in [None, Some(agent.as_str())] {
+        let row = insert(&["pre-commit"], agent)
+            .await
+            .expect("store an attestation without a commit");
+        assert_eq!(row, (None, agent.map(str::to_owned)));
+    }
+
+    let long_agent = "é".repeat(257);
+    for (points, agent) in [
+        (&["pre-commit", "check"][..], None),
+        (&["pre-commit"][..], Some("")),
+        (&["pre-commit"][..], Some(long_agent.as_str())),
+    ] {
+        let invalid = insert(points, agent)
+            .await
+            .expect_err("the row violates a constraint");
+        assert!(matches!(invalid, sqlx::Error::Database(error) if error.is_check_violation()));
+    }
+
+    let nul_agent = insert(&["pre-commit"], Some("agent\0name"))
+        .await
+        .expect_err("PostgreSQL text rejects NUL");
+    assert!(matches!(
+        nul_agent,
+        sqlx::Error::Database(error) if error.code().as_deref() == Some("22021")
+    ));
+}
+
 // @verifies REQ-0005: a missing field is rejected.
 #[tokio::test]
 async fn missing_fields_are_rejected() {
@@ -800,6 +881,9 @@ async fn missing_fields_are_rejected() {
         .expect("a valid attestation");
 
     for (column, _) in ATTESTATION {
+        if column == "commit_sha" {
+            continue;
+        }
         let result = insert_attestation(&pool, &[(column, "null"), ("id", OTHER_ID)]).await;
         assert!(result.is_err(), "{column} is required");
     }

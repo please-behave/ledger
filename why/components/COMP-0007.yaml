@@ -40,6 +40,7 @@ files:
   - migrations/20261126000001_create_deployment_events.sql
   - migrations/20261126000002_index_current_deployment.sql
   - migrations/20261126000003_create_platform_facts.sql
+  - migrations/20261203000000_allow_attestations_without_commit.sql
 depends_on:
   - COMP-0003
   - COMP-0004

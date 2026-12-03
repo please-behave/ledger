@@ -2,8 +2,8 @@ id: REQ-0006
 name: Commit Format
 area: attestations
 description: >-
-  The database must reject an attestation whose commit is not 40 or 64
-  hexadecimal characters.
+  When an attestation has a commit, the database must reject a value other
+  than 40 or 64 hexadecimal characters.
 rationale: >-
   The commit joins evidence to code, so a value that cannot be a Git object
   name would never match.
