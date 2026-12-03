@@ -3,9 +3,9 @@ name: Read the Repository Overview
 area: platform
 description: >-
   The ledger must serve one overview entry per non-archived inventory
-  repository and one unmanaged entry per attestation repository absent
-  from inventory, with its latest check verdict, release and deployment
-  as a subject where available.
+  repository and one unmanaged entry per repository absent from inventory
+  that has an attestation with a commit. Each entry includes its latest check
+  verdict, release and deployment as a subject where available.
 rationale: >-
   One read lets consumers see the inventory and latest reports across
   repositories, including repositories that have never reported.

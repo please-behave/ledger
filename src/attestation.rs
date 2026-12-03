@@ -9,6 +9,7 @@ const MAX_RULE_PATH_CHARS: usize = 256;
 const MAX_RULE_ID_CHARS: usize = 128;
 const MAX_RULE_VERSION_CHARS: usize = 64;
 const MAX_RULE_DIGEST_CHARS: usize = 128;
+const MAX_AGENT_CHARS: usize = 256;
 
 static BOUND_RULE_SETS_VALIDATOR: Contract = LazyLock::new(|| {
     let schema = parse_schema(include_str!(
@@ -51,7 +52,10 @@ pub(crate) fn valid_commit(commit: &str) -> bool {
 pub struct Attestation {
     pub schema_version: i32,
     pub repository: String,
-    pub commit: String,
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pub commit: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_agent")]
+    pub agent: Option<String>,
     pub execution_points: Vec<String>,
     #[serde(
         default = "empty_rule_sets",
@@ -101,6 +105,17 @@ fn deserialize_present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
 ) -> Result<Option<T>, D::Error> {
     T::deserialize(deserializer).map(Some)
+}
+
+fn deserialize_agent<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    let agent = String::deserialize(deserializer)?;
+    if bounded_text(&agent, MAX_AGENT_CHARS) {
+        Ok(Some(agent))
+    } else {
+        Err(D::Error::custom("invalid agent"))
+    }
 }
 
 fn deserialize_rule<'de, D: Deserializer<'de>>(

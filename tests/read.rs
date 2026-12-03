@@ -1373,6 +1373,88 @@ async fn database_now(pool: &PgPool) -> chrono::DateTime<chrono::Utc> {
         .unwrap()
 }
 
+// @verifies REQ-0015, REQ-0017, REQ-0021: attestation reads use summaries with a commit.
+// @verifies REQ-0040, REQ-0041, REQ-0046, REQ-0048, REQ-0059: hook reports without a commit
+// leave evidence, release links, Rule Set completeness and repository status unchanged.
+#[tokio::test]
+async fn attestations_without_a_commit_leave_existing_reads_unchanged() {
+    let postgres = postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_service(pool.clone()).await;
+    let repository = "github.com/owner/project";
+    let recorded = database_now(&pool).await;
+    sync_at(
+        address,
+        "owner/*",
+        recorded,
+        &[("project", false)],
+        &[observed("project", COMMIT, recorded)],
+    )
+    .await;
+    let rules = register_compliance_rules(address).await;
+    let baseline = set_binding("baseline", "1.0", &["check"]);
+    ingest(
+        address,
+        compliance_evidence(repository, &["check"], &[baseline], &rules, &["PASS"; 5]),
+    )
+    .await;
+    let hook_id = ingest(address, envelope(repository, &["pre-push"], COMMIT, &[])).await;
+    record_release(address, repository, "v1", COMMIT).await;
+    let before_overview = overview(address).await;
+    assert_state(
+        overview_entry(&before_overview, repository),
+        "current",
+        "status-passed",
+    );
+    let paths = [
+        "/v1/attestations?limit=1".to_owned(),
+        "/v1/attestations/latest".to_owned(),
+        format!("/v1/attestations/{hook_id}"),
+        format!("{COMMIT_EVIDENCE}?repository={repository}&commit={COMMIT}"),
+        format!("/v1/releases?repository={repository}"),
+        "/v1/releases/latest".to_owned(),
+        format!("/v1/releases/detail?repository={repository}&version=v1"),
+        SET_COMPLIANCE.to_owned(),
+        COMPLETED_SETS.to_owned(),
+    ];
+    let mut before = Vec::new();
+    for path in &paths {
+        let response = read_json(address, path.clone()).await;
+        assert_eq!(response.0, 200, "{path}");
+        before.push(response);
+    }
+
+    let mut hook = compliance_evidence(
+        repository,
+        &["pre-push"],
+        &[set_binding("baseline", "9.0", &["pre-push"])],
+        &rules,
+        &["FAIL"; 5],
+    );
+    hook["attestation"]
+        .as_object_mut()
+        .unwrap()
+        .remove("commit");
+    hook["attestation"]["overall"] = json!("FAIL");
+    hook["attestation"]["agent"] = json!("local agent");
+    let id = ingest(address, hook.clone()).await;
+    hook["attestation"]["repository"] = json!("github.com/owner/hook-only");
+    ingest(address, hook).await;
+
+    assert_eq!(overview(address).await, before_overview);
+    for (path, expected) in paths.into_iter().zip(before) {
+        assert_eq!(read_json(address, path.clone()).await, expected, "{path}");
+    }
+    assert_eq!(
+        read_json(address, format!("/v1/attestations/{id}")).await.0,
+        404
+    );
+    assert_eq!(
+        commit_evidence(address, "github.com/owner/hook-only", COMMIT).await,
+        Value::Null
+    );
+}
+
 // @verifies REQ-0059, REQ-0060: one read includes only applicable repositories and scopes,
 // and selects the newest reports independently of the state of observed-head evidence.
 #[tokio::test]

@@ -18,6 +18,16 @@ The gateway may include `auth_method` alongside `sender`, with the value
 envelope preserves the field when supplied. Omitting it leaves the
 authentication method unknown.
 
+## Commit and agent
+
+An attestation whose execution points include `check` requires a `commit`.
+For other execution points the sender may omit it. A supplied commit is a
+40- or 64-character hexadecimal string. The sender may include `agent` as
+an opaque, self-reported string of 1 to 256 Unicode characters without NUL.
+The ledger stores both values as supplied and uses SQL null for an omitted
+value. Commit evidence, repository status and Rule Set completeness use
+attestations containing `check` (why:DEC-0029).
+
 ## Rule metadata
 
 A result still identifies the rule within the run by its top-level `id`.

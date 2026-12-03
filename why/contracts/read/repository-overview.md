@@ -9,7 +9,7 @@ Entries are ordered by ascending repository identity, then platform.
 Each non-archived inventory row contributes an entry with its `repository`
 key (`host/owner/name`), `platform` and `managed: true`. This includes
 retained inventory rows for repositories marked gone. A repository key
-reported in an attestation that is absent from inventory contributes
+absent from inventory and reported in an attestation with a commit contributes
 one entry with `managed: false` and `platform: null`. An archived
 inventory row never appears and still prevents an unmanaged entry for
 its key (why:DEC-0025, [Why #28](https://github.com/please-behave/why/issues/28)).

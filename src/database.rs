@@ -109,8 +109,8 @@ pub async fn append_attestation(
     let mut transaction = pool.begin().await?;
     sqlx::query(
         "insert into attestations \
-         (id, sender, repository, commit_sha, execution_points, overall, schema_version, document, rule_sets) \
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+         (id, sender, repository, commit_sha, execution_points, overall, schema_version, document, rule_sets, agent) \
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
     )
     .bind(id)
     .bind(&envelope.sender)
@@ -121,6 +121,7 @@ pub async fn append_attestation(
     .bind(attestation.schema_version)
     .bind(document)
     .bind(&attestation.rule_sets)
+    .bind(&attestation.agent)
     .execute(&mut *transaction)
     .await?;
     for (position, result) in (0_i32..).zip(&attestation.results) {
@@ -1138,6 +1139,7 @@ macro_rules! summary_query {
 pub async fn latest_attestations(pool: &PgPool) -> Result<Vec<Summary>, sqlx::Error> {
     sqlx::query_as(summary_query!(
         "(select distinct on (repository, execution_points) * from attestations \
+          where commit_sha is not null \
           order by repository, execution_points, received_at desc, id desc) a \
          order by a.repository, a.execution_points"
     ))
@@ -1153,7 +1155,7 @@ pub async fn attestation_history(
 ) -> Result<Vec<Summary>, sqlx::Error> {
     sqlx::query_as(summary_query!(
         "(select * from attestations where ($1::uuid is null or id < $1) \
-          and ($3::text is null or repository = $3) \
+          and ($3::text is null or repository = $3) and commit_sha is not null \
           order by id desc limit $2) a \
          order by a.id desc"
     ))
@@ -1169,7 +1171,7 @@ pub async fn attestation(
     id: Uuid,
 ) -> Result<Option<StoredAttestation>, sqlx::Error> {
     let attestation = sqlx::query(summary_query!(
-        "attestations a where a.id = $1",
+        "attestations a where a.id = $1 and a.commit_sha is not null",
         ", (select coalesce(jsonb_agg(
                 case when s.description is null then binding
                      else binding || jsonb_build_object('description', s.description)

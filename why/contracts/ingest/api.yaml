@@ -7,6 +7,8 @@ contracts:
     document: attestation.md
     schema: attestation.schema.json
     requirements:
+      - REQ-0005
+      - REQ-0006
       - REQ-0010
       - REQ-0011
       - REQ-0012

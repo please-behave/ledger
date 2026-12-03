@@ -2,11 +2,9 @@ id: REQ-0021
 name: Paged Attestation History
 area: attestations
 description: >-
-  `GET /v1/attestations` must return matching attestation summaries ordered by
-  identifier from greatest to smallest, at most `limit` at a time, starting
+  `GET /v1/attestations` must page through attestations with a commit, ordered
+  by identifier from greatest to smallest, at most `limit` at a time, starting
   after the identifier given as `before`. Reading the pages in sequence must
-  return every matching stored attestation exactly once. Without a filter,
-  every stored attestation matches.
+  return every matching attestation exactly once.
 rationale: >-
-  The cockpit shows the complete history, newest first, without reading it all
-  at once.
+  The cockpit can load the history newest first in bounded pages.

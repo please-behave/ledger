@@ -10,7 +10,7 @@ Producer: the ledger. Consumer: the cockpit. All paths of this API start with `/
 | --- | --- |
 | `200` | The body contains the attestation's summary fields, its `rule_sets` bindings and its `results` in reported order. Its `result_count` equals the length of `results`. The summary is the one that [Latest attestations](latest.md) returns. |
 | `400` | The identifier is not a UUID. |
-| `404` | No attestation has the identifier. |
+| `404` | No attestation with a commit has the identifier. |
 
 The read changes nothing.
 

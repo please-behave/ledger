@@ -146,6 +146,100 @@ async fn a_valid_envelope_is_stored_with_its_results() {
     }
 }
 
+// @verifies REQ-0005, REQ-0010, REQ-0013: optional reported fields are accepted and preserved.
+#[tokio::test(flavor = "multi_thread")]
+async fn optional_commit_and_agent_are_stored_as_supplied() {
+    let postgres = postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_service(pool.clone()).await;
+    let validator = ingest_schema();
+    let commit = COMMIT.to_uppercase();
+    let agent = format!(" {} ", "é".repeat(254));
+    for (commit, agent) in [
+        (None, None),
+        (None, Some(agent.as_str())),
+        (Some(commit.as_str()), None),
+        (Some(commit.as_str()), Some(agent.as_str())),
+    ] {
+        let mut document = envelope();
+        let attestation = document["attestation"].as_object_mut().unwrap();
+        if let Some(commit) = commit {
+            attestation.insert("commit".to_owned(), json!(commit));
+            attestation.insert("execution_points".to_owned(), json!(["check"]));
+        } else {
+            attestation.remove("commit");
+        }
+        if let Some(agent) = agent {
+            attestation.insert("agent".to_owned(), json!(agent));
+        }
+        assert!(validator.is_valid(&document), "{document}");
+
+        let (status, body) = ingest(address, document.to_string()).await;
+        assert_eq!(status, 201);
+        let stored: (Option<String>, Option<String>, Value) =
+            sqlx::query_as("select commit_sha, agent, document from attestations where id = $1")
+                .bind(id_of(&body))
+                .fetch_one(&pool)
+                .await
+                .expect("read the stored fields and envelope");
+        assert_eq!(
+            stored,
+            (
+                commit.map(str::to_owned),
+                agent.map(str::to_owned),
+                document
+            )
+        );
+    }
+}
+
+fn ingest_schema() -> jsonschema::Validator {
+    let schema = serde_json::from_str(include_str!(
+        "../why/contracts/ingest/attestation.schema.json"
+    ))
+    .expect("parse the ingest schema");
+    jsonschema::validator_for(&schema).expect("compile the ingest schema")
+}
+
+// @verifies REQ-0005, REQ-0011: invalid report fields are rejected without storage.
+#[tokio::test(flavor = "multi_thread")]
+async fn invalid_agents_and_missing_check_commits_are_rejected() {
+    let postgres = postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_service(pool.clone()).await;
+    let validator = ingest_schema();
+    let mut invalid = Vec::new();
+    for agent in [
+        Value::Null,
+        json!(42),
+        json!(""),
+        json!("a\0b"),
+        json!("é".repeat(257)),
+    ] {
+        let mut document = envelope();
+        document["attestation"]["agent"] = agent;
+        invalid.push(document);
+    }
+    let mut null_commit = envelope();
+    null_commit["attestation"]["commit"] = Value::Null;
+    invalid.push(null_commit);
+    let mut commitless_check = envelope();
+    let attestation = commitless_check["attestation"].as_object_mut().unwrap();
+    attestation.remove("commit");
+    attestation.insert("execution_points".to_owned(), json!(["pre-push", "check"]));
+    invalid.push(commitless_check);
+
+    for document in invalid {
+        assert!(!validator.is_valid(&document), "{document}");
+        assert_eq!(
+            ingest(address, document.to_string()).await.0,
+            400,
+            "{document}"
+        );
+    }
+    assert_nothing_stored(&pool).await;
+}
+
 // @verifies REQ-0013: the complete envelope is preserved.
 // @verifies REQ-0024: a result can carry an identity with or without a version and digest.
 // @verifies REQ-0025: result columns preserve the supplied metadata and the run-scoped ID.
@@ -326,7 +420,7 @@ async fn an_invalid_structure_is_rejected_and_leaves_nothing_behind() {
     missing_field["attestation"]
         .as_object_mut()
         .expect("an object")
-        .remove("commit");
+        .remove("repository");
     let mut wrong_type = envelope();
     wrong_type["attestation"]["schema_version"] = json!("1");
     let mut unknown_status = envelope();

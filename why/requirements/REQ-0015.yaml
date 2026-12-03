@@ -2,9 +2,9 @@ id: REQ-0015
 name: Latest Attestation per Combination
 area: attestations
 description: >-
-  `GET /v1/attestations/latest` must return, for every combination of
-  repository and execution points, its newest attestation as a summary, ordered
-  by repository and then by execution points.
+  `GET /v1/attestations/latest` must summarize the newest attestation with a
+  commit for each combination of repository and execution points. Summaries
+  are ordered by repository and then by execution points.
 rationale: >-
   The cockpit shows the current state of every repository and execution point
   without reading the whole history.

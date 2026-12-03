@@ -4,7 +4,7 @@ Producer: the ledger. Consumer: the cockpit. All paths of this API start with `/
 
 ## Read
 
-`GET /v1/attestations` answers with `200` and a JSON array of summaries ordered by identifier from greatest to smallest, which is from newest to oldest. The array is empty when nothing matches.
+`GET /v1/attestations` answers with `200` and a JSON array of summaries for attestations with a commit, ordered by identifier from greatest to smallest, which is from newest to oldest. The array is empty when nothing matches.
 
 | Query parameter | Meaning |
 | --- | --- |

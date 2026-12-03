@@ -5,7 +5,7 @@ with repositories as (
     union all
     select distinct a.repository, null, null, null, null
     from attestations a
-    where not exists (
+    where a.commit_sha is not null and not exists (
         select 1 from repository_inventory i where i.repository = a.repository
     )
 ), overview as (
