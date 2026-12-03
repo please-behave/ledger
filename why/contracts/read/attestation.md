@@ -8,14 +8,18 @@ Producer: the ledger. Consumer: the cockpit. All paths of this API start with `/
 
 | Status | Meaning |
 | --- | --- |
-| `200` | The body contains the attestation's summary fields, its `rule_sets` bindings and its `results` in reported order. Its `result_count` equals the length of `results`. The summary is the one that [Latest attestations](latest.md) returns. |
+| `200` | The body contains the attestation's summary fields, its `rule_sets` bindings and its `results` in reported order. Its `result_count` equals the length of `results`. |
 | `400` | The identifier is not a UUID. |
-| `404` | No attestation with a commit has the identifier. |
+| `404` | No attestation has the identifier. |
 
 The read changes nothing.
 
 The summary's `received_at` is when the ledger received the attestation.
 It follows [why:DEC-0027](https://github.com/please-behave/why/blob/main/why/decisions/DEC-0027.yaml).
+
+History and detail include the stored `commit` and `agent` when present.
+The `agent` is an opaque, self-reported string. Consumers must escape it when
+displaying it.
 
 ## Bound Rule Sets
 

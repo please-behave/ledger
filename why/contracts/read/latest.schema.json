@@ -3,5 +3,8 @@
   "title": "Latest attestations",
   "description": "The newest attestation of every combination of repository and execution points, as summaries.",
   "type": "array",
-  "items": { "$ref": "attestation.schema.json#/$defs/summary" }
+  "items": {
+    "$ref": "attestation.schema.json#/$defs/summary",
+    "required": ["commit"]
+  }
 }

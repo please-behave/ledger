@@ -1,6 +1,6 @@
 id: API-0002
 name: Read
-version: 1
+version: 2
 contracts:
   - id: CON-0002
     name: Latest Attestations
@@ -28,6 +28,7 @@ contracts:
       - REQ-0042
       - REQ-0061
       - REQ-0063
+      - REQ-0064
   - id: CON-0004
     name: Attestation History
     document: history.md
@@ -40,6 +41,7 @@ contracts:
       - REQ-0022
       - REQ-0049
       - REQ-0063
+      - REQ-0064
   - id: CON-0007
     name: Registered Rules
     document: rules.md

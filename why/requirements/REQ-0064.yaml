@@ -1,0 +1,11 @@
+id: REQ-0064
+name: Reported Commit and Agent on Attestation Reads
+area: attestations
+description: >-
+  The ledger must return the stored commit and self-reported agent in each
+  attestation history summary and detail, omitting each field when absent.
+rationale: >-
+  The cockpit can identify reported runs even when they occurred before a
+  commit existed.
+decisions:
+  - why:DEC-0029

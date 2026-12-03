@@ -42,6 +42,14 @@ async fn ingest(address: SocketAddr, envelope: Value) -> String {
     body["id"].as_str().expect("the id").to_string()
 }
 
+fn pre_commit_report(repository: &str) -> Value {
+    let mut report = envelope(repository, &["pre-commit"], COMMIT, &["FAIL"]);
+    let attestation = report["attestation"].as_object_mut().unwrap();
+    attestation.remove("commit");
+    attestation.insert("overall".into(), json!("FAIL"));
+    report
+}
+
 async fn read(address: SocketAddr, path: &'static str) -> (u16, String) {
     tokio::task::spawn_blocking(move || get(address, path))
         .await
@@ -491,7 +499,12 @@ async fn release_reads_page_by_receipt_and_show_late_evidence() {
     )
     .await;
     ingest(address, envelope(repository, &["check"], COMMIT, &[])).await;
-    ingest(address, envelope(repository, &["ci"], &newest_commit, &[])).await;
+    ingest(
+        address,
+        envelope(repository, &["pre-push"], &newest_commit, &[]),
+    )
+    .await;
+    ingest(address, pre_commit_report(repository)).await;
     let fact = json!({
         "repository": repository, "version": "v1/+", "commit": newest_commit,
         "sender": "release-ci", "auth_method": "api_key",
@@ -1243,7 +1256,7 @@ async fn history_pages_only_through_the_requested_repository() {
         envelope("github.com/owner/project-tools", &["ci"], COMMIT, &[]),
     )
     .await;
-    let middle = ingest(address, envelope(repository, &["ci"], COMMIT, &[])).await;
+    let middle = ingest(address, pre_commit_report(repository)).await;
     let newest = ingest(address, envelope(repository, &["ci"], COMMIT, &[])).await;
     ingest(
         address,
@@ -1265,6 +1278,58 @@ async fn history_pages_only_through_the_requested_repository() {
         history_ids(address, "?repository=github.com/owner/missing").await,
         Vec::<String>::new()
     );
+}
+
+// @verifies REQ-0017, REQ-0021, REQ-0064: report fields are returned when present.
+#[tokio::test(flavor = "multi_thread")]
+async fn attestation_reads_return_the_reported_commit_and_agent() {
+    let postgres = postgres().await;
+    let address = start_service(migrated_pool(&postgres).await).await;
+    let repository = "github.com/owner/project";
+    let old = ingest(address, envelope(repository, &["check"], COMMIT, &[])).await;
+    let mut reported = pre_commit_report(repository);
+    let agent = " Agent é ";
+    reported["attestation"]["agent"] = json!(agent);
+    let hook = ingest(address, reported).await;
+
+    let detail_schema: Value = serde_json::from_str(include_str!(
+        "../why/contracts/read/attestation.schema.json"
+    ))
+    .unwrap();
+    let history_schema: Value =
+        serde_json::from_str(include_str!("../why/contracts/read/history.schema.json")).unwrap();
+    let detail = jsonschema::draft202012::new(&detail_schema).unwrap();
+    let registry = jsonschema::Registry::new()
+        .add(
+            "https://ledger.example/attestation.schema.json",
+            detail_schema,
+        )
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let history = jsonschema::draft202012::options()
+        .with_base_uri("https://ledger.example/history.schema.json")
+        .with_registry(&registry)
+        .build(&history_schema)
+        .unwrap();
+    let (status, page) = read_json(address, "/v1/attestations".into()).await;
+    assert_eq!(status, 200);
+    history.validate(&page).unwrap();
+    assert_eq!(page.as_array().unwrap().len(), 2);
+
+    for (summary, id, commit, agent) in [
+        (&page[0], hook, None, Some(json!(agent))),
+        (&page[1], old, Some(json!(COMMIT)), None),
+    ] {
+        assert_eq!(summary["id"], id);
+        let (status, attestation) = read_json(address, format!("/v1/attestations/{id}")).await;
+        assert_eq!(status, 200);
+        detail.validate(&attestation).unwrap();
+        for response in [summary, &attestation] {
+            assert_eq!(response.get("commit"), commit.as_ref());
+            assert_eq!(response.get("agent"), agent.as_ref());
+        }
+    }
 }
 
 // @verifies REQ-0022, REQ-0049: every malformed or out-of-range parameter is 400.
@@ -1373,11 +1438,11 @@ async fn database_now(pool: &PgPool) -> chrono::DateTime<chrono::Utc> {
         .unwrap()
 }
 
-// @verifies REQ-0015, REQ-0017, REQ-0021: attestation reads use summaries with a commit.
-// @verifies REQ-0040, REQ-0041, REQ-0046, REQ-0048, REQ-0059: hook reports without a commit
+// @verifies REQ-0015: latest summaries require a commit.
+// @verifies REQ-0040, REQ-0041, REQ-0046, REQ-0048, REQ-0059, REQ-0060: hook reports without a commit
 // leave evidence, release links, Rule Set completeness and repository status unchanged.
 #[tokio::test]
-async fn attestations_without_a_commit_leave_existing_reads_unchanged() {
+async fn attestations_without_a_commit_leave_latest_and_evidence_reads_unchanged() {
     let postgres = postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
@@ -1398,7 +1463,7 @@ async fn attestations_without_a_commit_leave_existing_reads_unchanged() {
         compliance_evidence(repository, &["check"], &[baseline], &rules, &["PASS"; 5]),
     )
     .await;
-    let hook_id = ingest(address, envelope(repository, &["pre-push"], COMMIT, &[])).await;
+    ingest(address, envelope(repository, &["pre-push"], COMMIT, &[])).await;
     record_release(address, repository, "v1", COMMIT).await;
     let before_overview = overview(address).await;
     assert_state(
@@ -1407,9 +1472,7 @@ async fn attestations_without_a_commit_leave_existing_reads_unchanged() {
         "status-passed",
     );
     let paths = [
-        "/v1/attestations?limit=1".to_owned(),
         "/v1/attestations/latest".to_owned(),
-        format!("/v1/attestations/{hook_id}"),
         format!("{COMMIT_EVIDENCE}?repository={repository}&commit={COMMIT}"),
         format!("/v1/releases?repository={repository}"),
         "/v1/releases/latest".to_owned(),
@@ -1437,7 +1500,7 @@ async fn attestations_without_a_commit_leave_existing_reads_unchanged() {
         .remove("commit");
     hook["attestation"]["overall"] = json!("FAIL");
     hook["attestation"]["agent"] = json!("local agent");
-    let id = ingest(address, hook.clone()).await;
+    ingest(address, hook.clone()).await;
     hook["attestation"]["repository"] = json!("github.com/owner/hook-only");
     ingest(address, hook).await;
 
@@ -1445,10 +1508,6 @@ async fn attestations_without_a_commit_leave_existing_reads_unchanged() {
     for (path, expected) in paths.into_iter().zip(before) {
         assert_eq!(read_json(address, path.clone()).await, expected, "{path}");
     }
-    assert_eq!(
-        read_json(address, format!("/v1/attestations/{id}")).await.0,
-        404
-    );
     assert_eq!(
         commit_evidence(address, "github.com/owner/hook-only", COMMIT).await,
         Value::Null
@@ -1680,8 +1739,9 @@ async fn repository_overview_derives_pending_and_overdue_from_observation_time()
     .await;
 
     // Late evidence on an older observed head moves the start of the gap forward.
-    ingest(address, envelope(late, &["check"], &two, &[])).await;
-    ingest(address, envelope(late, &["ci"], &three, &[])).await;
+    let covered_check = ingest(address, envelope(late, &["check"], &two, &[])).await;
+    ingest(address, envelope(late, &["pre-push"], &three, &[])).await;
+    ingest(address, pre_commit_report(late)).await;
     let response = overview(address).await;
     assert_eq!(
         response["heartbeat"],
@@ -1689,6 +1749,7 @@ async fn repository_overview_derives_pending_and_overdue_from_observation_time()
     );
     let entry = overview_entry(&response, late);
     assert_state(entry, "pending", "status-allowed");
+    assert_eq!(entry["latest_check"]["id"], covered_check);
     assert_eq!(entry["pending_since"], json!(pending));
     assert_eq!(entry["head"]["direct_evidence"], false);
     assert_eq!(entry["observed_heads_since_evidence"], 1);

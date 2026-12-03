@@ -2,9 +2,8 @@ id: REQ-0017
 name: Attestation Read
 area: attestations
 description: >-
-  For an attestation with a commit, `GET /v1/attestations/{id}` must return
-  its summary and all of its results in their stored order. An identifier
-  without a matching attestation with a commit must yield `404`.
+  `GET /v1/attestations/{id}` must return the attestation summary and all of
+  its results in their stored order.
 rationale: >-
   The evidence behind a summary must be retrievable completely and in the
   order in which it was reported.

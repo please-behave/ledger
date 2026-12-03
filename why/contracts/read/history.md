@@ -1,10 +1,10 @@
 # Attestation history
 
-Producer: the ledger. Consumer: the cockpit. All paths of this API start with `/v1/`; the compatibility version is in [api.yaml](api.yaml). [history.schema.json](history.schema.json) defines the structure of the response; the summary is defined in [attestation.schema.json](attestation.schema.json) and is the one that [Latest attestations](latest.md) returns.
+Producer: the ledger. Consumer: the cockpit. All paths of this API start with `/v1/`; the compatibility version is in [api.yaml](api.yaml). [history.schema.json](history.schema.json) defines the structure of the response; the summary fields follow the [Attestation contract](attestation.md).
 
 ## Read
 
-`GET /v1/attestations` answers with `200` and a JSON array of summaries for attestations with a commit, ordered by identifier from greatest to smallest, which is from newest to oldest. The array is empty when nothing matches.
+`GET /v1/attestations` answers with `200` and a JSON array of summaries for attestations from every execution point, ordered by identifier from greatest to smallest, which is from newest to oldest. The array is empty when nothing matches.
 
 | Query parameter | Meaning |
 | --- | --- |

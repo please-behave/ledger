@@ -20,7 +20,6 @@
         "received_at",
         "sender",
         "repository",
-        "commit",
         "execution_points",
         "overall",
         "warn_count",
@@ -43,6 +42,9 @@
           "type": "string"
         },
         "commit": {
+          "type": "string"
+        },
+        "agent": {
           "type": "string"
         },
         "execution_points": {

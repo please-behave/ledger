@@ -1064,7 +1064,11 @@ pub struct Summary {
     received_at: String,
     sender: String,
     repository: String,
-    commit: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    commit: Option<String>,
+    #[sqlx(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent: Option<String>,
     execution_points: Vec<String>,
     overall: String,
     warn_count: i64,
@@ -1155,9 +1159,10 @@ pub async fn attestation_history(
 ) -> Result<Vec<Summary>, sqlx::Error> {
     sqlx::query_as(summary_query!(
         "(select * from attestations where ($1::uuid is null or id < $1) \
-          and ($3::text is null or repository = $3) and commit_sha is not null \
+          and ($3::text is null or repository = $3) \
           order by id desc limit $2) a \
-         order by a.id desc"
+         order by a.id desc",
+        ", a.agent"
     ))
     .bind(before)
     .bind(limit)
@@ -1171,8 +1176,8 @@ pub async fn attestation(
     id: Uuid,
 ) -> Result<Option<StoredAttestation>, sqlx::Error> {
     let attestation = sqlx::query(summary_query!(
-        "attestations a where a.id = $1 and a.commit_sha is not null",
-        ", (select coalesce(jsonb_agg(
+        "attestations a where a.id = $1",
+        ", a.agent, (select coalesce(jsonb_agg(
                 case when s.description is null then binding
                      else binding || jsonb_build_object('description', s.description)
                 end order by position
