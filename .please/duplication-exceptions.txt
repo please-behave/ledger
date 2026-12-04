@@ -1,0 +1,2 @@
+# Both ingest contracts open with the same imports and a schema-bound validator; only the schema file differs and include_str! needs a literal path.
+src/target_registration.rs
