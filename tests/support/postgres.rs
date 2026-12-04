@@ -5,6 +5,7 @@ use testcontainers::runners::AsyncRunner;
 use testcontainers::{ContainerAsync, GenericImage, ImageExt};
 
 const PASSWORD: &str = "ledger";
+const START_ATTEMPTS: u32 = 3;
 
 pub struct Postgres {
     pub url: String,
@@ -12,15 +13,7 @@ pub struct Postgres {
 }
 
 pub async fn postgres() -> Postgres {
-    let container = GenericImage::new("postgres", "17-alpine")
-        .with_exposed_port(ContainerPort::Tcp(5432))
-        .with_wait_for(WaitFor::message_on_stderr(
-            "database system is ready to accept connections",
-        ))
-        .with_env_var("POSTGRES_PASSWORD", PASSWORD)
-        .start()
-        .await
-        .expect("the throwaway PostgreSQL starts");
+    let container = start_container().await;
     let host = container
         .get_host()
         .await
@@ -34,6 +27,30 @@ pub async fn postgres() -> Postgres {
     Postgres {
         url,
         _container: container,
+    }
+}
+
+// Concurrent tests pull the image at once; on a cold runner a pull occasionally aborts mid-stream.
+async fn start_container() -> ContainerAsync<GenericImage> {
+    let mut attempts_left = START_ATTEMPTS;
+    loop {
+        let started = GenericImage::new("postgres", "17-alpine")
+            .with_exposed_port(ContainerPort::Tcp(5432))
+            .with_wait_for(WaitFor::message_on_stderr(
+                "database system is ready to accept connections",
+            ))
+            .with_env_var("POSTGRES_PASSWORD", PASSWORD)
+            .start()
+            .await;
+        match started {
+            Ok(container) => return container,
+            Err(error) if attempts_left > 1 => {
+                eprintln!("the throwaway PostgreSQL did not start, retrying: {error}");
+                attempts_left -= 1;
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+            Err(error) => panic!("the throwaway PostgreSQL starts: {error}"),
+        }
     }
 }
 
