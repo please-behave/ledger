@@ -1,4 +1,5 @@
 use crate::attestation::Envelope;
+use crate::commit_link::CommitLink;
 use crate::deployment_fact::{DeploymentFact, DeploymentOutcome};
 use crate::registration::{Outcome, OutcomeKind, Rule};
 use crate::release_fact::ReleaseFact;
@@ -109,8 +110,8 @@ pub async fn append_attestation(
     let mut transaction = pool.begin().await?;
     sqlx::query(
         "insert into attestations \
-         (id, sender, repository, commit_sha, execution_points, overall, schema_version, document, rule_sets, agent) \
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+         (id, sender, repository, commit_sha, execution_points, overall, schema_version, document, rule_sets, agent, run_id) \
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
     )
     .bind(id)
     .bind(&envelope.sender)
@@ -122,6 +123,7 @@ pub async fn append_attestation(
     .bind(document)
     .bind(&attestation.rule_sets)
     .bind(&attestation.agent)
+    .bind(attestation.run_id.map(|run_id| run_id.0))
     .execute(&mut *transaction)
     .await?;
     for (position, result) in (0_i32..).zip(&attestation.results) {
@@ -147,6 +149,24 @@ pub async fn append_attestation(
     }
     transaction.commit().await?;
     Ok(id)
+}
+
+pub(crate) async fn append_commit_links(
+    pool: &PgPool,
+    link: CommitLink,
+) -> Result<(), sqlx::Error> {
+    let run_ids: Vec<Uuid> = link.run_ids.into_iter().map(|run_id| run_id.0).collect();
+    sqlx::query(
+        "insert into commit_links (run_id, repository, sender, commit_sha)
+         select run_id, $2, $3, $4 from unnest($1::uuid[]) as runs(run_id)",
+    )
+    .bind(run_ids)
+    .bind(link.repository)
+    .bind(link.sender)
+    .bind(link.commit)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 pub(crate) async fn record_release(
@@ -1068,6 +1088,9 @@ pub struct Summary {
     commit: Option<String>,
     #[sqlx(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
+    linked_commit: Option<String>,
+    #[sqlx(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     agent: Option<String>,
     execution_points: Vec<String>,
     overall: String,
@@ -1122,7 +1145,7 @@ pub struct StoredAttestation {
 }
 
 macro_rules! summary_query {
-    ($source:literal $(, $extra_columns:literal)?) => {
+    ($source:literal $(, $extra_column:expr)*) => {
         concat!(
             "select a.id::text as id, \
              to_char(a.received_at at time zone 'utc', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') as received_at, \
@@ -1133,10 +1156,18 @@ macro_rules! summary_query {
               where r.attestation_id = a.id and r.status = 'NOT_RUN') as not_run_count, \
              (select count(*) from attestation_results r \
               where r.attestation_id = a.id) as result_count",
-            $($extra_columns,)?
+            $($extra_column,)*
             " from ",
             $source
         )
+    };
+}
+
+macro_rules! linked_commit_column {
+    () => {
+        ", (select l.commit_sha from commit_links l
+            where l.run_id = a.run_id and l.repository = a.repository and l.sender = a.sender
+            order by l.id limit 1) as linked_commit"
     };
 }
 
@@ -1162,7 +1193,8 @@ pub async fn attestation_history(
           and ($3::text is null or repository = $3) \
           order by id desc limit $2) a \
          order by a.id desc",
-        ", a.agent"
+        ", a.agent",
+        linked_commit_column!()
     ))
     .bind(before)
     .bind(limit)
@@ -1177,6 +1209,7 @@ pub async fn attestation(
 ) -> Result<Option<StoredAttestation>, sqlx::Error> {
     let attestation = sqlx::query(summary_query!(
         "attestations a where a.id = $1",
+        linked_commit_column!(),
         ", a.agent, (select coalesce(jsonb_agg(
                 case when s.description is null then binding
                      else binding || jsonb_build_object('description', s.description)

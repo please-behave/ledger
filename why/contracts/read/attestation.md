@@ -21,6 +21,12 @@ History and detail include the stored `commit` and `agent` when present.
 The `agent` is an opaque, self-reported string. Consumers must escape it when
 displaying it.
 
+History and detail also include `linked_commit` when a stored link matches the
+attestation's run ID, repository and sender label. The earliest matching link
+wins, whether it arrived before or after the attestation. The field is omitted
+when no link matches. The reported `commit` remains independent, and commit
+links carry no evidence (why:DEC-0031).
+
 ## Bound Rule Sets
 
 The `rule_sets` array contains the stored bindings in reported order, including

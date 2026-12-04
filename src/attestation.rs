@@ -2,6 +2,7 @@ use crate::contract::{Contract, is_valid, parse_schema, validator};
 use serde::{Deserialize, Deserializer, de::Error};
 use serde_json::Value;
 use std::sync::LazyLock;
+use uuid::Uuid;
 
 // The indexed fields must fit a PostgreSQL B-tree entry even in UTF-8.
 const MAX_RULE_SOURCE_CHARS: usize = 256;
@@ -56,6 +57,8 @@ pub struct Attestation {
     pub commit: Option<String>,
     #[serde(default, deserialize_with = "deserialize_agent")]
     pub agent: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pub run_id: Option<RunId>,
     pub execution_points: Vec<String>,
     #[serde(
         default = "empty_rule_sets",
@@ -64,6 +67,19 @@ pub struct Attestation {
     pub rule_sets: Value,
     pub overall: Overall,
     pub results: Vec<RuleResult>,
+}
+
+#[derive(Clone, Copy)]
+pub struct RunId(pub Uuid);
+
+impl<'de> Deserialize<'de> for RunId {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = String::deserialize(deserializer)?;
+        if value.len() != 36 {
+            return Err(D::Error::custom("expected a hyphenated UUID"));
+        }
+        Uuid::parse_str(&value).map(Self).map_err(D::Error::custom)
+    }
 }
 
 fn empty_rule_sets() -> Value {

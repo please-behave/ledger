@@ -1,4 +1,5 @@
 pub mod attestation;
+mod commit_link;
 pub mod config;
 mod contract;
 pub mod database;

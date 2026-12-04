@@ -1,4 +1,5 @@
 use crate::attestation::{Envelope, valid_commit, valid_rule_identity, valid_version};
+use crate::commit_link::CommitLink;
 use crate::config::OverviewConfig;
 use crate::database;
 use crate::deployment_fact::{DeploymentFact, DeploymentOutcome};
@@ -59,6 +60,10 @@ pub fn router_with_overview_config(pool: PgPool, config: OverviewConfig) -> Rout
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
         .route("/v1/attestations", post(ingest))
+        .route(
+            "/v1/commit-links",
+            post(record_commit_link).layer(DefaultBodyLimit::max(MAX_INGEST_BODY_BYTES)),
+        )
         .route(
             "/v1/rule-registrations",
             post(register).layer(DefaultBodyLimit::max(MAX_INGEST_BODY_BYTES)),
@@ -138,6 +143,20 @@ async fn ingest(
         Ok(id) => Ok((StatusCode::CREATED, Json(json!({ "id": id.to_string() })))),
         Err(error) => Err(storage_failure(&error)),
     }
+}
+
+async fn record_commit_link(
+    State(pool): State<PgPool>,
+    body: Bytes,
+) -> Result<StatusCode, StatusCode> {
+    let link = CommitLink::parse(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
+    database::append_commit_links(&pool, link)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "cannot store commit links");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
+    Ok(StatusCode::CREATED)
 }
 
 async fn record_release(

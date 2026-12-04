@@ -6,6 +6,8 @@ scope:
   - >-
     Validates an envelope against the bundled attestation schema and rejects unknown fields.
   - >-
+    Validates commit link batches and their run identifiers.
+  - >-
     Provides the shared format checks for commits, versions, rule identities and the authentication method.
   - >-
     Provides the schema validation shared by every ingest document and reports a bundled schema that cannot be built as an error.
@@ -21,6 +23,7 @@ must_not:
     Accept a field that the contract does not define.
 files:
   - src/attestation.rs
+  - src/commit_link.rs
   - src/contract.rs
   - why/contracts/ingest/attestation.schema.json
 depends_on: []
@@ -34,3 +37,4 @@ requirements:
   - REQ-0024
   - REQ-0036
   - REQ-0045
+  - REQ-0066

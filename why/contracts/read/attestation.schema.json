@@ -13,6 +13,11 @@
     }
   ],
   "$defs": {
+    "linkedCommit": {
+      "type": "string",
+      "pattern": "^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})(?![\\s\\S])",
+      "description": "The commit from the earliest link matching the run ID, repository and sender."
+    },
     "summary": {
       "type": "object",
       "required": [
@@ -79,6 +84,7 @@
     }
   },
   "properties": {
+    "linked_commit": { "$ref": "#/$defs/linkedCommit" },
     "rule_sets": {
       "type": "array",
       "description": "Stored Rule Set bindings in reported order, or an empty array when none were stored.",

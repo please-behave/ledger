@@ -8,6 +8,8 @@ scope:
   - >-
     Appends attestations with their results and rule set bindings in one transaction and never updates them.
   - >-
+    Appends commit links and resolves them for attestation history and detail.
+  - >-
     Stores rule and Rule Set registrations append-only and verifies Rule Set members against stored rules.
   - >-
     Stores release facts, deployment targets and deployment events, and resolves deployed versions through release facts at read time.
@@ -93,3 +95,5 @@ requirements:
   - REQ-0061
   - REQ-0064
   - REQ-0065
+  - REQ-0066
+  - REQ-0067

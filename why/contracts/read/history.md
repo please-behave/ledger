@@ -19,3 +19,5 @@ The answer is `400` when `limit` is not an integer from 1 to 200, when `before` 
 A reader pages by passing the identifier of the last summary it received as `before` and keeping the same `repository` filter, if present. The filter is applied before the page limit. A page with fewer summaries than `limit` is the last one. Because identifiers are time-ordered, attestations received between two page reads are never inserted into the pages still to come, and every matching attestation that was stored when the first page was read is returned exactly once.
 
 The read changes nothing.
+
+The ledger resolves `linked_commit` only for the returned page.

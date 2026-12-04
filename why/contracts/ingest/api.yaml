@@ -19,6 +19,8 @@ contracts:
       - REQ-0036
       - REQ-0037
       - REQ-0045
+      - REQ-0065
+      - REQ-0066
   - id: CON-0006
     name: Rule Registration
     document: rule-registration.md
@@ -64,3 +66,10 @@ contracts:
       - REQ-0056
       - REQ-0057
       - REQ-0058
+  - id: CON-0025
+    name: Commit Link
+    document: commit-link.md
+    schema: commit-link.schema.json
+    requirements:
+      - REQ-0065
+      - REQ-0066

@@ -1,0 +1,13 @@
+id: REQ-0066
+name: Commit Link Ingest
+area: attestations
+description: >-
+  The ledger must accept an optional hyphenated UUID as the attestation's
+  run_id. POST /v1/commit-links must accept the normalized repository, full
+  Git object ID, authenticated sender label and 1 to 100 hyphenated UUIDs
+  from the gateway and append the batch atomically. Success returns an empty
+  201 response. Invalid input returns 400 and stores nothing.
+rationale: >-
+  The gateway can report which commit followed a group of Git-hook runs.
+decisions:
+  - why:DEC-0031

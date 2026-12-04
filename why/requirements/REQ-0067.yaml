@@ -1,0 +1,15 @@
+id: REQ-0067
+name: Linked Commit on Attestation Reads
+area: attestations
+description: >-
+  History and detail must include linked_commit only when a commit link matches
+  the attestation's run ID, repository and sender label. The first matching
+  link stored wins, regardless of which document arrived first. History must
+  resolve links only for the selected page, and the reported commit is
+  independent. Latest attestations, commit evidence, release links, repository
+  overview and status, and Rule Set completeness must never consult commit links.
+rationale: >-
+  A link explains which commit followed a run while leaving evidence and the
+  reported commit independent of that association.
+decisions:
+  - why:DEC-0031

@@ -89,6 +89,83 @@ fn id_of(body: &str) -> Uuid {
         .expect("the id is a UUID")
 }
 
+// @verifies REQ-0065, REQ-0066: ingest preserves an optional UUID and appends complete link batches.
+#[tokio::test]
+async fn stores_run_ids_and_rejects_invalid_link_batches() {
+    let postgres = postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_service(pool.clone()).await;
+    let run_id = "0192F0A0-0000-7000-8000-000000000001";
+    let other_run = "0192f0a0-0000-7000-8000-000000000002";
+    let mut report = envelope();
+    for invalid in [Value::Null, json!("0192f0a0000070008000000000000001")] {
+        report["attestation"]["run_id"] = invalid;
+        assert_eq!(ingest(address, report.to_string()).await.0, 400);
+    }
+    assert_nothing_stored(&pool).await;
+
+    report["attestation"]["run_id"] = json!(run_id);
+    let (status, body) = ingest(address, report.to_string()).await;
+    assert_eq!(status, 201);
+    let stored: (Uuid, Value) =
+        sqlx::query_as("select run_id, document from attestations where id = $1")
+            .bind(id_of(&body))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(stored, (run_id.parse().unwrap(), report));
+
+    let request = json!({
+        "repository": "github.com/owner/name",
+        "commit": COMMIT,
+        "sender": "ci",
+        "run_ids": [run_id, other_run]
+    });
+    for (field, invalid) in [
+        ("run_ids", json!([run_id, "invalid"])),
+        ("run_ids", json!([])),
+        ("run_ids", json!(vec![run_id; 101])),
+        ("commit", json!("abcdef")),
+        ("sender", json!("")),
+        ("repository", json!("github.com/owner/name\0")),
+        ("unknown", json!(true)),
+    ] {
+        let mut request = request.clone();
+        request[field] = invalid;
+        let (status, body) = tokio::task::spawn_blocking(move || {
+            post(address, "/v1/commit-links", &request.to_string())
+        })
+        .await
+        .unwrap();
+        assert_eq!(status, 400, "{field}");
+        assert_eq!(body, "");
+    }
+    assert_eq!(count(&pool, "commit_links").await, 0);
+
+    let (status, body) = tokio::task::spawn_blocking(move || {
+        post(address, "/v1/commit-links", &request.to_string())
+    })
+    .await
+    .unwrap();
+    assert_eq!(status, 201);
+    assert_eq!(body, "");
+    let rows: Vec<(Uuid, String, String, String)> = sqlx::query_as(
+        "select run_id, repository, sender, commit_sha from commit_links order by run_id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        [run_id, other_run].map(|id| (
+            id.parse().unwrap(),
+            "github.com/owner/name".into(),
+            "ci".into(),
+            COMMIT.into()
+        ))
+    );
+}
+
 // @verifies REQ-0010: a valid envelope is appended with all of its results.
 // @verifies REQ-0013: the received envelope is stored as received.
 // @verifies REQ-0024: an envelope with no rule metadata is still accepted.

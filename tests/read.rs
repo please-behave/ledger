@@ -99,6 +99,23 @@ async fn record_release(address: SocketAddr, repository: &str, version: &str, co
     assert_eq!(status, 201, "{receipt}");
 }
 
+async fn record_link(
+    address: SocketAddr,
+    repository: &str,
+    sender: &str,
+    commit: &str,
+    run_id: &str,
+) {
+    let body = json!({
+        "repository": repository, "sender": sender, "commit": commit, "run_ids": [run_id]
+    })
+    .to_string();
+    let response = tokio::task::spawn_blocking(move || post(address, "/v1/commit-links", &body))
+        .await
+        .unwrap();
+    assert_eq!(response, (201, String::new()));
+}
+
 const DEPLOYMENTS: &str = "/v1/deployments";
 
 async fn register_target(address: SocketAddr, sender: &str, target: &str) {
@@ -1332,6 +1349,64 @@ async fn attestation_reads_return_the_reported_commit_and_agent() {
     }
 }
 
+// @verifies REQ-0067: both reads resolve only the earliest matching link without changing paging or the report.
+#[tokio::test]
+async fn linked_commits_resolve_by_run_repository_and_sender() {
+    let postgres = postgres().await;
+    let address = start_service(migrated_pool(&postgres).await).await;
+    let repository = "github.com/owner/project";
+    let run_id = "0192f0a0-0000-7000-8000-000000000001";
+    let first = commit('1');
+    let second = commit('2');
+    record_link(address, "github.com/owner/other", "ci", &second, run_id).await;
+    record_link(address, repository, "other", &second, run_id).await;
+
+    let mut hook = pre_commit_report(repository);
+    hook["attestation"]["run_id"] = json!(run_id);
+    let hook_id = ingest(address, hook).await;
+    let detail_path = format!("/v1/attestations/{hook_id}");
+    let (status, detail) = read_json(address, detail_path.clone()).await;
+    assert_eq!(status, 200);
+    assert!(detail.get("linked_commit").is_none());
+    let (status, page) = read_json(address, "/v1/attestations?limit=1".into()).await;
+    assert_eq!(status, 200);
+    assert!(page[0].get("linked_commit").is_none());
+
+    record_link(address, repository, "ci", &first, run_id).await;
+    record_link(address, repository, "ci", &second, run_id).await;
+    let mut reported = envelope(repository, &["pre-push"], COMMIT, &[]);
+    reported["attestation"]["run_id"] = json!(run_id);
+    let reported_id = ingest(address, reported).await;
+    let unrelated = envelope(repository, &["pre-commit"], COMMIT, &[]);
+    let unrelated_id = ingest(address, unrelated).await;
+
+    let mut query = format!("/v1/attestations?limit=1&repository={repository}");
+    for (id, reported_commit, linked_commit) in [
+        (unrelated_id, Some(COMMIT), None),
+        (reported_id, Some(COMMIT), Some(first.as_str())),
+        (hook_id, None, Some(first.as_str())),
+    ] {
+        let (status, page) = read_json(address, query.clone()).await;
+        assert_eq!(status, 200);
+        assert_eq!(page.as_array().unwrap().len(), 1);
+        let (status, detail) = read_json(address, format!("/v1/attestations/{id}")).await;
+        assert_eq!(status, 200);
+        for result in [&page[0], &detail] {
+            assert_eq!(result["id"], id);
+            assert_eq!(
+                result.get("commit"),
+                reported_commit.map(Value::from).as_ref()
+            );
+            assert_eq!(
+                result.get("linked_commit"),
+                linked_commit.map(Value::from).as_ref()
+            );
+        }
+        query = format!("/v1/attestations?limit=1&repository={repository}&before={id}");
+    }
+    assert_eq!(read_json(address, query).await, (200, json!([])));
+}
+
 // @verifies REQ-0022, REQ-0049: every malformed or out-of-range parameter is 400.
 #[tokio::test(flavor = "multi_thread")]
 async fn history_rejects_invalid_paging_parameters() {
@@ -1441,6 +1516,7 @@ async fn database_now(pool: &PgPool) -> chrono::DateTime<chrono::Utc> {
 // @verifies REQ-0015: latest summaries require a commit.
 // @verifies REQ-0040, REQ-0041, REQ-0046, REQ-0048, REQ-0059, REQ-0060: hook reports without a commit
 // leave evidence, release links, Rule Set completeness and repository status unchanged.
+// @verifies REQ-0067: those reads work even with the link table unavailable.
 #[tokio::test]
 async fn attestations_without_a_commit_leave_latest_and_evidence_reads_unchanged() {
     let postgres = postgres().await;
@@ -1500,9 +1576,19 @@ async fn attestations_without_a_commit_leave_latest_and_evidence_reads_unchanged
         .remove("commit");
     hook["attestation"]["overall"] = json!("FAIL");
     hook["attestation"]["agent"] = json!("local agent");
+    let run_id = "0192f0a0-0000-7000-8000-000000000001";
+    hook["attestation"]["run_id"] = json!(run_id);
     ingest(address, hook.clone()).await;
     hook["attestation"]["repository"] = json!("github.com/owner/hook-only");
     ingest(address, hook).await;
+    for repository in [repository, "github.com/owner/hook-only"] {
+        record_link(address, repository, "ci", COMMIT, run_id).await;
+    }
+
+    sqlx::query("alter table commit_links rename to unavailable_commit_links")
+        .execute(&pool)
+        .await
+        .unwrap();
 
     assert_eq!(overview(address).await, before_overview);
     for (path, expected) in paths.into_iter().zip(before) {
