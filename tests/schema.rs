@@ -103,12 +103,14 @@ async fn migrate_creates_the_schema_and_is_idempotent() {
     assert!(exists(&pool, "repository_inventory").await);
     assert!(exists(&pool, "repository_head_observations").await);
     assert!(exists(&pool, "collector_heartbeats").await);
+    assert!(exists(&pool, "commit_links").await);
     for index in [
         "attestations_latest_idx",
         "attestations_repository_commit_idx",
         "attestation_results_rule_id_idx",
         "attestation_results_rule_identity_version_idx",
         "deployment_events_current_idx",
+        "commit_links_run_idx",
     ] {
         assert!(exists(&pool, index).await, "{index} exists");
     }
@@ -869,6 +871,74 @@ async fn optional_attestation_fields_migration_preserves_existing_and_legacy_row
         nul_agent,
         sqlx::Error::Database(error) if error.code().as_deref() == Some("22021")
     ));
+}
+
+// @verifies REQ-0065: the expansion preserves legacy rows and can store links before an attestation.
+#[tokio::test]
+async fn run_storage_migrations_preserve_legacy_rows_and_keep_links_in_receipt_order() {
+    const MIGRATIONS: Migrator = sqlx::migrate!();
+    const PRE_RUN_SCHEMA: i64 = 20_261_203_000_000;
+    const FIRST_COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+    const SECOND_COMMIT: &str = "89abcdef0123456789abcdef0123456789abcdef";
+
+    let database = postgres().await;
+    let pool = ledger::database::connect(&database.url)
+        .await
+        .expect("connect");
+    MIGRATIONS
+        .run_to(PRE_RUN_SCHEMA, &pool)
+        .await
+        .expect("apply the preceding schema");
+    insert_attestation(&pool, &[])
+        .await
+        .expect("insert an existing attestation");
+
+    ledger::database::migrate(&pool)
+        .await
+        .expect("expand the schema");
+    insert_attestation(&pool, &[("id", OTHER_ID)])
+        .await
+        .expect("insert an attestation through the old columns");
+
+    let runs: Vec<Option<uuid::Uuid>> = sqlx::query_scalar("select run_id from attestations")
+        .fetch_all(&pool)
+        .await
+        .expect("read both legacy rows");
+    assert_eq!(runs, [None, None]);
+
+    let run_id = uuid::Uuid::now_v7();
+    for commit in [FIRST_COMMIT, SECOND_COMMIT, FIRST_COMMIT] {
+        sqlx::query(
+            "insert into commit_links (run_id, repository, sender, commit_sha)
+             values ($1, 'github.com/owner/name', 'ci', $2)",
+        )
+        .bind(run_id)
+        .bind(commit)
+        .execute(&pool)
+        .await
+        .expect("append a link for a run that has not been stored");
+    }
+
+    let stored_run: uuid::Uuid = sqlx::query_scalar(
+        "insert into attestations
+             (id, sender, repository, execution_points, overall, schema_version, document, run_id)
+         values ($1, 'ci', 'github.com/owner/name', array['pre-commit'], 'PASS', 1, '{}', $2)
+         returning run_id",
+    )
+    .bind(uuid::Uuid::now_v7())
+    .bind(run_id)
+    .fetch_one(&pool)
+    .await
+    .expect("store the run identifier");
+    assert_eq!(stored_run, run_id);
+
+    let commits: Vec<String> =
+        sqlx::query_scalar("select commit_sha from commit_links where run_id = $1 order by id")
+            .bind(run_id)
+            .fetch_all(&pool)
+            .await
+            .expect("read the links in receipt order");
+    assert_eq!(commits, [FIRST_COMMIT, SECOND_COMMIT, FIRST_COMMIT]);
 }
 
 // @verifies REQ-0005: a missing field is rejected.

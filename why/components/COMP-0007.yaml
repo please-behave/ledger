@@ -41,6 +41,8 @@ files:
   - migrations/20261126000002_index_current_deployment.sql
   - migrations/20261126000003_create_platform_facts.sql
   - migrations/20261203000000_allow_attestations_without_commit.sql
+  - migrations/20261204000000_add_run_identifiers_and_commit_links.sql
+  - migrations/20261204000001_index_commit_links.sql
 depends_on:
   - COMP-0003
   - COMP-0004
@@ -90,3 +92,4 @@ requirements:
   - REQ-0055
   - REQ-0061
   - REQ-0064
+  - REQ-0065

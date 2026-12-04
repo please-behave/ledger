@@ -1,0 +1,15 @@
+id: REQ-0065
+name: Git-Hook Run and Commit Link Storage
+area: attestations
+description: >-
+  An attestation may store a UUID run identifier. Existing rows and inserts
+  that omit the identifier must retain a null run identifier. Commit links must
+  be stored separately, with one row per reported run ID and with the repository,
+  sender label and full Git object ID. Storage must allow a link to arrive before
+  its attestation and retain multiple links for the same run in receipt order,
+  with an index on the run ID.
+rationale: >-
+  A commit can be associated with an earlier Git-hook run without changing the
+  recorded attestation.
+decisions:
+  - why:DEC-0031
