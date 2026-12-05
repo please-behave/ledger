@@ -52,6 +52,9 @@
         "agent": {
           "type": "string"
         },
+        "context": {
+          "type": "string"
+        },
         "execution_points": {
           "type": "array",
           "items": {

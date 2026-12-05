@@ -112,8 +112,8 @@ pub async fn append_attestation(
     let mut transaction = pool.begin().await?;
     sqlx::query(
         "insert into attestations \
-         (id, sender, repository, commit_sha, execution_points, overall, schema_version, document, rule_sets, agent, run_id) \
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+         (id, sender, repository, commit_sha, execution_points, overall, schema_version, document, rule_sets, agent, run_id, context) \
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
     )
     .bind(id)
     .bind(&envelope.sender)
@@ -126,6 +126,7 @@ pub async fn append_attestation(
     .bind(&attestation.rule_sets)
     .bind(&attestation.agent)
     .bind(attestation.run_id.map(|run_id| run_id.0))
+    .bind(&attestation.context)
     .execute(&mut *transaction)
     .await?;
     for (position, result) in (0_i32..).zip(&attestation.results) {
@@ -1149,6 +1150,9 @@ pub struct Summary {
     #[sqlx(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     agent: Option<String>,
+    #[sqlx(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context: Option<String>,
     execution_points: Vec<String>,
     overall: String,
     warn_count: i64,
@@ -1240,7 +1244,8 @@ pub async fn latest_attestations(pool: &PgPool) -> Result<Vec<Summary>, sqlx::Er
         "(select distinct on (repository, execution_points) * from attestations \
           where commit_sha is not null \
           order by repository, execution_points, received_at desc, id desc) a \
-         order by a.repository, a.execution_points"
+         order by a.repository, a.execution_points",
+        ", a.context"
     ))
     .fetch_all(pool)
     .await
@@ -1251,6 +1256,7 @@ pub(crate) struct HistoryFilters {
     pub senders: Vec<String>,
     pub overall: Vec<String>,
     pub execution_points: Vec<String>,
+    pub contexts: Vec<String>,
     pub search_terms: Vec<Vec<String>>,
 }
 
@@ -1267,6 +1273,7 @@ pub(crate) async fn attestation_history(
           and (cardinality($4::text[]) = 0 or sender = any($4)) \
           and (cardinality($5::text[]) = 0 or overall = any($5)) \
           and (cardinality($6::text[]) = 0 or execution_points && $6) \
+          and (cardinality($8::text[]) = 0 or context = any($8)) \
           and ($7::jsonb is null or exists ( \
               select 1 from jsonb_array_elements($7) as search(terms) \
               where not exists ( \
@@ -1277,7 +1284,7 @@ pub(crate) async fn attestation_history(
           )) \
           order by id desc limit $2) a \
          order by a.id desc",
-        ", a.agent",
+        ", a.agent, a.context",
         linked_commit_column!()
     ))
     .bind(before)
@@ -1287,6 +1294,7 @@ pub(crate) async fn attestation_history(
     .bind(&filters.overall)
     .bind(&filters.execution_points)
     .bind((!filters.search_terms.is_empty()).then_some(Json(&filters.search_terms)))
+    .bind(&filters.contexts)
     .fetch_all(pool)
     .await
 }
@@ -1305,7 +1313,7 @@ pub(crate) async fn commit_attestations(
               where commit_sha = $2 or linked_commit = $2
               order by id desc limit 100) a order by a.id desc"
         ),
-        ", a.agent, a.linked_commit, a.id as attestation_id"
+        ", a.agent, a.context, a.linked_commit, a.id as attestation_id"
     ))
     .bind(repository)
     .bind(commit)
@@ -1337,7 +1345,7 @@ pub async fn attestation(
     let attestation = sqlx::query(summary_query!(
         "attestations a where a.id = $1",
         linked_commit_column!(),
-        ", a.agent, (select coalesce(jsonb_agg(
+        ", a.agent, a.context, (select coalesce(jsonb_agg(
                 case when s.description is null then binding
                      else binding || jsonb_build_object('description', s.description)
                 end order by position

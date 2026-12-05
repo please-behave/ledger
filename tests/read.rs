@@ -1631,6 +1631,130 @@ async fn attestation_reads_return_the_reported_commit_and_agent() {
     }
 }
 
+// @verifies REQ-0064, REQ-0068: every attestation read returns the context when present, and the filter selects by it.
+#[tokio::test(flavor = "multi_thread")]
+async fn attestation_reads_return_and_filter_by_context() {
+    let postgres = postgres().await;
+    let address = start_service(migrated_pool(&postgres).await).await;
+    let repository = "github.com/owner/project";
+    let mut linux = envelope(repository, &["check"], COMMIT, &[]);
+    linux["attestation"]["context"] = json!(" <b>linux</b> é ");
+    let mut windows = envelope(repository, &["check"], COMMIT, &[]);
+    windows["attestation"]["context"] = json!("windows");
+    let linux = ingest(address, linux).await;
+    let windows = ingest(address, windows).await;
+    let plain = ingest(address, envelope(repository, &["check"], COMMIT, &[])).await;
+
+    let context = |id: &str, body: &Value| (id.to_owned(), body.get("context").cloned());
+    let (_, page) = read_json(address, "/v1/attestations".into()).await;
+    let mut seen = vec![
+        context(&plain, &page[0]),
+        context(&windows, &page[1]),
+        context(&linux, &page[2]),
+    ];
+    for id in [&linux, &windows, &plain] {
+        let (_, detail) = read_json(address, format!("/v1/attestations/{id}")).await;
+        seen.push(context(id, &detail));
+    }
+    let (_, detail) = read_json(
+        address,
+        format!("{COMMIT_DETAIL}?repository={repository}&commit={COMMIT}"),
+    )
+    .await;
+    for entry in detail.as_array().unwrap() {
+        seen.push(context(entry["id"].as_str().unwrap(), entry));
+    }
+    let expected = |id: &String| match id {
+        id if *id == linux => Some(json!(" <b>linux</b> é ")),
+        id if *id == windows => Some(json!("windows")),
+        _ => None,
+    };
+    assert_eq!(seen.len(), 9);
+    for (id, context) in seen {
+        assert_eq!(context, expected(&id), "{id}");
+    }
+    let latest = latest(address).await;
+    assert_eq!(latest.len(), 1);
+    assert_eq!(
+        latest[0].get("context"),
+        expected(&latest[0]["id"].as_str().unwrap().to_owned()).as_ref()
+    );
+
+    let all = history_ids(
+        address,
+        "?context=windows&context=%20%3Cb%3Elinux%3C%2Fb%3E%20%C3%A9%20",
+    )
+    .await;
+    assert_eq!(all, [windows.as_str(), linux.as_str()]);
+    assert_eq!(
+        history_ids(address, "?context=windows&limit=1").await,
+        [windows.as_str()]
+    );
+    assert_eq!(
+        history_ids(address, "?context=windows&sender=other").await,
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        history_ids(address, "?context=Windows").await,
+        Vec::<String>::new()
+    );
+    let page = history_ids(
+        address,
+        "?context=windows&context=%20%3Cb%3Elinux%3C%2Fb%3E%20%C3%A9%20&limit=1",
+    )
+    .await;
+    let next = history_ids(
+        address,
+        &format!(
+            "?context=windows&context=%20%3Cb%3Elinux%3C%2Fb%3E%20%C3%A9%20&before={}",
+            page[0]
+        ),
+    )
+    .await;
+    assert_eq!(next, [linux.as_str()]);
+}
+
+// @verifies REQ-0068: invalid context filters return 400.
+#[tokio::test]
+async fn context_filter_rejects_invalid_values() {
+    let postgres = postgres().await;
+    let address = start_service(migrated_pool(&postgres).await).await;
+    for invalid in [String::new(), "a%00".to_owned(), "%C3%A9".repeat(257)] {
+        let path = format!("/v1/attestations?context=linux&context={invalid}");
+        assert_eq!(read_json(address, path).await.0, 400, "{invalid}");
+    }
+    let query = format!("?context=linux{}", "&context=linux".repeat(9));
+    assert_eq!(history_ids(address, &query).await, Vec::<String>::new());
+    let path = format!("/v1/attestations{query}&context=linux");
+    assert_eq!(read_json(address, path).await.0, 400);
+}
+
+// @verifies REQ-0074: the context changes neither evidence nor the repository overview.
+#[tokio::test(flavor = "multi_thread")]
+async fn context_is_ignored_by_evidence_and_overview() {
+    let postgres = postgres().await;
+    let address = start_service(migrated_pool(&postgres).await).await;
+    let repository = "github.com/owner/project";
+    ingest(address, envelope(repository, &["check"], COMMIT, &["PASS"])).await;
+    let evidence = commit_evidence(address, repository, COMMIT).await;
+    let overview_before = overview(address).await;
+
+    for (points, status) in [(&["release"][..], "FAIL"), (&["pre-push"][..], "ERROR")] {
+        let mut report = envelope(repository, points, COMMIT, &[status]);
+        report["attestation"]["overall"] = json!(status);
+        report["attestation"]["context"] = json!("linux-arm64");
+        ingest(address, report).await;
+    }
+    assert_eq!(commit_evidence(address, repository, COMMIT).await, evidence);
+    assert_eq!(overview(address).await, overview_before);
+
+    let mut newer = envelope(repository, &["check"], COMMIT, &["FAIL"]);
+    newer["attestation"]["overall"] = json!("FAIL");
+    newer["attestation"]["context"] = json!("linux-arm64");
+    ingest(address, newer).await;
+    assert_ne!(commit_evidence(address, repository, COMMIT).await, evidence);
+}
+
 // @verifies REQ-0067: both reads resolve only the earliest matching link without changing paging or the report.
 #[tokio::test]
 async fn linked_commits_resolve_by_run_repository_and_sender() {

@@ -17,9 +17,12 @@ The read changes nothing.
 The summary's `received_at` is when the ledger received the attestation.
 It follows [why:DEC-0027](https://github.com/please-behave/why/blob/main/why/decisions/DEC-0027.yaml).
 
-History and detail include the stored `commit` and `agent` when present.
-The `agent` is an opaque, self-reported string. Consumers must escape it when
-displaying it.
+The latest, history and detail reads and the commit detail include the stored
+`commit`, `agent` and `context` when present and omit each absent field. The
+`agent` and `context` are opaque, self-reported strings. Consumers must escape
+them when displaying them. The ledger gives the `context` no meaning: evidence,
+status, Rule Set completeness, release lists and the repository overview ignore
+it and use only attestations containing `check` (why:DEC-0034).
 
 History and detail also include `linked_commit` when a stored link matches the
 attestation's run ID, repository and sender label. The earliest matching link

@@ -959,9 +959,12 @@ async fn monitoring_migration_preserves_existing_reads_and_writes() {
         .await
         .expect("insert an existing attestation");
     let latest = async || {
-        let rows = ledger::database::latest_attestations(&pool)
-            .await
-            .expect("read the latest attestation");
+        let rows: Vec<(String, String, Vec<String>, String)> = sqlx::query_as(
+            "select id::text, repository, execution_points, overall from attestations order by id",
+        )
+        .fetch_all(&pool)
+        .await
+        .expect("read the stored attestations");
         serde_json::to_value(rows).expect("serialize the read result")
     };
     let before = latest().await;

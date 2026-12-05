@@ -1,0 +1,14 @@
+id: REQ-0074
+name: Attestation Context Is Informational
+area: attestations
+description: >-
+  The ledger must not use the context of an attestation for evidence, status,
+  Rule Set completeness, release lists or the repository overview. These
+  reads must use only attestations containing `check`, whatever their context.
+  Attestations of one repository, commit and execution point with different
+  contexts must coexist unchanged.
+rationale: >-
+  The context tells runs apart for readers without adding a second notion of
+  status.
+decisions:
+  - why:DEC-0034

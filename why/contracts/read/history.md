@@ -14,6 +14,7 @@ Producer: the ledger. Consumer: the cockpit. All paths of this API start with `/
 | `sender` | Matches the exact stored sender. |
 | `overall` | Matches the stored overall status. The allowed values are `PASS`, `FAIL` and `ERROR`. |
 | `execution_point` | Matches attestations whose execution points include the exact value. Execution point names are open-ended. |
+| `context` | Matches the exact stored context. Attestations without a context never match. |
 | `q` | Splits the value on Unicode whitespace. Each term must occur as a literal, case-insensitive substring in the repository or sender. Different terms may match different fields. |
 
 ## Filter parameters
@@ -22,7 +23,7 @@ The Read API uses the following form wherever an endpoint declares a repeatable 
 
 Each repeatable filter accepts up to 10 occurrences, including duplicates. Each decoded value must contain 1 to 256 Unicode characters and must contain no NUL character. A `q` value must contain at least one term. An allowed sender or execution point with no matching attestations yields an empty result.
 
-The history read declares `sender`, `overall`, `execution_point` and `q` as repeatable filters. The answer is `400` for invalid filter values, exceeded limits, unknown parameters or repetitions of any other parameter. It is also `400` when `limit` is outside the integer range 1 to 200, `before` is invalid, or `repository` is empty or contains a NUL character.
+The history read declares `sender`, `overall`, `execution_point`, `context` and `q` as repeatable filters. The answer is `400` for invalid filter values, exceeded limits, unknown parameters or repetitions of any other parameter. It is also `400` when `limit` is outside the integer range 1 to 200, `before` is invalid, or `repository` is empty or contains a NUL character.
 
 ## Paging
 

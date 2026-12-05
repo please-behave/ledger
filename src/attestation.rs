@@ -11,6 +11,7 @@ const MAX_RULE_ID_CHARS: usize = 128;
 const MAX_RULE_VERSION_CHARS: usize = 64;
 const MAX_RULE_DIGEST_CHARS: usize = 128;
 const MAX_AGENT_CHARS: usize = 256;
+const MAX_CONTEXT_CHARS: usize = 128;
 
 static BOUND_RULE_SETS_VALIDATOR: Contract = LazyLock::new(|| {
     let schema = parse_schema(include_str!(
@@ -57,6 +58,8 @@ pub struct Attestation {
     pub commit: Option<String>,
     #[serde(default, deserialize_with = "deserialize_agent")]
     pub agent: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_context")]
+    pub context: Option<String>,
     #[serde(default, deserialize_with = "deserialize_present")]
     pub run_id: Option<RunId>,
     pub execution_points: Vec<String>,
@@ -126,11 +129,25 @@ fn deserialize_present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
 fn deserialize_agent<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<String>, D::Error> {
-    let agent = String::deserialize(deserializer)?;
-    if bounded_text(&agent, MAX_AGENT_CHARS) {
-        Ok(Some(agent))
+    deserialize_bounded(deserializer, MAX_AGENT_CHARS, "invalid agent")
+}
+
+fn deserialize_context<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    deserialize_bounded(deserializer, MAX_CONTEXT_CHARS, "invalid context")
+}
+
+fn deserialize_bounded<'de, D: Deserializer<'de>>(
+    deserializer: D,
+    max_chars: usize,
+    message: &'static str,
+) -> Result<Option<String>, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    if bounded_text(&text, max_chars) {
+        Ok(Some(text))
     } else {
-        Err(D::Error::custom("invalid agent"))
+        Err(D::Error::custom(message))
     }
 }
 

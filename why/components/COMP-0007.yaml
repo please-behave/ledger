@@ -48,6 +48,7 @@ files:
   - migrations/20261204000000_add_run_identifiers_and_commit_links.sql
   - migrations/20261204000001_index_commit_links.sql
   - migrations/20261205000000_create_repository_monitoring.sql
+  - migrations/20261205000001_add_attestation_context.sql
 depends_on:
   - COMP-0003
   - COMP-0004
@@ -104,3 +105,4 @@ requirements:
   - REQ-0069
   - REQ-0070
   - REQ-0073
+  - REQ-0074

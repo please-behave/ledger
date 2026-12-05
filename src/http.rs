@@ -354,6 +354,9 @@ impl HistoryPage {
                 "execution_point" => filters
                     .execution_points
                     .push(filter_value(pair, filters.execution_points.len())?),
+                "context" => filters
+                    .contexts
+                    .push(filter_value(pair, filters.contexts.len())?),
                 "q" => {
                     let search = filter_value(pair, filters.search_terms.len())?;
                     filters.search_terms.push(search_terms(&search)?);

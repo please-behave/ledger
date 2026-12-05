@@ -317,6 +317,66 @@ async fn invalid_agents_and_missing_check_commits_are_rejected() {
     assert_nothing_stored(&pool).await;
 }
 
+// @verifies REQ-0005, REQ-0010: an optional context is stored as supplied and rejected when invalid.
+#[tokio::test(flavor = "multi_thread")]
+async fn context_is_stored_as_supplied_and_validated() {
+    let postgres = postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_service(pool.clone()).await;
+    let validator = ingest_schema();
+    let stored = format!(" {} ", "é".repeat(126));
+    for context in ["x", stored.as_str()] {
+        let mut document = envelope();
+        document["attestation"]["context"] = json!(context);
+        assert!(validator.is_valid(&document), "{document}");
+        let (status, body) = ingest(address, document.to_string()).await;
+        assert_eq!(status, 201);
+        let (value, envelope): (Option<String>, Value) =
+            sqlx::query_as("select context, document from attestations where id = $1")
+                .bind(id_of(&body))
+                .fetch_one(&pool)
+                .await
+                .expect("read the stored context");
+        assert_eq!(value.as_deref(), Some(context));
+        assert_eq!(envelope, document);
+    }
+    let (status, body) = ingest(address, envelope().to_string()).await;
+    assert_eq!(status, 201);
+    let value: Option<String> =
+        sqlx::query_scalar("select context from attestations where id = $1")
+            .bind(id_of(&body))
+            .fetch_one(&pool)
+            .await
+            .expect("read the omitted context");
+    assert_eq!(value, None);
+
+    let before: i64 = sqlx::query_scalar("select count(*) from attestations")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    for context in [
+        Value::Null,
+        json!(42),
+        json!(""),
+        json!("a\0b"),
+        json!("é".repeat(129)),
+    ] {
+        let mut document = envelope();
+        document["attestation"]["context"] = context;
+        assert!(!validator.is_valid(&document), "{document}");
+        assert_eq!(
+            ingest(address, document.to_string()).await.0,
+            400,
+            "{document}"
+        );
+    }
+    let after: i64 = sqlx::query_scalar("select count(*) from attestations")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(before, after);
+}
+
 // @verifies REQ-0013: the complete envelope is preserved.
 // @verifies REQ-0024: a result can carry an identity with or without a version and digest.
 // @verifies REQ-0025: result columns preserve the supplied metadata and the run-scoped ID.

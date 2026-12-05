@@ -18,14 +18,17 @@ The gateway may include `auth_method` alongside `sender`, with the value
 envelope preserves the field when supplied. Omitting it leaves the
 authentication method unknown.
 
-## Commit and agent
+## Commit, agent and context
 
 An attestation whose execution points include `check` requires a `commit`.
 For other execution points the sender may omit it. A supplied commit is a
 40- or 64-character hexadecimal string. The sender may include `agent` as
 an opaque, self-reported string of 1 to 256 Unicode characters without NUL.
-The ledger stores both values as supplied and uses SQL null for an omitted
-value. Commit evidence, repository status and Rule Set completeness use
+The sender may also include `context`, an opaque, self-reported string of 1 to
+128 Unicode characters without NUL that names what differs between runs of one
+execution point at one commit (why:DEC-0034). It applies to every execution
+point and sender. The ledger stores the commit, agent and context as supplied
+and uses SQL null for an omitted value. Commit evidence, repository status and Rule Set completeness use
 attestations containing `check` (why:DEC-0029).
 
 The optional `run_id` is the self-reported UUID of a Git-hook run, in hyphenated

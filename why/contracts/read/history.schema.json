@@ -23,6 +23,7 @@
           "items": { "$ref": "attestation.schema.json#/$defs/summary/properties/overall" }
         },
         "execution_point": { "$ref": "#/$defs/textFilter" },
+        "context": { "$ref": "#/$defs/textFilter" },
         "q": {
           "$ref": "#/$defs/textFilter",
           "items": {
