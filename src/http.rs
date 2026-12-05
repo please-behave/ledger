@@ -38,6 +38,7 @@ pub fn router_with_overview_config(pool: PgPool, config: OverviewConfig) -> Rout
         .route("/v1/attestations", get(history))
         .route("/v1/attestations/latest", get(latest))
         .route("/v1/attestations/{id}", get(read))
+        .route("/v1/commits/detail", get(commit_detail))
         .route("/v1/repositories/commit-evidence", get(commit_evidence))
         .route(
             "/v1/repositories/overview",
@@ -386,14 +387,30 @@ async fn repository_overview(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct CommitEvidenceQuery {
+struct CommitQuery {
     repository: String,
     commit: String,
 }
 
+async fn commit_detail(
+    State(pool): State<PgPool>,
+    Query(query): Query<CommitQuery>,
+) -> Result<Json<Vec<database::CommitAttestation>>, StatusCode> {
+    if query.repository.is_empty()
+        || query.repository.contains('\0')
+        || !valid_commit(&query.commit)
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    database::commit_attestations(&pool, &query.repository, &query.commit)
+        .await
+        .map(Json)
+        .map_err(|error| read_failure(&error))
+}
+
 async fn commit_evidence(
     State(pool): State<PgPool>,
-    Query(query): Query<CommitEvidenceQuery>,
+    Query(query): Query<CommitQuery>,
 ) -> Result<Json<Value>, StatusCode> {
     if query.repository.contains('\0') || !valid_commit(&query.commit) {
         return Err(StatusCode::BAD_REQUEST);

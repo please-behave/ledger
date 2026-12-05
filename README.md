@@ -24,6 +24,8 @@ The ledger stores its data in PostgreSQL and is configured through environment v
 
 The ledger accepts attestations with `POST /v1/attestations` and serves them with `GET /v1/attestations`, `GET /v1/attestations/latest` and `GET /v1/attestations/{id}`; the contracts are in [why/contracts](why/contracts).
 
+`GET /v1/commits/detail` serves the attestations that reported or were linked to a commit, with their rule results. See the [commit detail contract](why/contracts/read/commit-detail.md).
+
 Trusted collectors send repository inventory, default-branch head observations and sync heartbeats through the ledger's [internal platform sync endpoint](why/contracts/ingest/platform-sync.md).
 The ledger appends a head only when it differs from the nearest stored earlier observation for that repository and branch, or when no earlier observation exists. Exact retries leave the original observation intact.
 

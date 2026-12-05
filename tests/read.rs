@@ -74,6 +74,7 @@ const SET_COMPLIANCE: &str =
     "/v1/rule-sets/compliance?source=github.com%2Fexample%2Fsets&path=.&id=baseline";
 const COMPLETED_SETS: &str = "/v1/repositories/completed-rule-sets";
 const COMMIT_EVIDENCE: &str = "/v1/repositories/commit-evidence";
+const COMMIT_DETAIL: &str = "/v1/commits/detail";
 
 async fn commit_evidence(address: SocketAddr, repository: &str, commit: &str) -> Value {
     let (status, body) = read_json(
@@ -1508,6 +1509,154 @@ async fn linked_commits_resolve_by_run_repository_and_sender() {
     assert_eq!(read_json(address, query).await, (200, json!([])));
 }
 
+// @verifies REQ-0067, REQ-0069: commit detail selects reported and earliest linked runs once, with their results.
+#[tokio::test]
+async fn commit_detail_returns_direct_and_linked_attestations_with_results() {
+    let postgres = postgres().await;
+    let address = start_service(migrated_pool(&postgres).await).await;
+    let repository = "github.com/owner/project";
+    let other_repository = "github.com/owner/other";
+    let other_commit = commit('2');
+    let run_id = "0192f0a0-0000-7000-8000-000000000001";
+
+    record_link(address, other_repository, "ci", &other_commit, run_id).await;
+    record_link(address, repository, "other", &other_commit, run_id).await;
+    let mut hook = pre_commit_report(repository);
+    hook["attestation"]["run_id"] = json!(run_id);
+    let hook_id = ingest(address, hook).await;
+    let query =
+        |repository, commit| format!("{COMMIT_DETAIL}?repository={repository}&commit={commit}");
+    for (repo, commit) in [
+        (repository, other_commit.as_str()),
+        (other_repository, other_commit.as_str()),
+    ] {
+        assert_eq!(
+            read_json(address, query(repo, commit)).await,
+            (200, json!([]))
+        );
+    }
+
+    record_link(address, repository, "ci", COMMIT, run_id).await;
+    record_link(address, repository, "ci", &other_commit, run_id).await;
+    let mut both = envelope(repository, &["pre-push"], COMMIT, &[]);
+    both["attestation"]["run_id"] = json!(run_id);
+    let both_id = ingest(address, both).await;
+    let direct_id = ingest(
+        address,
+        envelope(repository, &["check"], COMMIT, &["WARN", "NOT_RUN"]),
+    )
+    .await;
+    ingest(address, envelope(other_repository, &["check"], COMMIT, &[])).await;
+
+    let (status, page) = read_json(address, query(repository, COMMIT)).await;
+    assert_eq!(status, 200);
+    let items = page.as_array().unwrap();
+    assert_eq!(items.len(), 3);
+    assert_eq!(items[0]["commit"], COMMIT);
+    assert!(items[0].get("linked_commit").is_none());
+    assert_eq!(items[1]["commit"], COMMIT);
+    assert_eq!(items[1]["linked_commit"], COMMIT);
+    assert!(items[2].get("commit").is_none());
+    assert_eq!(items[2]["linked_commit"], COMMIT);
+    for (item, id) in items.iter().zip([direct_id, both_id, hook_id]) {
+        assert_eq!(item["id"], id);
+        let (status, mut detail) = read_json(address, format!("/v1/attestations/{id}")).await;
+        assert_eq!(status, 200);
+        detail.as_object_mut().unwrap().remove("rule_sets");
+        assert_eq!(*item, detail);
+    }
+    let detail_schema = serde_json::from_str::<Value>(include_str!(
+        "../why/contracts/read/attestation.schema.json"
+    ))
+    .unwrap();
+    let schema = serde_json::from_str(include_str!(
+        "../why/contracts/read/commit-detail.schema.json"
+    ))
+    .unwrap();
+    let registry = jsonschema::Registry::new()
+        .add(
+            "https://ledger.example/attestation.schema.json",
+            detail_schema,
+        )
+        .unwrap()
+        .prepare()
+        .unwrap();
+    jsonschema::draft202012::options()
+        .with_base_uri("https://ledger.example/commit-detail.schema.json")
+        .with_registry(&registry)
+        .build(&schema)
+        .unwrap()
+        .validate(&page)
+        .unwrap();
+    assert_eq!(
+        read_json(address, query(repository, &other_commit)).await,
+        (200, json!([]))
+    );
+    assert_eq!(
+        read_json(address, query("github.com/owner/unknown", COMMIT)).await,
+        (200, json!([]))
+    );
+}
+
+// @verifies REQ-0069: the bound applies after matching and retains the newest rows in order.
+#[tokio::test]
+async fn commit_detail_limits_results_to_the_newest_100_matches() {
+    let postgres = postgres().await;
+    let address = start_service(migrated_pool(&postgres).await).await;
+    let repository = "github.com/owner/project";
+    let mut expected = Vec::new();
+    for _ in 0..101 {
+        expected.push(ingest(address, envelope(repository, &["check"], COMMIT, &[])).await);
+    }
+    ingest(address, envelope(repository, &["check"], &commit('2'), &[])).await;
+    let (status, page) = read_json(
+        address,
+        format!("{COMMIT_DETAIL}?repository={repository}&commit={COMMIT}"),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let ids: Vec<_> = page
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        expected[1..]
+            .iter()
+            .rev()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+    );
+}
+
+// @verifies REQ-0069: missing, malformed, repeated and unknown parameters return 400.
+#[tokio::test]
+async fn commit_detail_rejects_invalid_parameters() {
+    let postgres = postgres().await;
+    let address = start_service(migrated_pool(&postgres).await).await;
+    for query in [
+        "repository=repo".to_owned(),
+        format!("commit={COMMIT}"),
+        format!("repository=&commit={COMMIT}"),
+        format!("repository=repo%00&commit={COMMIT}"),
+        "repository=repo&commit=abc".to_owned(),
+        format!("repository=repo&commit={}", "g".repeat(40)),
+        format!("repository=repo&repository=other&commit={COMMIT}"),
+        format!("repository=repo&commit={COMMIT}&commit={COMMIT}"),
+        format!("repository=repo&commit={COMMIT}&limit=1"),
+    ] {
+        assert_eq!(
+            read_json(address, format!("{COMMIT_DETAIL}?{query}"))
+                .await
+                .0,
+            400,
+            "{query}"
+        );
+    }
+}
+
 // @verifies REQ-0022, REQ-0049: every malformed or out-of-range parameter is 400.
 #[tokio::test(flavor = "multi_thread")]
 async fn history_rejects_invalid_paging_parameters() {
@@ -1684,6 +1833,11 @@ async fn attestations_without_a_commit_leave_latest_and_evidence_reads_unchanged
     ingest(address, hook).await;
     for repository in [repository, "github.com/owner/hook-only"] {
         record_link(address, repository, "ci", COMMIT, run_id).await;
+    }
+
+    assert_eq!(overview(address).await, before_overview);
+    for (path, expected) in paths.iter().zip(&before) {
+        assert_eq!(&read_json(address, path.clone()).await, expected, "{path}");
     }
 
     sqlx::query("alter table commit_links rename to unavailable_commit_links")

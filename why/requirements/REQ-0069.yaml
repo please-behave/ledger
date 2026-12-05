@@ -1,0 +1,15 @@
+id: REQ-0069
+name: Attestations by Commit
+area: attestations
+description: >-
+  For an exact repository and commit, `GET /v1/commits/detail` must return up
+  to 100 attestations across all execution points whose reported or resolved
+  linked commit matches. Each attestation appears once, newest first by
+  descending identifier, with its history summary and its detail results.
+  An unmatched pair returns an empty array. Missing, invalid, repeated or
+  unknown query parameters must return `400`.
+rationale: >-
+  The cockpit can show the runs associated with a commit, including local
+  hook runs recorded before the commit existed.
+decisions:
+  - why:DEC-0031

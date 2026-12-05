@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Commit detail",
+  "description": "Attestations of one commit, newest first, with their results.",
+  "type": "array",
+  "maxItems": 100,
+  "items": {
+    "$ref": "attestation.schema.json#/$defs/summary",
+    "required": ["results"],
+    "properties": {
+      "linked_commit": { "$ref": "attestation.schema.json#/$defs/linkedCommit" },
+      "results": { "$ref": "attestation.schema.json#/properties/results" }
+    }
+  }
+}

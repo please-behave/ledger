@@ -2,7 +2,8 @@ id: REQ-0067
 name: Linked Commit on Attestation Reads
 area: attestations
 description: >-
-  History and detail must include linked_commit only when a commit link matches
+  Attestation history, attestation detail and commit detail must include
+  linked_commit only when a commit link matches
   the attestation's run ID, repository and sender label. The first matching
   link stored wins, regardless of which document arrived first. History must
   resolve links only for the selected page, and the reported commit is

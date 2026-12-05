@@ -14,7 +14,7 @@ use sqlx::migrate::{Migrate, Migration, Migrator};
 use sqlx::postgres::PgPoolOptions;
 use sqlx::types::Json;
 use sqlx::{AssertSqlSafe, FromRow, PgPool, Row};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -1144,8 +1144,15 @@ pub struct StoredAttestation {
     results: Vec<ResultRow>,
 }
 
+#[derive(Serialize)]
+pub(crate) struct CommitAttestation {
+    #[serde(flatten)]
+    summary: Summary,
+    results: Vec<ResultRow>,
+}
+
 macro_rules! summary_query {
-    ($source:literal $(, $extra_column:expr)*) => {
+    ($source:expr $(, $extra_column:expr)*) => {
         concat!(
             "select a.id::text as id, \
              to_char(a.received_at at time zone 'utc', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') as received_at, \
@@ -1227,6 +1234,45 @@ pub(crate) async fn attestation_history(
     .await
 }
 
+pub(crate) async fn commit_attestations(
+    pool: &PgPool,
+    repository: &str,
+    commit: &str,
+) -> Result<Vec<CommitAttestation>, sqlx::Error> {
+    let rows = sqlx::query(summary_query!(
+        concat!(
+            "(select * from (select a.*",
+            linked_commit_column!(),
+            " from attestations a where a.repository = $1
+                and (a.commit_sha = $2 or a.run_id is not null)) resolved
+              where commit_sha = $2 or linked_commit = $2
+              order by id desc limit 100) a order by a.id desc"
+        ),
+        ", a.agent, a.linked_commit, a.id as attestation_id"
+    ))
+    .bind(repository)
+    .bind(commit)
+    .fetch_all(pool)
+    .await?;
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids = rows
+        .iter()
+        .map(|row| row.try_get("attestation_id"))
+        .collect::<Result<Vec<Uuid>, _>>()?;
+    let mut results = attestation_results(pool, &ids).await?;
+    rows.iter()
+        .zip(ids)
+        .map(|(row, id)| {
+            Ok(CommitAttestation {
+                summary: Summary::from_row(row)?,
+                results: results.remove(&id).unwrap_or_default(),
+            })
+        })
+        .collect()
+}
+
 pub async fn attestation(
     pool: &PgPool,
     id: Uuid,
@@ -1252,59 +1298,67 @@ pub async fn attestation(
     };
     let summary = Summary::from_row(&attestation)?;
     let rule_sets = attestation.try_get("rule_sets")?;
+    let mut results = attestation_results(pool, &[id]).await?;
+    Ok(Some(StoredAttestation {
+        summary,
+        rule_sets,
+        results: results.remove(&id).unwrap_or_default(),
+    }))
+}
+
+async fn attestation_results(
+    pool: &PgPool,
+    ids: &[Uuid],
+) -> Result<HashMap<Uuid, Vec<ResultRow>>, sqlx::Error> {
     let rows = sqlx::query_as(
-        "select r.rule_id, r.kind, r.status, registration.name, registration.description, \
+        "select r.attestation_id, r.rule_id, r.kind, r.status, registration.name, registration.description, \
                 r.rule_digest = registration.digest, \
                 r.rule_source, r.rule_path, r.rule_local_id, r.rule_version \
          from attestation_results r \
          left join rule_registrations registration \
            on registration.source = r.rule_source and registration.path = r.rule_path \
           and registration.id = r.rule_local_id and registration.version = r.rule_version \
-         where r.attestation_id = $1 order by r.position",
+         where r.attestation_id = any($1) order by r.attestation_id, r.position",
     )
-    .bind(id)
+    .bind(ids)
     .fetch_all(pool)
     .await?;
-    let results = rows
-        .into_iter()
-        .map(
-            |(
-                id,
-                kind,
-                status,
-                name,
-                description,
-                digest_matches,
-                source,
-                path,
-                local_id,
-                version,
-            )| ResultRow {
-                id,
-                kind,
-                status,
-                name,
-                description,
-                rule: match (source, path, local_id) {
-                    (Some(source), Some(path), Some(id)) => Some(ResultRule {
-                        source,
-                        path,
-                        id,
-                        version,
-                    }),
-                    _ => None,
-                },
-                verification: match digest_matches {
-                    Some(true) => Verification::Verified,
-                    Some(false) => Verification::Unverified(UnverifiedReason::Mismatch),
-                    None => Verification::Unverified(UnverifiedReason::Unregistered),
-                },
+    let mut results = HashMap::<_, Vec<_>>::new();
+    for (
+        attestation_id,
+        id,
+        kind,
+        status,
+        name,
+        description,
+        digest_matches,
+        source,
+        path,
+        local_id,
+        version,
+    ) in rows
+    {
+        results.entry(attestation_id).or_default().push(ResultRow {
+            id,
+            kind,
+            status,
+            name,
+            description,
+            rule: match (source, path, local_id) {
+                (Some(source), Some(path), Some(id)) => Some(ResultRule {
+                    source,
+                    path,
+                    id,
+                    version,
+                }),
+                _ => None,
             },
-        )
-        .collect();
-    Ok(Some(StoredAttestation {
-        summary,
-        rule_sets,
-        results,
-    }))
+            verification: match digest_matches {
+                Some(true) => Verification::Verified,
+                Some(false) => Verification::Unverified(UnverifiedReason::Mismatch),
+                None => Verification::Unverified(UnverifiedReason::Unregistered),
+            },
+        });
+    }
+    Ok(results)
 }

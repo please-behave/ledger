@@ -138,3 +138,12 @@ contracts:
       - REQ-0059
       - REQ-0060
       - REQ-0063
+  - id: CON-0026
+    name: Commit Detail
+    document: commit-detail.md
+    schema: commit-detail.schema.json
+    requirements:
+      - REQ-0019
+      - REQ-0063
+      - REQ-0067
+      - REQ-0069

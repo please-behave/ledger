@@ -11,18 +11,15 @@ const RULES: &str = "github.com/benchmark/rules";
 pub async fn cases(router: &Router, attestation: &Attestation) -> Result<Vec<String>> {
     let repository = attestation.repository_identity();
     let scope = [("repository", repository.as_str())];
+    let commit = [scope[0], ("commit", attestation.commit.as_str())];
     let rule = [("source", RULES), ("path", "checks"), ("id", "check-0")];
     let set = [("source", RULES), ("path", "sets"), ("id", "set-0")];
     let mut reads = vec![
         "/v1/attestations/latest".to_owned(),
         format!("/v1/attestations/{}", attestation.id),
         "/v1/repositories/overview".to_owned(),
-        uri(
-            "/v1/repositories/commit-evidence",
-            scope
-                .into_iter()
-                .chain([("commit", attestation.commit.as_str())]),
-        ),
+        uri("/v1/repositories/commit-evidence", commit),
+        uri("/v1/commits/detail", commit),
         uri(
             "/v1/releases/detail",
             scope
