@@ -11,6 +11,7 @@ static VALIDATOR: Contract = LazyLock::new(|| {
     validator(&schema)
 });
 
+#[derive(Clone, Copy)]
 pub(crate) enum MonitoringAction {
     Set,
     Clear,

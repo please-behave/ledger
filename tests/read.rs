@@ -2243,11 +2243,9 @@ async fn repository_monitoring_validates_the_request_and_exact_repository_key() 
         write_monitoring(address, SET_MONITORING, setting.clone()).await,
         204
     );
-    assert!(
-        overview(address).await["repositories"]
-            .as_array()
-            .unwrap()
-            .is_empty()
+    assert_eq!(
+        overview(address).await["repositories"],
+        serde_json::json!([])
     );
     ingest(address, envelope(repository, &["check"], COMMIT, &[])).await;
     let response = overview(address).await;

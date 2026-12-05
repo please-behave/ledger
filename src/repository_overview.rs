@@ -34,11 +34,11 @@ struct RepositoryEntry {
     latest_release: Option<Release>,
     latest_deployment: Option<Deployment>,
     #[serde(flatten)]
-    monitoring: Monitoring,
+    monitoring: CurrentSetting,
 }
 
 #[derive(Deserialize, Serialize)]
-struct Monitoring {
+struct CurrentSetting {
     monitoring: String,
     monitoring_note: Option<String>,
     monitoring_set_by: Option<String>,
@@ -111,7 +111,7 @@ struct RepositoryFacts {
     latest_release: Option<Release>,
     latest_deployment: Option<Deployment>,
     #[serde(flatten)]
-    monitoring: Monitoring,
+    monitoring: CurrentSetting,
 }
 
 impl RepositoryFacts {

@@ -127,7 +127,7 @@ async fn readyz_requires_the_monitoring_table() {
     let pool = database::connect(&postgres.url).await.expect("connect");
     let address = start_service(pool.clone()).await;
     MIGRATIONS
-        .run_to(20261204000001, &pool)
+        .run_to(20_261_204_000_001, &pool)
         .await
         .expect("apply the schema before repository monitoring");
     assert_eq!(status(address, "/readyz").await, 503);
