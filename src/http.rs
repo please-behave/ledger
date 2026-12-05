@@ -277,11 +277,13 @@ struct HistoryPage {
     limit: i64,
     before: Option<Uuid>,
     repository: Option<String>,
+    filters: database::HistoryFilters,
 }
 
 impl HistoryPage {
     fn parse(query: Option<&str>) -> Option<Self> {
         let (mut limit, mut before, mut repository) = (None, None, None);
+        let mut filters = database::HistoryFilters::default();
         for pair in query
             .unwrap_or_default()
             .split('&')
@@ -298,6 +300,27 @@ impl HistoryPage {
                     }
                     repository = Some(identity.into_owned());
                 }
+                "sender" => filters
+                    .senders
+                    .push(filter_value(pair, filters.senders.len())?),
+                "overall" => {
+                    let status = filter_value(pair, filters.overall.len())?;
+                    if !matches!(status.as_str(), "PASS" | "FAIL" | "ERROR") {
+                        return None;
+                    }
+                    filters.overall.push(status);
+                }
+                "execution_point" => filters
+                    .execution_points
+                    .push(filter_value(pair, filters.execution_points.len())?),
+                "q" => {
+                    let search = filter_value(pair, filters.search_terms.len())?;
+                    let terms: Vec<String> = search.split_whitespace().map(str::to_owned).collect();
+                    if terms.is_empty() {
+                        return None;
+                    }
+                    filters.search_terms.push(terms);
+                }
                 _ => return None,
             }
         }
@@ -305,8 +328,21 @@ impl HistoryPage {
             limit: page_limit(limit).ok()?,
             before,
             repository,
+            filters,
         })
     }
+}
+
+fn filter_value(pair: &str, occurrences: usize) -> Option<String> {
+    const MAX_OCCURRENCES: usize = 10;
+    const MAX_VALUE_LENGTH: usize = 256;
+
+    let (_, value) = form_urlencoded::parse(pair.as_bytes()).next()?;
+    (occurrences < MAX_OCCURRENCES
+        && !value.is_empty()
+        && !value.contains('\0')
+        && value.chars().count() <= MAX_VALUE_LENGTH)
+        .then(|| value.into_owned())
 }
 
 async fn history(
@@ -314,10 +350,16 @@ async fn history(
     RawQuery(query): RawQuery,
 ) -> Result<Json<Vec<database::Summary>>, StatusCode> {
     let page = HistoryPage::parse(query.as_deref()).ok_or(StatusCode::BAD_REQUEST)?;
-    database::attestation_history(&pool, page.before, page.limit, page.repository.as_deref())
-        .await
-        .map(Json)
-        .map_err(|error| read_failure(&error))
+    database::attestation_history(
+        &pool,
+        page.before,
+        page.limit,
+        page.repository.as_deref(),
+        &page.filters,
+    )
+    .await
+    .map(Json)
+    .map_err(|error| read_failure(&error))
 }
 
 async fn read(

@@ -44,6 +44,7 @@ contracts:
       - REQ-0063
       - REQ-0064
       - REQ-0067
+      - REQ-0068
   - id: CON-0007
     name: Registered Rules
     document: rules.md

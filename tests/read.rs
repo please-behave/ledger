@@ -1297,6 +1297,107 @@ async fn history_pages_only_through_the_requested_repository() {
     );
 }
 
+// @verifies REQ-0068: OR within each filter, AND across filters, before taking each page.
+#[tokio::test]
+async fn history_filters_apply_across_pages() {
+    let postgres = postgres().await;
+    let address = start_service(migrated_pool(&postgres).await).await;
+
+    let mut ids = Vec::new();
+    for (repository, sender, overall, points) in [
+        ("widget", "Release_Ops", "PASS", &["check", "custom"][..]),
+        ("widget", "Release_Ops", "ERROR", &["custom"][..]),
+        ("build", "CI", "FAIL", &["pre-push"][..]),
+        ("widget-tools", "Third_Ops", "PASS", &["custom"][..]),
+        (
+            "widget-tools",
+            "Release_Ops",
+            "FAIL",
+            &["custom", "pre-push"][..],
+        ),
+        ("widget", "Release_Ops", "PASS", &["check"][..]),
+        ("unrelated", "Release_Ops", "PASS", &["custom"][..]),
+        ("widget", "ReleaseOps", "PASS", &["custom"][..]),
+    ] {
+        let mut report = envelope(repository, points, COMMIT, &[]);
+        report["sender"] = json!(sender);
+        report["attestation"]["overall"] = json!(overall);
+        ids.push(ingest(address, report).await);
+    }
+
+    let query = "?sender=Release_Ops&sender=CI&sender=ReleaseOps&overall=PASS&overall=FAIL\
+                 &execution_point=custom&execution_point=pre-push\
+                 &q=WIDGET%09%5FOPS&q=build+ci&limit=2";
+    let first = history_ids(address, query).await;
+    assert_eq!(first, [ids[4].as_str(), ids[2].as_str()]);
+
+    let mut report = envelope("widget", &["custom"], COMMIT, &[]);
+    report["sender"] = json!("Release_Ops");
+    let arrival = ingest(address, report).await;
+
+    let next = history_ids(address, &format!("{query}&before={}", first[1])).await;
+    assert_eq!(next, [ids[0].as_str()]);
+    assert_eq!(
+        history_ids(address, &format!("{query}&repository=widget")).await,
+        [arrival.as_str(), ids[0].as_str()]
+    );
+    assert_eq!(
+        history_ids(address, "?sender=unknown&execution_point=unknown").await,
+        Vec::<String>::new()
+    );
+}
+
+// @verifies REQ-0068: invalid filter values return 400, including within a repeated filter.
+#[tokio::test]
+async fn history_filters_reject_invalid_values() {
+    let postgres = postgres().await;
+    let address = start_service(migrated_pool(&postgres).await).await;
+    for query in [
+        "overall=PASS&overall=unknown",
+        "overall=pass",
+        "overall=WARN",
+        "q=+%09%C2%A0",
+    ] {
+        assert_eq!(
+            read_json(address, format!("/v1/attestations?{query}"))
+                .await
+                .0,
+            400,
+            "{query}"
+        );
+    }
+    for (name, value) in [
+        ("sender", "ci"),
+        ("overall", "PASS"),
+        ("execution_point", "custom"),
+        ("q", "widget"),
+    ] {
+        for invalid in [String::new(), format!("{value}%00"), "%C3%A9".repeat(257)] {
+            let query = format!("{name}={value}&{name}={invalid}");
+            assert_eq!(
+                read_json(address, format!("/v1/attestations?{query}"))
+                    .await
+                    .0,
+                400,
+                "{query}"
+            );
+        }
+        let query = format!("?{name}={value}{}", format!("&{name}={value}").repeat(9));
+        assert_eq!(history_ids(address, &query).await, Vec::<String>::new());
+        assert_eq!(
+            read_json(address, format!("/v1/attestations{query}&{name}={value}"))
+                .await
+                .0,
+            400
+        );
+    }
+    let max_value = "%C3%A9".repeat(256);
+    assert_eq!(
+        history_ids(address, &format!("?q={max_value}")).await,
+        Vec::<String>::new()
+    );
+}
+
 // @verifies REQ-0017, REQ-0021, REQ-0064: report fields are returned when present.
 #[tokio::test(flavor = "multi_thread")]
 async fn attestation_reads_return_the_reported_commit_and_agent() {

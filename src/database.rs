@@ -1182,15 +1182,35 @@ pub async fn latest_attestations(pool: &PgPool) -> Result<Vec<Summary>, sqlx::Er
     .await
 }
 
-pub async fn attestation_history(
+#[derive(Default)]
+pub(crate) struct HistoryFilters {
+    pub senders: Vec<String>,
+    pub overall: Vec<String>,
+    pub execution_points: Vec<String>,
+    pub search_terms: Vec<Vec<String>>,
+}
+
+pub(crate) async fn attestation_history(
     pool: &PgPool,
     before: Option<Uuid>,
     limit: i64,
     repository: Option<&str>,
+    filters: &HistoryFilters,
 ) -> Result<Vec<Summary>, sqlx::Error> {
     sqlx::query_as(summary_query!(
         "(select * from attestations where ($1::uuid is null or id < $1) \
           and ($3::text is null or repository = $3) \
+          and (cardinality($4::text[]) = 0 or sender = any($4)) \
+          and (cardinality($5::text[]) = 0 or overall = any($5)) \
+          and (cardinality($6::text[]) = 0 or execution_points && $6) \
+          and ($7::jsonb is null or exists ( \
+              select 1 from jsonb_array_elements($7) as search(terms) \
+              where not exists ( \
+                  select 1 from jsonb_array_elements_text(search.terms) as search_term(term) \
+                  where strpos(lower(repository), lower(term)) = 0 \
+                    and strpos(lower(sender), lower(term)) = 0 \
+              ) \
+          )) \
           order by id desc limit $2) a \
          order by a.id desc",
         ", a.agent",
@@ -1199,6 +1219,10 @@ pub async fn attestation_history(
     .bind(before)
     .bind(limit)
     .bind(repository)
+    .bind(&filters.senders)
+    .bind(&filters.overall)
+    .bind(&filters.execution_points)
+    .bind((!filters.search_terms.is_empty()).then_some(Json(&filters.search_terms)))
     .fetch_all(pool)
     .await
 }
