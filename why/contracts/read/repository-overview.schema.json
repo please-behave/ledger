@@ -27,7 +27,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "repository", "platform", "managed", "state", "status_token",
+        "repository", "platform", "managed", "archived", "state", "status_token",
         "heartbeat_completed_at", "latest_check", "head", "pending_since",
         "pending_age_seconds", "overdue_step", "overdue_steps",
         "observed_heads_since_evidence", "last_evidence_at", "latest_release", "latest_deployment",
@@ -37,6 +37,7 @@
         "repository": { "type": "string" },
         "platform": { "type": ["string", "null"] },
         "managed": { "type": "boolean" },
+        "archived": { "type": "boolean" },
         "state": { "enum": ["unknown", "never_integrated", "current", "pending", "overdue"] },
         "status_token": {
           "enum": ["status-not-run", "status-failed", "status-passed", "status-allowed", "status-warning"]

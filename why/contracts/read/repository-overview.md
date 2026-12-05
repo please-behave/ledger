@@ -11,9 +11,12 @@ key (`host/owner/name`), `platform` and `managed: true`. This includes
 retained inventory rows for repositories marked gone. A repository key
 absent from inventory and reported in an attestation with a commit contributes
 one entry with `managed: false` and `platform: null`. An archived
-inventory row never appears and still prevents an unmanaged entry for
-its key (why:DEC-0025, [Why #28](https://github.com/please-behave/why/issues/28)).
-Reports join on the repository key as stored.
+inventory row contributes an entry only when the optional boolean query
+parameter `include_archived` is `true`. It defaults to `false`. A malformed
+value returns `400`. Each entry includes `archived`, which is `true` for
+archived inventory rows and `false` for all other entries. An archived
+inventory row always prevents an unmanaged entry for its key
+(why:DEC-0025, why:DEC-0033). Reports join on the repository key as stored.
 
 ## Monitoring
 
@@ -34,7 +37,7 @@ An unmanaged entry has no qualified scope. An unrelated heartbeat cannot
 refresh a repository's status.
 
 The top-level `heartbeat.completed_at` is the oldest non-null covering
-completion time among the returned entries, or `null` when none exists.
+completion time among the non-archived entries, or `null` when none exists.
 Its `stale` flag is true when that time is absent or older than the
 configured threshold. Each entry applies the threshold to its own
 covering heartbeat.

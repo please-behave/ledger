@@ -1719,7 +1719,11 @@ fn assert_full_monitoring(entry: &Value) {
 }
 
 async fn overview(address: SocketAddr) -> Value {
-    let (status, body) = read(address, OVERVIEW).await;
+    overview_at(address, OVERVIEW).await
+}
+
+async fn overview_at(address: SocketAddr, path: &'static str) -> Value {
+    let (status, body) = read(address, path).await;
     assert_eq!(status, 200, "{body}");
     let response: Value = serde_json::from_str(&body).expect("overview JSON");
     let schema = serde_json::from_str(include_str!(
@@ -1898,11 +1902,12 @@ async fn repository_overview_selects_reports_and_uses_covering_heartbeats() {
 
     let now = database_now(&pool).await;
     let stale = now - TimeDelta::hours(2);
+    let archived_sync = now - TimeDelta::hours(3);
     let owner_wide = now - TimeDelta::minutes(15);
     let specific = now - TimeDelta::minutes(5);
     let current = "github.com/owner/current";
     let unobserved = "github.com/owner/unobserved";
-    let archived = "github.com/owner/archived";
+    let archived = "github.com/archive/archived";
     let no_check = "github.com/owner/no-check";
     let unmanaged = "github.com/owner/unmanaged";
     let stale_repository = "github.com/stale/empty";
@@ -1910,7 +1915,7 @@ async fn repository_overview_selects_reports_and_uses_covering_heartbeats() {
     let mut check = envelope(current, &["check", "ci"], COMMIT, &["FAIL"]);
     check["attestation"]["overall"] = json!("FAIL");
     let before = ingest(address, check).await;
-    ingest(address, envelope(archived, &["check"], COMMIT, &[])).await;
+    let archived_check = ingest(address, envelope(archived, &["check"], COMMIT, &[])).await;
     ingest(address, envelope(unobserved, &["check"], COMMIT, &[])).await;
     ingest(address, envelope(no_check, &["ci"], COMMIT, &[])).await;
     ingest(address, envelope(unmanaged, &["check"], COMMIT, &[])).await;
@@ -1930,7 +1935,6 @@ async fn repository_overview_selects_reports_and_uses_covering_heartbeats() {
             ("unobserved", false),
             ("no-check", false),
             ("never", false),
-            ("archived", true),
         ],
         &[head],
     )
@@ -1943,7 +1947,14 @@ async fn repository_overview_selects_reports_and_uses_covering_heartbeats() {
         &[],
     )
     .await;
-    sync_at(address, "owner/archived", stale, &[("archived", true)], &[]).await;
+    sync_at(
+        address,
+        "archive/archived",
+        archived_sync,
+        &[("archived", true)],
+        &[],
+    )
+    .await;
     sync_at(address, "unrelated/*", now, &[], &[]).await;
 
     record_release(address, current, "z", COMMIT).await;
@@ -1996,6 +2007,35 @@ async fn repository_overview_selects_reports_and_uses_covering_heartbeats() {
             unobserved,
             stale_repository
         ]
+    );
+    for entry in response["repositories"].as_array().unwrap() {
+        assert_eq!(entry["archived"], false);
+    }
+
+    let with_archived =
+        overview_at(address, "/v1/repositories/overview?include_archived=true").await;
+    assert_eq!(with_archived["heartbeat"], response["heartbeat"]);
+    let mut entries = with_archived["repositories"].as_array().unwrap().clone();
+    let archived_entry = entries.remove(0);
+    assert_eq!(archived_entry["repository"], archived);
+    assert_eq!(archived_entry["platform"], "github");
+    assert_eq!(archived_entry["managed"], true);
+    assert_eq!(archived_entry["archived"], true);
+    assert_eq!(archived_entry["latest_check"]["id"], archived_check);
+    assert_eq!(
+        archived_entry["heartbeat_completed_at"],
+        json!(archived_sync)
+    );
+    assert_eq!(entries, *response["repositories"].as_array().unwrap());
+    assert_eq!(
+        overview_at(address, "/v1/repositories/overview?include_archived=false").await,
+        response
+    );
+    assert_eq!(
+        read(address, "/v1/repositories/overview?include_archived=yes")
+            .await
+            .0,
+        400
     );
 
     let entry = overview_entry(&response, current);

@@ -20,6 +20,7 @@ struct RepositoryEntry {
     repository: String,
     platform: Option<String>,
     managed: bool,
+    archived: bool,
     state: RepositoryState,
     status_token: &'static str,
     heartbeat_completed_at: Option<DateTime<Utc>>,
@@ -103,6 +104,7 @@ struct Deployment {
 struct RepositoryFacts {
     repository: String,
     platform: Option<String>,
+    archived: bool,
     completed_at: Option<DateTime<Utc>>,
     latest_check: Option<CheckVerdict>,
     head: Option<ObservedHead>,
@@ -123,6 +125,7 @@ impl RepositoryFacts {
         RepositoryEntry {
             repository: self.repository,
             managed: self.platform.is_some(),
+            archived: self.archived,
             platform: self.platform,
             state,
             status_token: state.token(),
@@ -179,8 +182,10 @@ struct OverviewRow {
 pub(crate) async fn read(
     pool: &PgPool,
     config: &OverviewConfig,
+    include_archived: bool,
 ) -> Result<RepositoryOverview, sqlx::Error> {
     let rows: Vec<OverviewRow> = sqlx::query_as(include_str!("repository_overview.sql"))
+        .bind(include_archived)
         .fetch_all(pool)
         .await?;
     // The statement returns its metadata even when there are no repositories.

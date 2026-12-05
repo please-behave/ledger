@@ -415,11 +415,18 @@ async fn read(
     }
 }
 
+#[derive(Deserialize)]
+struct OverviewQuery {
+    #[serde(default)]
+    include_archived: bool,
+}
+
 async fn repository_overview(
     State(pool): State<PgPool>,
     Extension(config): Extension<OverviewConfig>,
+    Query(query): Query<OverviewQuery>,
 ) -> Result<Json<RepositoryOverview>, StatusCode> {
-    repository_overview::read(&pool, &config)
+    repository_overview::read(&pool, &config, query.include_archived)
         .await
         .map(Json)
         .map_err(|error| read_failure(&error))

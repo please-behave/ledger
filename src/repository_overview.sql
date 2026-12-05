@@ -1,15 +1,15 @@
 with repositories as (
-    select repository, platform, host, owner, name
+    select repository, platform, host, owner, name, archived
     from repository_inventory
-    where not archived
+    where not archived or $1
     union all
-    select distinct a.repository, null, null, null, null
+    select distinct a.repository, null, null, null, null, false
     from attestations a
     where a.commit_sha is not null and not exists (
         select 1 from repository_inventory i where i.repository = a.repository
     )
 ), overview as (
-    select r.repository, r.platform, heartbeat.completed_at,
+    select r.repository, r.platform, r.archived, heartbeat.completed_at,
            to_jsonb(latest_check) as latest_check,
            case when head.commit is not null then
                to_jsonb(head) || jsonb_build_object('direct_evidence', gap.observed_heads_since_evidence = 0)
@@ -75,7 +75,9 @@ with repositories as (
         limit 1
     ) deployment on true
 )
-select clock.now, min(overview.completed_at) over () as oldest_sync, to_jsonb(overview) as facts
+select clock.now,
+       min(overview.completed_at) filter (where not overview.archived) over () as oldest_sync,
+       to_jsonb(overview) as facts
 from (select statement_timestamp() as now) clock
 left join overview on true
 order by overview.repository, overview.platform
