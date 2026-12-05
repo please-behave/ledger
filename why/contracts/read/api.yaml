@@ -104,6 +104,7 @@ contracts:
       - REQ-0047
       - REQ-0048
       - REQ-0063
+      - REQ-0073
   - id: CON-0018
     name: Release History
     document: releases.md
@@ -112,6 +113,7 @@ contracts:
       - REQ-0047
       - REQ-0048
       - REQ-0063
+      - REQ-0073
   - id: CON-0019
     name: Release Detail
     document: release.md

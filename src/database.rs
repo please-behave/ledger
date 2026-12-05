@@ -747,7 +747,7 @@ macro_rules! rule_set_compliance_query {
     ($latest_check:literal, $binding_filter:literal, $select:expr) => {
         rule_set_compliance_query!("", $latest_check, $binding_filter, $select)
     };
-    ($prefix:expr, $latest_check:literal, $binding_filter:literal, $select:expr) => {
+    ($prefix:expr, $latest_check:expr, $binding_filter:literal, $select:expr) => {
         concat!(
             "with ",
             $prefix,
@@ -824,21 +824,34 @@ pub(crate) async fn completed_rule_sets(
     .await
 }
 
+macro_rules! latest_commit_check_sql {
+    ($columns:literal, $key:literal) => {
+        concat!(
+            "select ",
+            $columns,
+            " from attestations
+             where (repository, commit_sha) = (",
+            $key,
+            ")
+               and execution_points @> array['check']
+             order by received_at desc, id desc limit 1"
+        )
+    };
+}
+
 // Select one attestation for each requested pair before evaluating its bindings.
 macro_rules! commit_evidence_query {
     ($prefix:expr, $select:expr) => {
         rule_set_compliance_query!(
             $prefix,
-            "select k.repository, k.commit_sha, a.*
-             from evidence_keys k
-             cross join lateral (
-                 select id, overall, received_at, sender, rule_sets,
-                        document->>'auth_method' as auth_method
-                 from attestations
-                 where repository = k.repository and commit_sha = k.commit_sha
-                   and execution_points @> array['check']
-                 order by received_at desc, id desc limit 1
-             ) a",
+            concat!(
+                "select k.repository, k.commit_sha, a.* from evidence_keys k cross join lateral (",
+                latest_commit_check_sql!(
+                    "id, overall, received_at, sender, rule_sets, document->>'auth_method' as auth_method",
+                    "k.repository, k.commit_sha"
+                ),
+                ") a"
+            ),
             "",
             $select
         )
@@ -952,6 +965,19 @@ macro_rules! release_page_query {
                          select received_at, repository, version
                          from release_facts where repository = $2 and version = $3
                      ))
+                     and (cardinality($5::text[]) = 0 or r.sender = any($5))
+                     and ($7::jsonb is null or exists (
+                         select 1 from jsonb_array_elements($7) as search(terms)
+                         where not exists (
+                             select 1 from jsonb_array_elements_text(search.terms) as search_term(term)
+                             where strpos(lower(r.repository), lower(term)) = 0
+                               and strpos(lower(r.version), lower(term)) = 0
+                               and strpos(lower(r.sender), lower(term)) = 0
+                         )
+                     ))
+                     and case when cardinality($6::text[]) = 0 then true
+                         else coalesce((", latest_commit_check_sql!("overall", "r.repository, r.commit_sha"),
+                         "), 'none') = any($6) end
                      order by r.received_at desc, r.repository desc, r.version desc
                      limit $4
                  ), evidence_keys as (select distinct repository, commit_sha from page), "
@@ -966,11 +992,26 @@ macro_rules! release_page_query {
     };
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReleaseList {
+    History,
+    Latest,
+}
+
+#[derive(Default)]
+pub(crate) struct ReleaseFilters {
+    pub repositories: Vec<String>,
+    pub senders: Vec<String>,
+    pub evidence: Vec<String>,
+    pub search_terms: Vec<Vec<String>>,
+}
+
 pub(crate) async fn release_page(
     pool: &PgPool,
-    repository: Option<&str>,
+    list: ReleaseList,
     before: Option<(&str, &str)>,
     limit: i64,
+    filters: &ReleaseFilters,
 ) -> Result<Option<Vec<ReleaseSummary>>, sqlx::Error> {
     if let Some((repository, version)) = before {
         let exists: bool = sqlx::query_scalar(
@@ -984,22 +1025,36 @@ pub(crate) async fn release_page(
             return Ok(None);
         }
     }
-    let query = if repository.is_some() {
-        release_page_query!("select * from release_facts where repository = $1")
-    } else {
-        release_page_query!(
-            "select distinct on (repository) * from release_facts where $1::text is null
+    let query = match list {
+        ReleaseList::History => {
+            release_page_query!("select * from release_facts where repository = ($1::text[])[1]")
+        }
+        ReleaseList::Latest => release_page_query!(
+            "select distinct on (repository) * from release_facts
+             where cardinality($1::text[]) = 0 or repository = any($1)
              order by repository, received_at desc, version desc"
-        )
+        ),
     };
-    sqlx::query_as(query)
-        .bind(repository)
+    let page = sqlx::query_as(query)
+        .bind(&filters.repositories)
         .bind(before.map(|(repository, _)| repository))
         .bind(before.map(|(_, version)| version))
         .bind(limit)
-        .fetch_all(pool)
-        .await
-        .map(Some)
+        .bind(&filters.senders)
+        .bind(&filters.evidence)
+        .bind((!filters.search_terms.is_empty()).then_some(Json(&filters.search_terms)));
+    if filters.evidence.is_empty() {
+        return page.fetch_all(pool).await.map(Some);
+    }
+
+    // A sparse evidence filter may inspect the entire remaining history.
+    let mut transaction = pool.begin().await?;
+    sqlx::query("set local statement_timeout = '2s'")
+        .execute(&mut *transaction)
+        .await?;
+    let releases = page.fetch_all(&mut *transaction).await?;
+    transaction.commit().await?;
+    Ok(Some(releases))
 }
 
 #[derive(Serialize, FromRow)]

@@ -29,6 +29,22 @@
         }
       }
     },
+    "filters": {
+      "description": "Decoded repeatable query filters. Each array item represents a separate occurrence. Repository is repeatable only for latest releases.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "repository": { "$ref": "history.schema.json#/$defs/textFilter" },
+        "sender": { "$ref": "history.schema.json#/$defs/textFilter" },
+        "evidence": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "items": { "enum": ["PASS", "FAIL", "ERROR", "none"] }
+        },
+        "q": { "$ref": "history.schema.json#/$defs/filters/properties/q" }
+      }
+    },
     "cursor": {
       "type": "object",
       "additionalProperties": false,

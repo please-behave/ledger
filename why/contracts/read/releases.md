@@ -22,13 +22,35 @@ does not contribute.
 Both lists accept `limit` from 1 to 200, defaulting to 100, and an exclusive
 `before` cursor. For the next page, URL-encode a JSON object with the last
 entry's `repository` and `version`. The ledger uses the stored receipt time
-of that release for the cursor. A history cursor must belong to the
-requested repository. Omit `repository` on the latest-releases read.
+of that release for the cursor. A cursor must belong to one of the requested
+repositories when the query specifies any. Keep the same filters for
+subsequent pages. Evidence can change between requests as attestations arrive.
+
+## Filters
+
+Both lists accept the following repeatable filters using the shared
+[filter parameter form](history.md#filter-parameters).
+
+| Query parameter | Meaning |
+| --- | --- |
+| `sender` | Matches the exact stored sender of the release fact. |
+| `evidence` | Matches the selected evidence attestation's overall status (`PASS`, `FAIL` or `ERROR`). Use `none` to match a release with `null` evidence. |
+| `q` | Splits the value on Unicode whitespace. Each term must occur as a literal, case-insensitive substring in the repository, version or release sender. Different terms may match different fields. |
+
+History requires exactly one `repository`. Latest accepts it as an optional
+repeatable filter. The [schema](releases.schema.json) describes the decoded
+repeatable values in `$defs.filters`.
+
+All filters apply before the page limit. When filtering by evidence, the
+ledger checks the top qualifying attestation's status for each candidate
+considered, then computes Rule Set completeness only for the returned page.
+PostgreSQL cancels the evidence-filtered page query after two seconds.
 
 | Status | Meaning |
 | --- | --- |
 | `200` | A page of release summaries. An unknown repository or exhausted page yields an empty array. |
-| `400` | A parameter is missing, repeated, unknown or invalid, or the cursor does not identify a recorded release in scope. |
+| `400` | A required parameter is missing, a single-valued parameter is repeated, a parameter is unknown or invalid, or the cursor does not identify a recorded release in scope. |
+| `503` | An evidence-filtered page query exceeded its time budget. |
 
 URL-encode repository and version values. Both are matched as stored and
 have the same constraints as the [release fact](../ingest/release-fact.md).

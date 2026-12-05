@@ -356,11 +356,7 @@ impl HistoryPage {
                     .push(filter_value(pair, filters.execution_points.len())?),
                 "q" => {
                     let search = filter_value(pair, filters.search_terms.len())?;
-                    let terms: Vec<String> = search.split_whitespace().map(str::to_owned).collect();
-                    if terms.is_empty() {
-                        return None;
-                    }
-                    filters.search_terms.push(terms);
+                    filters.search_terms.push(search_terms(&search)?);
                 }
                 _ => return None,
             }
@@ -375,15 +371,23 @@ impl HistoryPage {
 }
 
 fn filter_value(pair: &str, occurrences: usize) -> Option<String> {
+    let (_, value) = form_urlencoded::parse(pair.as_bytes()).next()?;
+    valid_filter_value(&value, occurrences).then(|| value.into_owned())
+}
+
+fn valid_filter_value(value: &str, occurrences: usize) -> bool {
     const MAX_OCCURRENCES: usize = 10;
     const MAX_VALUE_LENGTH: usize = 256;
 
-    let (_, value) = form_urlencoded::parse(pair.as_bytes()).next()?;
-    (occurrences < MAX_OCCURRENCES
+    occurrences < MAX_OCCURRENCES
         && !value.is_empty()
         && !value.contains('\0')
-        && value.chars().count() <= MAX_VALUE_LENGTH)
-        .then(|| value.into_owned())
+        && value.chars().nth(MAX_VALUE_LENGTH).is_none()
+}
+
+fn search_terms(value: &str) -> Option<Vec<String>> {
+    let terms: Vec<_> = value.split_whitespace().map(str::to_owned).collect();
+    (!terms.is_empty()).then_some(terms)
 }
 
 async fn history(
@@ -484,43 +488,73 @@ impl ReleaseKey {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct ReleasePage {
-    repository: Option<String>,
-    limit: Option<i64>,
+    limit: i64,
     before: Option<String>,
+    filters: database::ReleaseFilters,
+}
+
+impl ReleasePage {
+    fn parse(query: Option<&str>, list: database::ReleaseList) -> Option<Self> {
+        let (mut limit, mut before) = (None, None);
+        let mut filters = database::ReleaseFilters::default();
+        for (name, value) in form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
+            match name.as_ref() {
+                "limit" if limit.is_none() => limit = Some(value.parse::<i64>().ok()?),
+                "before" if before.is_none() => before = Some(value.into_owned()),
+                "repository"
+                    if valid_filter_value(&value, filters.repositories.len())
+                        && (list == database::ReleaseList::Latest
+                            || filters.repositories.is_empty()) =>
+                {
+                    filters.repositories.push(value.into_owned());
+                }
+                "sender" if valid_filter_value(&value, filters.senders.len()) => {
+                    filters.senders.push(value.into_owned());
+                }
+                "evidence"
+                    if valid_filter_value(&value, filters.evidence.len())
+                        && matches!(value.as_ref(), "PASS" | "FAIL" | "ERROR" | "none") =>
+                {
+                    filters.evidence.push(value.into_owned());
+                }
+                "q" if valid_filter_value(&value, filters.search_terms.len()) => {
+                    filters.search_terms.push(search_terms(&value)?);
+                }
+                _ => return None,
+            }
+        }
+        if list == database::ReleaseList::History && filters.repositories.is_empty() {
+            return None;
+        }
+        Some(Self {
+            limit: page_limit(limit).ok()?,
+            before,
+            filters,
+        })
+    }
 }
 
 async fn release_history(
     State(pool): State<PgPool>,
-    Query(page): Query<ReleasePage>,
+    RawQuery(query): RawQuery,
 ) -> Result<Json<Vec<database::ReleaseSummary>>, StatusCode> {
-    if !page
-        .repository
-        .as_deref()
-        .is_some_and(valid_release_key_part)
-    {
-        return Err(StatusCode::BAD_REQUEST);
-    }
-    release_list(&pool, page).await
+    release_list(&pool, query.as_deref(), database::ReleaseList::History).await
 }
 
 async fn latest_releases(
     State(pool): State<PgPool>,
-    Query(page): Query<ReleasePage>,
+    RawQuery(query): RawQuery,
 ) -> Result<Json<Vec<database::ReleaseSummary>>, StatusCode> {
-    if page.repository.is_some() {
-        return Err(StatusCode::BAD_REQUEST);
-    }
-    release_list(&pool, page).await
+    release_list(&pool, query.as_deref(), database::ReleaseList::Latest).await
 }
 
 async fn release_list(
     pool: &PgPool,
-    page: ReleasePage,
+    query: Option<&str>,
+    list: database::ReleaseList,
 ) -> Result<Json<Vec<database::ReleaseSummary>>, StatusCode> {
-    let limit = page_limit(page.limit)?;
+    let page = ReleasePage::parse(query, list).ok_or(StatusCode::BAD_REQUEST)?;
     let cursor = page
         .before
         .as_deref()
@@ -529,13 +563,24 @@ async fn release_list(
         .map_err(|_| StatusCode::BAD_REQUEST)?
         .map(|JsonObject(key)| key);
     let before = cursor.as_ref().map(ReleaseKey::parts).transpose()?;
-    let repository = page.repository.as_deref();
     if let Some((cursor_repository, _)) = before
-        && repository.is_some_and(|repository| repository != cursor_repository)
+        && !page.filters.repositories.is_empty()
+        && !page
+            .filters
+            .repositories
+            .iter()
+            .any(|r| r == cursor_repository)
     {
         return Err(StatusCode::BAD_REQUEST);
     }
-    paged_response(database::release_page(pool, repository, before, limit).await)
+    let result = database::release_page(pool, list, before, page.limit, &page.filters).await;
+    if let Err(sqlx::Error::Database(error)) = &result
+        && !page.filters.evidence.is_empty()
+        && error.code().as_deref() == Some("57014")
+    {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    }
+    paged_response(result)
 }
 
 async fn release_detail(

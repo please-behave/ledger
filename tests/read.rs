@@ -262,6 +262,15 @@ async fn releases_and_deployments_carry_commit_evidence(address: SocketAddr) {
             releases[0]["evidence"],
             json!({"overall": release["evidence"]["overall"], "completed_rule_sets": completed})
         );
+        let overall = releases[0]["evidence"]["overall"].as_str().unwrap();
+        assert_eq!(
+            read_json(
+                address,
+                format!("/v1/releases?repository={repository}&evidence={overall}"),
+            )
+            .await,
+            (200, releases.clone())
+        );
         let (status, deployments) =
             read_json(address, format!("{DEPLOYMENTS}?repository={repository}")).await;
         assert_eq!(status, 200);
@@ -270,7 +279,7 @@ async fn releases_and_deployments_carry_commit_evidence(address: SocketAddr) {
     }
 }
 
-// @verifies REQ-0040, REQ-0041, REQ-0046, REQ-0048, REQ-0055: the reads share check evidence.
+// @verifies REQ-0040, REQ-0041, REQ-0046, REQ-0048, REQ-0055, REQ-0073: the reads share check evidence.
 #[tokio::test(flavor = "multi_thread")]
 async fn rule_set_compliance_uses_only_the_newest_check_evidence() {
     let postgres = postgres().await;
@@ -602,7 +611,6 @@ async fn release_reads_page_by_receipt_and_show_late_evidence() {
         format!("{history}&limit=0"),
         format!("{history}&limit=201"),
         format!("{history}&limit=1&limit=2"),
-        format!("{latest}?repository=another"),
         format!("{latest}?before=invalid"),
         format!("{latest}?before={}", cursor.replace("v1%2F%2B", "unknown")),
         format!("/v1/releases?repository=another&before={cursor}"),
@@ -611,6 +619,178 @@ async fn release_reads_page_by_receipt_and_show_late_evidence() {
     ] {
         assert_eq!(read_json(address, path.clone()).await.0, 400, "{path}");
     }
+}
+
+// @verifies REQ-0073: filtering precedes paging and uses the evidence shown in each release.
+#[tokio::test]
+async fn release_filters_apply_across_pages() {
+    let postgres = postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_service(pool.clone()).await;
+    let history = "/v1/releases?repository=project";
+    let latest = "/v1/releases/latest";
+
+    for (repository, version, digit, status) in [
+        ("project", "v_1", '1', Some("PASS")),
+        ("other", "v_1", '1', None),
+        ("other-tools", "v_1", '1', Some("PASS")),
+        ("other-excluded", "v_1", '1', Some("PASS")),
+        ("project", "v_2", '2', None),
+        ("skip-sender", "v_3", '3', Some("PASS")),
+        ("skip-search", "v3", '3', Some("PASS")),
+        ("project", "v_3", '3', Some("ERROR")),
+        ("skip-latest", "v_1", '1', Some("PASS")),
+        ("skip-latest", "v_2", '2', Some("FAIL")),
+    ] {
+        let sha = commit(digit);
+        record_release(address, repository, version, &sha).await;
+        if let Some(status) = status {
+            let mut report = envelope(repository, &["check"], &sha, &[]);
+            report["attestation"]["overall"] = json!(status);
+            ingest(address, report).await;
+        }
+    }
+    sqlx::query("update release_facts set sender = 'another-ci' where repository = $1")
+        .bind("skip-sender")
+        .execute(&pool)
+        .await
+        .unwrap();
+    ingest(address, envelope("other", &["pre-push"], &commit('1'), &[])).await;
+
+    let query = "sender=unknown&sender=release-ci&evidence=PASS&evidence=none\
+                 &q=PROJECT%09V_+CI&q=OTHER+V_+CI";
+    for (path, expected) in [
+        (
+            format!("{history}&{query}"),
+            [("project", "v_2"), ("project", "v_1")],
+        ),
+        (
+            format!("{latest}?{query}&repository=project&repository=other&repository=other-tools"),
+            // The newest project release has ERROR evidence.
+            [("other-tools", "v_1"), ("other", "v_1")],
+        ),
+    ] {
+        let mut next = format!("{path}&limit=1");
+        for (repository, version) in expected {
+            let (status, page) = read_json(address, next).await;
+            assert_eq!(status, 200);
+            assert_eq!(page.as_array().unwrap().len(), 1);
+            assert_eq!(page[0]["repository"], repository);
+            assert_eq!(page[0]["version"], version);
+            assert_eq!(page[0]["sender"], "release-ci");
+            let evidence = if matches!(repository, "project" | "other-tools") && version == "v_1" {
+                json!({"overall": "PASS", "completed_rule_sets": []})
+            } else {
+                Value::Null
+            };
+            assert_eq!(page[0]["evidence"], evidence);
+            next = format!(
+                "{path}&limit=1&before=%7B%22repository%22%3A%22{repository}%22%2C%22version%22%3A%22{version}%22%7D"
+            );
+        }
+        assert_eq!(read_json(address, next).await, (200, json!([])));
+    }
+
+    for query in [
+        "repository=skip-latest&evidence=PASS",
+        "repository=skip-sender&sender=release-ci",
+        "repository=skip-search&q=V_",
+        "repository=missing",
+    ] {
+        assert_eq!(
+            read_json(address, format!("{latest}?{query}")).await,
+            (200, json!([]))
+        );
+    }
+
+    let (status, page) = read_json(address, format!("{history}&evidence=ERROR")).await;
+    assert_eq!(status, 200);
+    assert_eq!(page.as_array().unwrap().len(), 1);
+    assert_eq!(page[0]["version"], "v_3");
+    assert_eq!(page[0]["evidence"]["overall"], "ERROR");
+
+    let mut report = envelope("project", &["check"], &commit('3'), &[]);
+    report["attestation"]["overall"] = json!("FAIL");
+    ingest(address, report).await;
+    let (status, page) = read_json(
+        address,
+        format!("{latest}?repository=project&evidence=FAIL"),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(page[0]["version"], "v_3");
+    assert_eq!(page[0]["evidence"]["overall"], "FAIL");
+}
+
+// @verifies REQ-0073: invalid release filters return 400 on both endpoints.
+#[tokio::test]
+async fn release_filters_reject_invalid_values() {
+    let postgres = postgres().await;
+    let address = start_service(migrated_pool(&postgres).await).await;
+    let history = "/v1/releases?repository=project";
+    let latest = "/v1/releases/latest";
+
+    for path in [format!("{history}&"), format!("{latest}?")] {
+        for query in ["evidence=PASS&evidence=pass", "q=+%09%C2%A0", "extra=1"] {
+            assert_eq!(read_json(address, format!("{path}{query}")).await.0, 400);
+        }
+        for (name, value) in [("sender", "ci"), ("evidence", "ERROR"), ("q", "widget")] {
+            for invalid in [String::new(), format!("{value}%00"), "%C3%A9".repeat(257)] {
+                let query = format!("{name}={value}&{name}={invalid}");
+                assert_eq!(read_json(address, format!("{path}{query}")).await.0, 400);
+            }
+            let query = format!("{name}={value}{}", format!("&{name}={value}").repeat(9));
+            assert_eq!(read_json(address, format!("{path}{query}")).await.0, 200);
+            assert_eq!(
+                read_json(address, format!("{path}{query}&{name}={value}"))
+                    .await
+                    .0,
+                400
+            );
+        }
+    }
+    for query in [
+        "repository=project&repository=project".into(),
+        "repository=project%00".into(),
+        format!("repository={}", "%C3%A9".repeat(257)),
+    ] {
+        assert_eq!(
+            read_json(address, format!("/v1/releases?{query}")).await.0,
+            400
+        );
+    }
+    for query in [
+        "repository=".into(),
+        "repository=project&repository=%00".into(),
+        format!("repository={}", "%C3%A9".repeat(257)),
+        format!("repository=project{}", "&repository=project".repeat(10)),
+    ] {
+        assert_eq!(read_json(address, format!("{latest}?{query}")).await.0, 400);
+    }
+}
+
+// @verifies REQ-0073: exceeding the query budget fails the page, so its cursor can be retried.
+#[tokio::test]
+async fn release_evidence_filter_times_out_without_returning_a_partial_page() {
+    let postgres = postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_service(pool.clone()).await;
+    record_release(address, "project", "v1", COMMIT).await;
+
+    let mut lock = pool.begin().await.unwrap();
+    sqlx::query("lock table attestations in access exclusive mode")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    let path = "/v1/releases?repository=project&evidence=none";
+    assert_eq!(read(address, path).await.0, 503);
+    lock.rollback().await.unwrap();
+
+    let (status, page) = read_json(address, path.into()).await;
+    assert_eq!(status, 200);
+    assert_eq!(page.as_array().unwrap().len(), 1);
+    assert_eq!(page[0]["version"], "v1");
+    assert_eq!(page[0]["evidence"], Value::Null);
 }
 
 async fn assert_deployment_queries_rejected(

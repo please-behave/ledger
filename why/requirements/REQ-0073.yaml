@@ -1,0 +1,16 @@
+id: REQ-0073
+name: Release List Filters
+area: releases
+description: >-
+  Both release lists must apply optional sender, evidence status and text
+  filters before limiting each page. The latest list must also support a
+  repository filter and consider only the newest release of each repository.
+  Repeatable values combine by OR within a filter and by AND across filters.
+  Each search term must match case-insensitively in the repository, version
+  or sender. The evidence filter must use the status shown in the response
+  and support matching absent evidence. Invalid filters must return 400.
+  Evidence-filtered page queries must have a time budget and return 503
+  when it expires.
+rationale: >-
+  Readers can page through every matching release using the same evidence
+  that the ledger reports for that release.
