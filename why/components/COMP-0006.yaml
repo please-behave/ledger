@@ -8,11 +8,13 @@ scope:
   - >-
     Reads one overview entry per inventory repository and per unmanaged attestation repository.
   - >-
+    Stores current repository monitoring settings and reads them alongside inventory and evidence.
+  - >-
     Derives each repository's status on read from heartbeats, sampled heads and check evidence.
 out_of_scope:
   - description: Reading the thresholds from the environment.
     owner: COMP-0001
-  - description: Routing and status codes of the overview and sync endpoints.
+  - description: Routing and status codes of the overview, monitoring and sync endpoints.
     owner: COMP-0002
 must_not:
   - >-
@@ -23,7 +25,9 @@ files:
   - src/platform_facts.rs
   - src/repository_overview.rs
   - src/repository_overview.sql
+  - src/repository_monitoring.rs
   - why/contracts/ingest/platform-sync.schema.json
+  - why/contracts/ingest/repository-monitoring.schema.json
 depends_on:
   - COMP-0001
   - COMP-0003
@@ -33,3 +37,5 @@ requirements:
   - REQ-0058
   - REQ-0059
   - REQ-0060
+  - REQ-0071
+  - REQ-0072

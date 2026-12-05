@@ -15,8 +15,12 @@ with repositories as (
                to_jsonb(head) || jsonb_build_object('direct_evidence', gap.observed_heads_since_evidence = 0)
            end as head,
            gap.first_uncovered_at, gap.observed_heads_since_evidence,
-           to_jsonb(release) as latest_release, to_jsonb(deployment) as latest_deployment
+           to_jsonb(release) as latest_release, to_jsonb(deployment) as latest_deployment,
+           coalesce(monitoring.mode, 'full') as monitoring, monitoring.note as monitoring_note,
+           monitoring.set_by as monitoring_set_by, monitoring.set_by_name as monitoring_set_by_name,
+           monitoring.set_at as monitoring_set_at
     from repositories r
+    left join repository_monitoring monitoring on monitoring.repository = r.repository
     left join lateral (
         select max(completed_at) as completed_at
         from collector_heartbeats

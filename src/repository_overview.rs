@@ -33,6 +33,17 @@ struct RepositoryEntry {
     last_evidence_at: Option<DateTime<Utc>>,
     latest_release: Option<Release>,
     latest_deployment: Option<Deployment>,
+    #[serde(flatten)]
+    monitoring: Monitoring,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Monitoring {
+    monitoring: String,
+    monitoring_note: Option<String>,
+    monitoring_set_by: Option<String>,
+    monitoring_set_by_name: Option<String>,
+    monitoring_set_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -99,6 +110,8 @@ struct RepositoryFacts {
     observed_heads_since_evidence: i64,
     latest_release: Option<Release>,
     latest_deployment: Option<Deployment>,
+    #[serde(flatten)]
+    monitoring: Monitoring,
 }
 
 impl RepositoryFacts {
@@ -124,6 +137,7 @@ impl RepositoryFacts {
             last_evidence_at,
             latest_release: self.latest_release,
             latest_deployment: self.latest_deployment,
+            monitoring: self.monitoring,
         }
     }
 

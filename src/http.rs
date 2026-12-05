@@ -6,6 +6,7 @@ use crate::deployment_fact::{DeploymentFact, DeploymentOutcome};
 use crate::platform_facts::PlatformSync;
 use crate::registration::{JsonObject, Outcome, OutcomeKind, RegistrationRequest};
 use crate::release_fact::{ReleaseFact, valid_release_key_part};
+use crate::repository_monitoring::{MonitoringAction, MonitoringRequest};
 use crate::repository_overview::{self, RepositoryOverview};
 use crate::rule_set_registration::{RuleSetRequest, SetOutcome};
 use crate::target_registration::{TargetOutcome, TargetRequest};
@@ -88,6 +89,14 @@ pub fn router_with_overview_config(pool: PgPool, config: OverviewConfig) -> Rout
         .route(
             "/v1/facts/platform-syncs",
             post(record_platform_sync).layer(DefaultBodyLimit::max(MAX_PLATFORM_SYNC_BYTES)),
+        )
+        .route(
+            "/v1/repositories/monitoring",
+            post(set_repository_monitoring),
+        )
+        .route(
+            "/v1/repositories/monitoring/clear",
+            post(clear_repository_monitoring),
         )
         .with_state(pool)
 }
@@ -208,6 +217,37 @@ async fn record_platform_sync(
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn set_repository_monitoring(
+    State(pool): State<PgPool>,
+    body: Bytes,
+) -> Result<StatusCode, StatusCode> {
+    change_repository_monitoring(&pool, &body, MonitoringAction::Set).await
+}
+
+async fn clear_repository_monitoring(
+    State(pool): State<PgPool>,
+    body: Bytes,
+) -> Result<StatusCode, StatusCode> {
+    change_repository_monitoring(&pool, &body, MonitoringAction::Clear).await
+}
+
+async fn change_repository_monitoring(
+    pool: &PgPool,
+    body: &[u8],
+    action: MonitoringAction,
+) -> Result<StatusCode, StatusCode> {
+    let request = MonitoringRequest::parse(body, action).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let known = request.store(pool).await.map_err(|error| {
+        tracing::error!(%error, "cannot change repository monitoring");
+        StatusCode::INTERNAL_SERVER_ERROR
+    })?;
+    if known {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(StatusCode::NOT_FOUND)
+    }
 }
 
 #[derive(serde::Serialize)]

@@ -29,7 +29,9 @@ The ledger accepts attestations with `POST /v1/attestations` and serves them wit
 Trusted collectors send repository inventory, default-branch head observations and sync heartbeats through the ledger's [internal platform sync endpoint](why/contracts/ingest/platform-sync.md).
 The ledger appends a head only when it differs from the nearest stored earlier observation for that repository and branch, or when no earlier observation exists. Exact retries leave the original observation intact.
 
-`GET /v1/repositories/overview` serves repository status, the collector heartbeat and the latest check, release and deployment in one read. See the [repository overview contract](why/contracts/read/repository-overview.md).
+`GET /v1/repositories/overview` serves repository status, monitoring settings, the collector heartbeat and the latest check, release and deployment in one read. See the [repository overview contract](why/contracts/read/repository-overview.md).
+
+The cockpit can set or clear repository monitoring through the ledger's [internal monitoring endpoints](why/contracts/ingest/repository-monitoring.md).
 
 Each completed Read API request emits one JSON log line at `INFO` with the message `read request`. The `route` field contains the route pattern (for example, `/v1/attestations/{id}`), `status` contains the HTTP response code, and `duration_ms` measures server time through response creation in milliseconds. This includes error responses. The line omits query parameters, path identifiers, headers and bodies.
 

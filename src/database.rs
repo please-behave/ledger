@@ -85,10 +85,12 @@ pub async fn migrate_with_report(pool: &PgPool) -> Result<Vec<&'static Migration
 }
 
 pub async fn schema_ready(pool: &PgPool) -> bool {
-    let applied: Result<Vec<i64>, _> =
-        sqlx::query_scalar("select version from _sqlx_migrations where success")
-            .fetch_all(pool)
-            .await;
+    let applied: Result<Vec<i64>, _> = sqlx::query_scalar(
+        "select version from _sqlx_migrations
+             where success and to_regclass('repository_monitoring') is not null",
+    )
+    .fetch_all(pool)
+    .await;
     match applied {
         Ok(applied) => MIGRATOR
             .iter()

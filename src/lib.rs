@@ -8,6 +8,7 @@ pub mod http;
 mod platform_facts;
 mod registration;
 mod release_fact;
+mod repository_monitoring;
 mod repository_overview;
 pub mod rule_digest;
 mod rule_set_registration;

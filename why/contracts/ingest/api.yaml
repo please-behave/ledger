@@ -73,3 +73,10 @@ contracts:
     requirements:
       - REQ-0065
       - REQ-0066
+  - id: CON-0027
+    name: Repository Monitoring Writes
+    document: repository-monitoring.md
+    schema: repository-monitoring.schema.json
+    requirements:
+      - REQ-0070
+      - REQ-0071

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Repository monitoring write request",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["sender", "repository", "actor", "actor_name"],
+  "dependentRequired": { "mode": ["note"], "note": ["mode"] },
+  "properties": {
+    "sender": { "const": "cockpit" },
+    "repository": { "type": "string", "pattern": "^[^/\\u0000]+/[^/\\u0000]+/[^/\\u0000]+(?![\\s\\S])" },
+    "actor": { "type": "string", "minLength": 1, "pattern": "^[^\\u0000]+(?![\\s\\S])" },
+    "actor_name": { "type": "string", "minLength": 1, "pattern": "^[^\\u0000]+(?![\\s\\S])" },
+    "mode": { "enum": ["lenient", "ignored"] },
+    "note": {
+      "type": "string",
+      "maxLength": 1000,
+      "pattern": "[^\\s\\u0000]",
+      "not": { "pattern": "\\u0000" }
+    }
+  }
+}

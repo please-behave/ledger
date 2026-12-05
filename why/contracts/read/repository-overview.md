@@ -15,6 +15,16 @@ inventory row never appears and still prevents an unmanaged entry for
 its key (why:DEC-0025, [Why #28](https://github.com/please-behave/why/issues/28)).
 Reports join on the repository key as stored.
 
+## Monitoring
+
+Every entry includes the current `monitoring` mode (why:DEC-0032).
+`monitoring_note` explains the exception. `monitoring_set_by` identifies
+the actor by immutable provider ID, and `monitoring_set_by_name` gives
+their display name. `monitoring_set_at` gives the time the setting changed.
+All four metadata fields are `null` for `full`. Monitoring leaves
+overview membership and the status ladder unchanged. The cockpit changes
+the setting through the [internal write contract](../ingest/repository-monitoring.md).
+
 ## Heartbeat and status
 
 Each entry's `heartbeat_completed_at` is the completion time of the

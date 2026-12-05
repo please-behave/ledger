@@ -1,0 +1,14 @@
+id: REQ-0071
+name: Write Repository Monitoring
+area: platform
+description: >-
+  The ledger must accept internal cockpit requests to set or clear repository
+  monitoring for a key found in inventory or attestations. It must reject
+  invalid requests and unknown keys. Setting monitoring records the current
+  actor and time. Repeating an identical setting preserves its timestamp,
+  and clearing removes the stored setting.
+rationale: >-
+  Viewers can maintain one attributed monitoring exception per repository.
+decisions:
+  - why:DEC-0007
+  - why:DEC-0032

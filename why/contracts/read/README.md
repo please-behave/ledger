@@ -4,7 +4,7 @@ Each release of the ledger carries the JSON schemas of the read API (API-0002) a
 
 ## Archive
 
-- `manifest.json` names the API, its compatibility version and the schema file of each contract that has one: `{"api": "API-0002", "version": 2, "contracts": {"CON-0002": "read/latest.schema.json", ...}}`. Contracts that share a schema point to the same file.
+- `manifest.json` names the API, its compatibility version and the schema file of each contract that has one: `{"api": "API-0002", "version": 3, "contracts": {"CON-0002": "read/latest.schema.json", ...}}`. Contracts that share a schema point to the same file.
 - The schema files keep their paths below `why/contracts`, such as `read/latest.schema.json`. Schemas of other APIs that a schema references, such as `ingest/release-fact.schema.json`, are included, so every reference resolves inside the archive.
 - The archive is reproducible: the same sources always give the same bytes.
 
@@ -15,3 +15,6 @@ Within one API version, a release only adds optional fields and never removes, r
 Version 2 allows history and detail responses to omit `commit` for
 attestations that report none. Consumers must use the version 2 schemas to
 validate those responses. The HTTP paths still start with `/v1/`.
+
+Version 3 adds required monitoring fields to every repository overview
+entry. Consumers that validate the overview must use the version 3 schema.

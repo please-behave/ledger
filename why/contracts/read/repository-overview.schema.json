@@ -30,7 +30,8 @@
         "repository", "platform", "managed", "state", "status_token",
         "heartbeat_completed_at", "latest_check", "head", "pending_since",
         "pending_age_seconds", "overdue_step", "overdue_steps",
-        "observed_heads_since_evidence", "last_evidence_at", "latest_release", "latest_deployment"
+        "observed_heads_since_evidence", "last_evidence_at", "latest_release", "latest_deployment",
+        "monitoring", "monitoring_note", "monitoring_set_by", "monitoring_set_by_name", "monitoring_set_at"
       ],
       "properties": {
         "repository": { "type": "string" },
@@ -50,7 +51,29 @@
         "observed_heads_since_evidence": { "type": "integer", "minimum": 0 },
         "last_evidence_at": { "$ref": "#/$defs/optional_timestamp" },
         "latest_release": { "anyOf": [{ "$ref": "#/$defs/release" }, { "type": "null" }] },
-        "latest_deployment": { "anyOf": [{ "$ref": "#/$defs/deployment" }, { "type": "null" }] }
+        "latest_deployment": { "anyOf": [{ "$ref": "#/$defs/deployment" }, { "type": "null" }] },
+        "monitoring": { "enum": ["full", "lenient", "ignored"] },
+        "monitoring_note": { "type": ["string", "null"], "minLength": 1, "maxLength": 1000 },
+        "monitoring_set_by": { "type": ["string", "null"], "minLength": 1 },
+        "monitoring_set_by_name": { "type": ["string", "null"], "minLength": 1 },
+        "monitoring_set_at": { "$ref": "#/$defs/optional_timestamp" }
+      },
+      "if": { "properties": { "monitoring": { "const": "full" } } },
+      "then": {
+        "properties": {
+          "monitoring_note": { "type": "null" },
+          "monitoring_set_by": { "type": "null" },
+          "monitoring_set_by_name": { "type": "null" },
+          "monitoring_set_at": { "type": "null" }
+        }
+      },
+      "else": {
+        "properties": {
+          "monitoring_note": { "type": "string" },
+          "monitoring_set_by": { "type": "string" },
+          "monitoring_set_by_name": { "type": "string" },
+          "monitoring_set_at": { "type": "string" }
+        }
       }
     },
     "check": {

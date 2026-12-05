@@ -1,0 +1,13 @@
+id: REQ-0072
+name: Read Repository Monitoring
+area: platform
+description: >-
+  Each repository overview entry must include its monitoring mode, note,
+  actor ID, actor display name and change time. A repository with no stored
+  setting must report full monitoring with null metadata. The monitoring
+  setting must not affect membership in the overview or status derivation.
+rationale: >-
+  Consumers can apply monitoring policy while retaining the repository's
+  observed status.
+decisions:
+  - why:DEC-0032

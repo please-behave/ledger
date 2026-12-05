@@ -120,6 +120,27 @@ async fn readyz_fails_when_a_required_migration_is_missing() {
     assert_eq!(status(address, "/readyz").await, 503);
 }
 
+// @verifies REQ-0004: readiness requires repository monitoring storage.
+#[tokio::test(flavor = "multi_thread")]
+async fn readyz_requires_the_monitoring_table() {
+    let postgres = postgres().await;
+    let pool = database::connect(&postgres.url).await.expect("connect");
+    let address = start_service(pool.clone()).await;
+    MIGRATIONS
+        .run_to(20261204000001, &pool)
+        .await
+        .expect("apply the schema before repository monitoring");
+    assert_eq!(status(address, "/readyz").await, 503);
+
+    database::migrate(&pool).await.expect("migrate");
+    assert_eq!(status(address, "/readyz").await, 200);
+    sqlx::query("alter table repository_monitoring rename to missing_monitoring")
+        .execute(&pool)
+        .await
+        .expect("simulate a missing table");
+    assert_eq!(status(address, "/readyz").await, 503);
+}
+
 // @verifies REQ-0001: the migrate subcommand applies the schema.
 // @verifies REQ-0002: report applied migrations, or that a repeat run has nothing to apply.
 #[tokio::test(flavor = "multi_thread")]

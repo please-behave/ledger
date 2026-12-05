@@ -1,6 +1,6 @@
 id: API-0002
 name: Read
-version: 2
+version: 3
 contracts:
   - id: CON-0002
     name: Latest Attestations
@@ -138,6 +138,7 @@ contracts:
       - REQ-0059
       - REQ-0060
       - REQ-0063
+      - REQ-0072
   - id: CON-0026
     name: Commit Detail
     document: commit-detail.md

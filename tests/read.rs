@@ -1690,6 +1690,33 @@ async fn history_rejects_invalid_paging_parameters() {
 }
 
 const OVERVIEW: &str = "/v1/repositories/overview";
+const SET_MONITORING: &str = "/v1/repositories/monitoring";
+const CLEAR_MONITORING: &str = "/v1/repositories/monitoring/clear";
+
+async fn write_monitoring(address: SocketAddr, path: &'static str, request: Value) -> u16 {
+    tokio::task::spawn_blocking(move || post(address, path, &request.to_string()).0)
+        .await
+        .unwrap()
+}
+
+fn monitoring_actor(repository: &str) -> Value {
+    json!({
+        "sender": "cockpit", "repository": repository,
+        "actor": "github:123", "actor_name": "A. Viewer"
+    })
+}
+
+fn assert_full_monitoring(entry: &Value) {
+    assert_eq!(entry["monitoring"], "full");
+    for field in [
+        "monitoring_note",
+        "monitoring_set_by",
+        "monitoring_set_by_name",
+        "monitoring_set_at",
+    ] {
+        assert_eq!(entry[field], Value::Null, "{field}");
+    }
+}
 
 async fn overview(address: SocketAddr) -> Value {
     let (status, body) = read(address, OVERVIEW).await;
@@ -2114,4 +2141,153 @@ async fn repository_overview_derives_pending_and_overdue_from_observation_time()
     assert_ne!(exact, newest);
     assert_eq!(entry["latest_check"]["id"], newest);
     assert_eq!(entry["latest_check"]["commit"], COMMIT);
+}
+
+// @verifies REQ-0071, REQ-0072: settings round-trip without changing derived status.
+#[tokio::test]
+async fn repository_monitoring_round_trips_through_the_overview() {
+    use chrono::TimeDelta;
+
+    let postgres = postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_service(pool.clone()).await;
+    let now = database_now(&pool).await;
+    let repository = "github.com/owner/profile";
+    sync_at(address, "owner/*", now, &[("profile", false)], &[]).await;
+
+    let response = overview(address).await;
+    let entry = overview_entry(&response, repository);
+    assert_full_monitoring(entry);
+    assert_state(entry, "never_integrated", "status-failed");
+
+    let actor = monitoring_actor(repository);
+    let mut setting = actor.clone();
+    setting["mode"] = json!("lenient");
+    setting["note"] = json!("Checks run in another repository");
+    assert_eq!(
+        write_monitoring(address, SET_MONITORING, setting.clone()).await,
+        204
+    );
+    let response = overview(address).await;
+    let entry = overview_entry(&response, repository);
+    assert_eq!(entry["monitoring"], "lenient");
+    assert_eq!(entry["monitoring_note"], setting["note"]);
+    assert_eq!(entry["monitoring_set_by"], actor["actor"]);
+    assert_eq!(entry["monitoring_set_by_name"], actor["actor_name"]);
+    let set_at: chrono::DateTime<chrono::Utc> =
+        serde_json::from_value(entry["monitoring_set_at"].clone()).unwrap();
+    assert!(set_at >= now && set_at < database_now(&pool).await + TimeDelta::seconds(1));
+    assert_state(entry, "never_integrated", "status-failed");
+
+    assert_eq!(
+        write_monitoring(address, SET_MONITORING, setting.clone()).await,
+        204
+    );
+    let repeated = overview(address).await;
+    assert_eq!(overview_entry(&repeated, repository), entry);
+
+    setting["mode"] = json!("ignored");
+    setting["note"] = json!("Profile README only");
+    setting["actor"] = json!("github:456");
+    setting["actor_name"] = json!("B. Viewer");
+    assert_eq!(
+        write_monitoring(address, SET_MONITORING, setting.clone()).await,
+        204
+    );
+    let response = overview(address).await;
+    let entry = overview_entry(&response, repository);
+    assert_eq!(entry["monitoring"], "ignored");
+    assert_eq!(entry["monitoring_note"], setting["note"]);
+    assert_eq!(entry["monitoring_set_by"], setting["actor"]);
+    assert_eq!(entry["monitoring_set_by_name"], setting["actor_name"]);
+    let changed_at: chrono::DateTime<chrono::Utc> =
+        serde_json::from_value(entry["monitoring_set_at"].clone()).unwrap();
+    assert!(changed_at > set_at && changed_at < database_now(&pool).await + TimeDelta::seconds(1));
+    assert_state(entry, "never_integrated", "status-failed");
+
+    for _ in 0..2 {
+        assert_eq!(
+            write_monitoring(address, CLEAR_MONITORING, actor.clone()).await,
+            204
+        );
+        let response = overview(address).await;
+        let entry = overview_entry(&response, repository);
+        assert_full_monitoring(entry);
+        assert_state(entry, "never_integrated", "status-failed");
+    }
+}
+
+// @verifies REQ-0071, REQ-0072: only known repositories and valid writes are accepted.
+#[tokio::test]
+async fn repository_monitoring_validates_the_request_and_exact_repository_key() {
+    let postgres = postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_service(pool).await;
+    let repository = "github.com/owner/unmanaged";
+    let actor = monitoring_actor(repository);
+    let mut setting = actor.clone();
+    setting["mode"] = json!("ignored");
+    setting["note"] = json!("An exception");
+    assert_eq!(
+        write_monitoring(address, SET_MONITORING, setting.clone()).await,
+        404
+    );
+    assert_eq!(
+        write_monitoring(address, CLEAR_MONITORING, actor.clone()).await,
+        404
+    );
+
+    // An attestation establishes a known key even before it carries a commit.
+    ingest(address, pre_commit_report(repository)).await;
+    assert_eq!(
+        write_monitoring(address, SET_MONITORING, setting.clone()).await,
+        204
+    );
+    assert!(
+        overview(address).await["repositories"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    ingest(address, envelope(repository, &["check"], COMMIT, &[])).await;
+    let response = overview(address).await;
+    let entry = overview_entry(&response, repository);
+    assert_eq!(entry["managed"], false);
+    assert_eq!(entry["monitoring"], "ignored");
+
+    assert_eq!(write_monitoring(address, SET_MONITORING, actor).await, 400);
+    assert_eq!(
+        write_monitoring(address, CLEAR_MONITORING, setting.clone()).await,
+        400
+    );
+    for (field, invalid) in [
+        ("mode", json!("full")),
+        ("mode", json!("unknown")),
+        ("note", json!(" \t\n")),
+        ("note", json!("x".repeat(1001))),
+        ("note", json!("contains\u{0}null")),
+        ("actor", json!("")),
+        ("sender", json!("github-collector")),
+    ] {
+        let mut request = setting.clone();
+        request[field] = invalid;
+        assert_eq!(
+            write_monitoring(address, SET_MONITORING, request).await,
+            400,
+            "{field}"
+        );
+    }
+    let mut missing_note = setting.clone();
+    missing_note.as_object_mut().unwrap().remove("note");
+    assert_eq!(
+        write_monitoring(address, SET_MONITORING, missing_note).await,
+        400
+    );
+    setting["repository"] = json!("github.com/owner/Unmanaged");
+    assert_eq!(
+        write_monitoring(address, SET_MONITORING, setting).await,
+        404
+    );
+    let response = overview(address).await;
+    assert_eq!(overview_entry(&response, repository), entry);
 }
