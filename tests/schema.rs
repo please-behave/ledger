@@ -104,6 +104,7 @@ async fn migrate_creates_the_schema_and_is_idempotent() {
     assert!(exists(&pool, "repository_head_observations").await);
     assert!(exists(&pool, "collector_heartbeats").await);
     assert!(exists(&pool, "commit_links").await);
+    assert!(exists(&pool, "repository_monitoring").await);
     for index in [
         "attestations_latest_idx",
         "attestations_repository_commit_idx",
@@ -939,6 +940,113 @@ async fn run_storage_migrations_preserve_legacy_rows_and_keep_links_in_receipt_o
             .await
             .expect("read the links in receipt order");
     assert_eq!(commits, [FIRST_COMMIT, SECOND_COMMIT, FIRST_COMMIT]);
+}
+
+// @verifies REQ-0070: the expansion leaves existing data and reads intact and creates no settings.
+#[tokio::test]
+async fn monitoring_migration_preserves_existing_reads_and_writes() {
+    const MIGRATIONS: Migrator = sqlx::migrate!();
+    const PRE_MONITORING_SCHEMA: i64 = 20_261_204_000_001;
+    let database = postgres().await;
+    let pool = ledger::database::connect(&database.url)
+        .await
+        .expect("connect");
+    MIGRATIONS
+        .run_to(PRE_MONITORING_SCHEMA, &pool)
+        .await
+        .expect("apply the preceding schema");
+    insert_attestation(&pool, &[])
+        .await
+        .expect("insert an existing attestation");
+    let latest = async || {
+        let rows = ledger::database::latest_attestations(&pool)
+            .await
+            .expect("read the latest attestation");
+        serde_json::to_value(rows).expect("serialize the read result")
+    };
+    let before = latest().await;
+
+    ledger::database::migrate(&pool)
+        .await
+        .expect("expand the schema");
+
+    assert_eq!(latest().await, before);
+    let count: i64 = sqlx::query_scalar("select count(*) from repository_monitoring")
+        .fetch_one(&pool)
+        .await
+        .expect("count the stored settings");
+    assert_eq!(count, 0);
+    insert_attestation(
+        &pool,
+        &[("id", OTHER_ID), ("repository", "'github.com/owner/other'")],
+    )
+    .await
+    .expect("insert through the existing columns");
+    assert_eq!(latest().await.as_array().expect("an array").len(), 2);
+}
+
+// @verifies REQ-0070: the table stores only one valid exception with its note, actor and time.
+#[tokio::test]
+async fn repository_monitoring_requires_a_mode_and_bounded_note() {
+    let database = postgres().await;
+    let pool = migrated_pool(&database).await;
+    let insert = |repository: &'static str, mode: &'static str, note: Option<&str>| {
+        sqlx::query_as::<_, (String, String, String, String, bool)>(
+            "insert into repository_monitoring (repository, mode, note, set_by, set_by_name, set_at)
+             values ($1, $2, $3, '12345', 'Operator', '2026-12-05 10:00:00+00')
+             returning mode, note, set_by, set_by_name, set_at = '2026-12-05 10:00:00+00'",
+        )
+        .bind(repository)
+        .bind(mode)
+        .bind(note.map(str::to_owned))
+        .fetch_one(&pool)
+    };
+    let note = "é".repeat(1_000);
+    assert_eq!(
+        insert("github.com/owner/name", "lenient", Some(&note))
+            .await
+            .expect("store a lenient exception at the note length limit"),
+        (
+            "lenient".into(),
+            note,
+            "12345".into(),
+            "Operator".into(),
+            true
+        )
+    );
+    insert("github.com/owner/other", "ignored", Some("Profile README"))
+        .await
+        .expect("store an ignored exception for a different repository");
+
+    let duplicate = insert("github.com/owner/name", "ignored", Some("Another mode"))
+        .await
+        .expect_err("only one row per repository");
+    assert!(matches!(duplicate, sqlx::Error::Database(error) if error.is_unique_violation()));
+
+    let long_note = "é".repeat(1_001);
+    for (repository, mode, note) in [
+        ("owner/invalid", "lenient", Some("Reason")),
+        ("github.com/owner/invalid", "full", Some("Reason")),
+        ("github.com/owner/invalid", "unknown", Some("Reason")),
+        ("github.com/owner/invalid", "lenient", Some("")),
+        ("github.com/owner/invalid", "lenient", Some(" \t\n")),
+        (
+            "github.com/owner/invalid",
+            "lenient",
+            Some(long_note.as_str()),
+        ),
+    ] {
+        let invalid = insert(repository, mode, note)
+            .await
+            .expect_err("the row violates a check constraint");
+        assert!(matches!(invalid, sqlx::Error::Database(error) if error.is_check_violation()));
+    }
+    let missing = insert("github.com/owner/invalid", "lenient", None)
+        .await
+        .expect_err("the note is required");
+    assert!(
+        matches!(missing, sqlx::Error::Database(error) if error.code().as_deref() == Some("23502"))
+    );
 }
 
 // @verifies REQ-0005: a missing field is rejected.

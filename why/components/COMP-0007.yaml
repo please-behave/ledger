@@ -14,6 +14,8 @@ scope:
   - >-
     Stores release facts, deployment targets and deployment events, and resolves deployed versions through release facts at read time.
   - >-
+    Defines the table for current repository monitoring settings.
+  - >-
     Serves the paged and filtered reads of attestations, rules, Rule Sets, releases, deployments and commit evidence.
 out_of_scope:
   - description: Validating documents against the ingest contracts.
@@ -45,6 +47,7 @@ files:
   - migrations/20261203000000_allow_attestations_without_commit.sql
   - migrations/20261204000000_add_run_identifiers_and_commit_links.sql
   - migrations/20261204000001_index_commit_links.sql
+  - migrations/20261205000000_create_repository_monitoring.sql
 depends_on:
   - COMP-0003
   - COMP-0004
@@ -99,3 +102,4 @@ requirements:
   - REQ-0067
   - REQ-0068
   - REQ-0069
+  - REQ-0070
