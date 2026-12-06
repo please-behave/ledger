@@ -26,8 +26,9 @@ through U+001F. Use the short JSON escapes where available and lowercase
 characters directly as UTF-8. Boolean values are serialized as `true` or
 `false`. Only this array enters the digest.
 
-A member may also carry `execution_points`, a nonempty list of at most 16
-distinct execution point names, and `file_change_triggers`, a boolean. They
+A member may also carry `execution_points`, a list of 1 to 64 distinct
+execution point names of 1 to 128 characters without NUL, like the bindings of an
+attestation, and `file_change_triggers`, a boolean. They
 state the execution points the member runs at, its own or else those of its
 Rule Set, and whether it declares file-change triggers. Both are optional and
 independent. The ledger stores them with the membership of the first

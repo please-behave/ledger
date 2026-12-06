@@ -12,11 +12,14 @@ decision: >-
   keeps its six keys and its prefix. A registration of an existing version
   with the same digest is `unchanged` whatever it carries in these fields, and
   the stored fields of the first registration are neither updated nor
-  completed. A version registered without them stays without them.
+  completed. A version registered without them stays without them. The
+  execution points follow the bounds of the bindings of an attestation: 1 to
+  64 distinct names of 1 to 128 characters without NUL.
 rationale: >-
   Existing digests and registrations stay valid and comparable, and no
   version is reported as `conflict` because a producer learned to send more.
   The facts describe the member rather than identify it, so keeping them out
   of the digest keeps the identity of a version stable, and the first
-  registration remains a stable record. A reader must treat absent fields as
+  registration remains a stable record. Sharing the bounds of the bindings
+  lets every execution point that a binding can carry be registered. A reader must treat absent fields as
   unknown.

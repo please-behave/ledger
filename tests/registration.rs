@@ -820,7 +820,7 @@ async fn member_facts_are_stored_read_back_and_kept_outside_the_digest() {
 
     let plain = json!([set_member()]);
     let mut with_facts = set_member();
-    with_facts["execution_points"] = json!(["check", "pre-push"]);
+    with_facts["execution_points"] = json!(["check", "Pre_Push 1", "a".repeat(128)]);
     with_facts["file_change_triggers"] = json!(true);
     let mut partial = set_member();
     partial["file_change_triggers"] = json!(false);
@@ -871,7 +871,13 @@ async fn rejects_invalid_member_facts() {
     for (field, value) in [
         ("execution_points", json!([])),
         ("execution_points", json!(["check", "check"])),
-        ("execution_points", json!(["Check"])),
+        ("execution_points", json!([""])),
+        ("execution_points", json!(["a".repeat(129)])),
+        ("execution_points", json!(["che\u{0}ck"])),
+        (
+            "execution_points",
+            json!((0..65).map(|n| n.to_string()).collect::<Vec<_>>()),
+        ),
         ("execution_points", json!("check")),
         ("file_change_triggers", json!("yes")),
     ] {
