@@ -2845,3 +2845,131 @@ async fn rule_search_finds_old_versions_and_names_the_matching_one() {
     assert_eq!(status, 200);
     assert_ne!(first[0]["id"], second[0]["id"]);
 }
+
+// @verifies REQ-0040, REQ-0041: only members that apply at check count toward completeness.
+#[tokio::test(flavor = "multi_thread")]
+async fn rule_set_completeness_counts_only_members_that_apply_at_check() {
+    let postgres = postgres().await;
+    let address = start_service(migrated_pool(&postgres).await).await;
+    let rules = register_compliance_rules(address).await;
+    let rules = &rules[..4];
+    let outcomes = register_for_compliance(
+        address,
+        "/v1/rule-registrations",
+        json!({"sender": "ci", "commit": COMMIT, "rules": rules.iter().map(|rule| {
+            let mut rule = rule.clone();
+            rule["id"] = json!(format!("applies-{}", rule["id"].as_str().unwrap()));
+            rule
+        }).collect::<Vec<_>>()}),
+    )
+    .await;
+    let member = |index: usize, facts: Value| {
+        let mut member = json!({
+            "source": rules[index]["source"], "path": rules[index]["path"],
+            "id": format!("applies-{}", rules[index]["id"].as_str().unwrap()),
+            "version": "1.0", "digest": outcomes[index]["digest"], "enabled": true
+        });
+        member
+            .as_object_mut()
+            .unwrap()
+            .extend(facts.as_object().unwrap().clone());
+        member
+    };
+    let facts = |index: usize| match index {
+        0 => json!({"execution_points": ["commit-msg", "check"]}),
+        1 => json!({"execution_points": ["commit-msg"]}),
+        2 => json!({"execution_points": ["check"], "file_change_triggers": true}),
+        _ => json!({"execution_points": ["check"], "file_change_triggers": false}),
+    };
+    let members: Vec<Value> = (0..4).map(|index| member(index, facts(index))).collect();
+    let legacy: Vec<Value> = members[..2]
+        .iter()
+        .map(|member| {
+            let mut member = member.clone();
+            member
+                .as_object_mut()
+                .unwrap()
+                .retain(|key, _| !key.starts_with("execution_") && !key.starts_with("file_"));
+            member
+        })
+        .collect();
+    let sets: Vec<Value> = [("applies", &members[..]), ("fail-fast", &members[..]), ("legacy", &legacy[..])]
+        .iter()
+        .map(|(id, members)| json!({"source": SET_SOURCE, "path": ".", "id": id, "version": "1.0", "members": members}))
+        .collect();
+    register_for_compliance(
+        address,
+        "/v1/rule-set-registrations",
+        json!({"sender": "ci", "commit": COMMIT, "sets": sets}),
+    )
+    .await;
+
+    let applied: Vec<Value> = rules
+        .iter()
+        .map(|rule| json!({"source": rule["source"], "path": rule["path"], "id": format!("applies-{}", rule["id"].as_str().unwrap())}))
+        .collect();
+    let report = |repository: &str, set: &str, rules: &[Value], statuses: &[&str]| {
+        compliance_evidence(
+            repository,
+            &["check"],
+            &[set_binding(set, "1.0", &["check"])],
+            rules,
+            statuses,
+        )
+    };
+    for (repository, set, results, statuses) in [
+        ("applies", "applies", vec![0, 3], vec!["PASS", "PASS"]),
+        (
+            "fail-fast",
+            "fail-fast",
+            vec![0, 2, 3],
+            vec!["PASS", "NOT_RUN", "NOT_RUN"],
+        ),
+        ("legacy", "legacy", vec![0], vec!["PASS"]),
+    ] {
+        let results: Vec<Value> = results
+            .iter()
+            .map(|&index| applied[index].clone())
+            .collect();
+        ingest(address, report(repository, set, &results, &statuses)).await;
+    }
+
+    let failure = |index: usize, status: &str| {
+        json!({"source": applied[index]["source"], "path": applied[index]["path"],
+               "id": applied[index]["id"], "version": "1.0", "status": status})
+    };
+    let entry = |repository: &str, complete: bool, failures: Vec<Value>| {
+        json!({"repository": repository, "version": "1.0", "registered": true,
+               "complete": complete, "non_passing_members": failures})
+    };
+    for (set, expected) in [
+        ("applies", entry("applies", true, vec![])),
+        (
+            "fail-fast",
+            entry(
+                "fail-fast",
+                false,
+                vec![failure(2, "NOT_RUN"), failure(3, "NOT_RUN")],
+            ),
+        ),
+        (
+            "legacy",
+            entry("legacy", false, vec![failure(1, "NOT_RUN")]),
+        ),
+    ] {
+        let uri = format!("/v1/rule-sets/compliance?source={SET_SOURCE}&path=.&id={set}");
+        assert_eq!(
+            read_json(address, uri).await,
+            (200, json!([expected])),
+            "{set}"
+        );
+    }
+    let (status, completed) = read_json(address, COMPLETED_SETS.to_string()).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        completed,
+        json!([{"repository": "applies", "sets": [
+            {"source": SET_SOURCE, "path": ".", "id": "applies", "version": "1.0", "name": "applies"}
+        ]}])
+    );
+}

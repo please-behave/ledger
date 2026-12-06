@@ -884,8 +884,10 @@ macro_rules! rule_set_compliance_query {
                          'source', member->>'source', 'path', member->>'path',
                          'id', member->>'id', 'version', member->>'version',
                          'status', coalesce(result.status, 'NOT_RUN')
-                     ) order by position, result.status) as members
+                     ) order by m.position, result.status) as members
                      from json_array_elements(s.members) with ordinality as m(member, position)
+                     left join json_array_elements(s.member_facts) with ordinality as f(facts, position)
+                       on f.position = m.position
                      left join lateral (
                          select distinct r.status
                          from attestation_results r
@@ -895,6 +897,9 @@ macro_rules! rule_set_compliance_query {
                            and r.rule_local_id = member->>'id'
                      ) result on true
                      where result.status is distinct from 'PASS'
+                       and (f.facts->'execution_points' is null
+                            or (f.facts->'execution_points')::jsonb ? 'check')
+                       and not (result.status is null and coalesce((f.facts->>'file_change_triggers')::boolean, false))
                  ) failures
              ) ",
             $select

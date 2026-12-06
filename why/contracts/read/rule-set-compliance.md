@@ -18,12 +18,21 @@ when receipt times tie. Only bindings whose execution points contain `check`
 in that attestation appear in the response. Repeated bindings of the same
 version count once.
 
-A registered bound version is complete when every member has a matching
-`PASS` result and no matching result has another status. The ledger matches
-results by rule source, path and local ID. `non_passing_members` contains the
-registered identity and version of each member with a distinct non-`PASS`
-status, in member order and then by status. A missing result is reported as
-`NOT_RUN`. Every member counts, including disabled members.
+A registered bound version is complete when every member that counts has a
+matching `PASS` result and no matching result has another status. The ledger
+matches results by rule source, path and local ID. `non_passing_members`
+contains the registered identity and version of each member that counts with
+a distinct non-`PASS` status, in member order and then by status. A missing
+result is reported as `NOT_RUN`. Disabled members count.
+
+A member counts only if its registered `execution_points` contain `check`,
+as [why:DEC-0035](https://github.com/please-behave/why/blob/main/why/decisions/DEC-0035.yaml)
+decides. A member registered with `file_change_triggers` and no matching
+result counts as satisfied, because its review was not selected. An explicit
+`NOT_RUN`, `WARN`, `FAIL` or `ERROR` result stays non-passing. A member of a
+version registered without these fields counts and needs `PASS`. The
+[completed Rule Sets read](completed-rule-sets.md) and the commit evidence
+apply the same rule.
 
 An unregistered bound version has `registered: false`, `complete: false` and
 an empty `non_passing_members` list. The read uses current registrations and

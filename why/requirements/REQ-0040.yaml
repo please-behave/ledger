@@ -5,11 +5,17 @@ description: >-
   For a Rule Set identity, the ledger must report each repository and version
   bound at `check` in that repository's newest attestation containing `check`.
   Each entry must state whether the bound version is registered and whether it
-  is complete under why:DEC-0019. For a registered version, the entry must
-  identify every member with a non-PASS result or no matching result and
-  report its status, using NOT_RUN for a missing result.
+  is complete under why:DEC-0019 as amended by why:DEC-0035. For a registered
+  version, the entry must identify every member that counts at `check` with a
+  non-PASS result or no matching result and report its status, using NOT_RUN
+  for a missing result. A member counts only if its registered execution
+  points contain `check`; a member with file-change triggers and no result
+  counts as satisfied; an explicit NOT_RUN, WARN, FAIL or ERROR stays
+  non-passing. A version registered without these member fields keeps every
+  member counting.
 rationale: >-
   Readers can see which repositories apply the Rule Set and which members
   prevent them from meeting it.
 decisions:
   - why:DEC-0019
+  - why:DEC-0035
