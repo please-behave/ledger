@@ -112,6 +112,7 @@ async fn migrate_creates_the_schema_and_is_idempotent() {
         "attestation_results_rule_identity_version_idx",
         "deployment_events_current_idx",
         "commit_links_run_idx",
+        "attestations_latest_context_idx",
     ] {
         assert!(exists(&pool, index).await, "{index} exists");
     }

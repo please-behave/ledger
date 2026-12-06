@@ -1015,6 +1015,60 @@ async fn latest_selects_the_newest_attestation_of_every_combination_in_order() {
     assert_eq!(summaries[3]["id"], newest_b);
 }
 
+// @verifies REQ-0015: runs differing by context are separate combinations, the one without context first, the newest of each wins.
+#[tokio::test(flavor = "multi_thread")]
+async fn latest_has_one_entry_per_context_combination() {
+    let postgres = postgres().await;
+    let address = start_service(migrated_pool(&postgres).await).await;
+    let repository = "github.com/o/a";
+    let with_context = |context: &str, sha: char| {
+        let mut body = envelope(repository, &["release"], &commit(sha), &[]);
+        body["attestation"]["context"] = json!(context);
+        body
+    };
+    for (context, sha) in [
+        ("linux", '1'),
+        ("windows", '2'),
+        ("macos", '3'),
+        ("linux", '4'),
+    ] {
+        ingest(address, with_context(context, sha)).await;
+    }
+    ingest(
+        address,
+        envelope(repository, &["release"], &commit('5'), &[]),
+    )
+    .await;
+    let newest_plain = ingest(
+        address,
+        envelope(repository, &["release"], &commit('6'), &[]),
+    )
+    .await;
+
+    let summaries = latest(address).await;
+
+    let seen: Vec<(Option<&str>, &str)> = summaries
+        .iter()
+        .map(|summary| {
+            (
+                summary.get("context").and_then(Value::as_str),
+                summary["commit"].as_str().expect("commit"),
+            )
+        })
+        .collect();
+    let (c6, c4, c3, c2) = (commit('6'), commit('4'), commit('3'), commit('2'));
+    assert_eq!(
+        seen,
+        [
+            (None, c6.as_str()),
+            (Some("linux"), c4.as_str()),
+            (Some("macos"), c3.as_str()),
+            (Some("windows"), c2.as_str()),
+        ]
+    );
+    assert_eq!(summaries[0]["id"], newest_plain);
+}
+
 // @verifies REQ-0015: nothing stored is an empty list.
 #[tokio::test(flavor = "multi_thread")]
 async fn latest_is_empty_without_attestations() {

@@ -3,8 +3,10 @@ name: Latest Attestation per Combination
 area: attestations
 description: >-
   `GET /v1/attestations/latest` must summarize the newest attestation with a
-  commit for each combination of repository and execution points. Summaries
-  are ordered by repository and then by execution points.
+  commit for each combination of repository, execution points and context.
+  An attestation without a context forms its own combination. Summaries are
+  ordered by repository, execution points and context, the combination without
+  a context first.
 rationale: >-
-  The cockpit shows the current state of every repository and execution point
+  The cockpit shows the current state of every repository, execution point and context
   without reading the whole history.

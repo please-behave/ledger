@@ -1241,10 +1241,10 @@ macro_rules! linked_commit_column {
 
 pub async fn latest_attestations(pool: &PgPool) -> Result<Vec<Summary>, sqlx::Error> {
     sqlx::query_as(summary_query!(
-        "(select distinct on (repository, execution_points) * from attestations \
+        "(select distinct on (repository, execution_points, context) * from attestations \
           where commit_sha is not null \
-          order by repository, execution_points, received_at desc, id desc) a \
-         order by a.repository, a.execution_points",
+          order by repository, execution_points, context nulls first, received_at desc, id desc) a \
+         order by a.repository, a.execution_points, a.context nulls first",
         ", a.context"
     ))
     .fetch_all(pool)
