@@ -1728,11 +1728,13 @@ async fn attestation_reads_return_and_filter_by_context() {
         assert_eq!(context, expected(&id), "{id}");
     }
     let latest = latest(address).await;
-    assert_eq!(latest.len(), 1);
-    assert_eq!(
-        latest[0].get("context"),
-        expected(&latest[0]["id"].as_str().unwrap().to_owned()).as_ref()
-    );
+    assert_eq!(latest.len(), 3);
+    for entry in &latest {
+        assert_eq!(
+            entry.get("context"),
+            expected(&entry["id"].as_str().unwrap().to_owned()).as_ref()
+        );
+    }
 
     let all = history_ids(
         address,
