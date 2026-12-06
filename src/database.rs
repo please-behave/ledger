@@ -369,6 +369,9 @@ pub(crate) async fn register_set(
 ) -> Result<SetOutcome, sqlx::Error> {
     let members =
         serde_json::to_string(&set.members).map_err(|error| sqlx::Error::Encode(error.into()))?;
+    let member_facts = set
+        .member_facts()
+        .map_err(|error| sqlx::Error::Encode(error.into()))?;
     let failures = sqlx::query_as::<_, MemberFailure>(
         "select position - 1 as member_index, \
                 case when rule.digest is null then 'unregistered' \
@@ -391,8 +394,8 @@ pub(crate) async fn register_set(
     let digest = sha256_digest(members.as_bytes());
     let inserted = sqlx::query(
         "insert into rule_set_registrations \
-         (source, path, id, version, name, description, knowledge, members, digest, sender, commit_sha) \
-         values ($1, $2, $3, $4, $5, $6, $7::text::json, $8::text::json, $9, $10, $11) \
+         (source, path, id, version, name, description, knowledge, members, digest, sender, commit_sha, member_facts) \
+         values ($1, $2, $3, $4, $5, $6, $7::text::json, $8::text::json, $9, $10, $11, $12::text::json) \
          on conflict (source, path, id, version) do nothing",
     )
     .bind(&set.source)
@@ -406,6 +409,7 @@ pub(crate) async fn register_set(
     .bind(&digest)
     .bind(sender)
     .bind(commit)
+    .bind(member_facts)
     .execute(pool)
     .await?;
     let outcome = if inserted.rows_affected() == 1 {
@@ -809,7 +813,13 @@ pub(crate) async fn registered_set_versions(
     id: &str,
 ) -> Result<Vec<RuleSetVersion>, sqlx::Error> {
     sqlx::query_as(
-        r#"select source, path, id, version, name, description, knowledge, members,
+        r#"select source, path, id, version, name, description, knowledge,
+                  case when member_facts is null then members else (
+                      select json_agg(member.item::jsonb || coalesce(facts.item::jsonb, '{}') order by member.position)
+                      from json_array_elements(members) with ordinality as member(item, position)
+                      left join json_array_elements(member_facts) with ordinality as facts(item, position)
+                        using (position)
+                  ) end as members,
                   digest, commit_sha as commit,
                   to_char(registered_at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as registered_at
            from rule_set_registrations where source = $1 and path = $2 and id = $3

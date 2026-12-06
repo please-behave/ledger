@@ -1,0 +1,16 @@
+id: REQ-0076
+name: Member Execution Points and Trigger Flag
+area: rule-sets
+description: >-
+  The ledger must accept two optional fields for each member of a Rule Set
+  registration, its effective execution points and whether it declares
+  file-change triggers, store them with the membership of the first
+  registration and return them with the member wherever the members of a
+  registered Rule Set version are read, omitting a field that was not
+  registered. The fields must not enter the member-list digest, and a
+  registration without them must be accepted and behave as before.
+rationale: >-
+  Consumers can later tell a member that does not apply at an execution point
+  from a missing result without changing any digest or stored registration.
+decisions:
+  - DEC-0006

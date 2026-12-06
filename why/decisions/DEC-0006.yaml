@@ -1,0 +1,22 @@
+id: DEC-0006
+name: Member Facts Stay Outside the Member-List Digest
+context: >-
+  A registered Rule Set member can carry its effective execution points and
+  whether it declares file-change triggers. Only the catalog knows them, and
+  they are derived from rule and Rule Set metadata rather than chosen by the
+  member list. The member-list digest is defined over six fixed keys with the
+  prefix `v1:`, and the first registration of a version wins.
+decision: >-
+  The two optional member fields are stored with the membership and returned
+  where members are read, but they never enter the member-list digest, which
+  keeps its six keys and its prefix. A registration of an existing version
+  with the same digest is `unchanged` whatever it carries in these fields, and
+  the stored fields of the first registration are neither updated nor
+  completed. A version registered without them stays without them.
+rationale: >-
+  Existing digests and registrations stay valid and comparable, and no
+  version is reported as `conflict` because a producer learned to send more.
+  The facts describe the member rather than identify it, so keeping them out
+  of the digest keeps the identity of a version stable, and the first
+  registration remains a stable record. A reader must treat absent fields as
+  unknown.

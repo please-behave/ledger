@@ -31,7 +31,7 @@ pub(crate) struct RuleSet {
     pub members: Vec<Member>,
 }
 
-// Field order defines the member-list digest (CON-0009).
+// Field order defines the member-list digest (CON-0009). The member facts stay outside it (DEC-0006).
 #[derive(Deserialize, Serialize)]
 pub(crate) struct Member {
     source: String,
@@ -40,6 +40,18 @@ pub(crate) struct Member {
     version: String,
     digest: String,
     enabled: bool,
+    #[serde(default, skip_serializing)]
+    execution_points: Option<Vec<String>>,
+    #[serde(default, skip_serializing)]
+    file_change_triggers: Option<bool>,
+}
+
+#[derive(Serialize)]
+struct MemberFacts<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    execution_points: &'a Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file_change_triggers: &'a Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -64,6 +76,27 @@ pub(crate) struct MemberFailure {
 enum FailureReason {
     Unregistered,
     DigestMismatch,
+}
+
+impl RuleSet {
+    // One entry per member in list order, or none when no member carries a fact.
+    pub fn member_facts(&self) -> Result<Option<String>, serde_json::Error> {
+        let carries_facts = self.members.iter().any(|member| {
+            member.execution_points.is_some() || member.file_change_triggers.is_some()
+        });
+        if !carries_facts {
+            return Ok(None);
+        }
+        let facts: Vec<_> = self
+            .members
+            .iter()
+            .map(|member| MemberFacts {
+                execution_points: &member.execution_points,
+                file_change_triggers: &member.file_change_triggers,
+            })
+            .collect();
+        serde_json::to_string(&facts).map(Some)
+    }
 }
 
 impl RuleSetRequest {

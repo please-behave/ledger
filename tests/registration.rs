@@ -808,6 +808,84 @@ async fn set_registrations_preserve_the_original_and_store_new_versions() {
     assert_eq!(receipts[2]["digest"], new_digest);
 }
 
+// @verifies REQ-0076
+#[tokio::test(flavor = "multi_thread")]
+async fn member_facts_are_stored_read_back_and_kept_outside_the_digest() {
+    const DETAIL: &str =
+        "/v1/rule-sets/detail?source=github.com%2Fexample%2Fsets&path=.&id=baseline";
+    let database = postgres().await;
+    let pool = migrated_pool(&database).await;
+    let address = start_service(pool).await;
+    outcomes(address, batch("ci", COMMIT, vectors()[0].input.get())).await;
+
+    let plain = json!([set_member()]);
+    let mut with_facts = set_member();
+    with_facts["execution_points"] = json!(["check", "pre-push"]);
+    with_facts["file_change_triggers"] = json!(true);
+    let mut partial = set_member();
+    partial["file_change_triggers"] = json!(false);
+    let mut other = rule_set(&json!([with_facts.clone(), partial.clone(), set_member()]));
+    other["version"] = json!("2.0");
+
+    let created = set_outcomes(address, set_batch(&[rule_set(&plain), other])).await;
+    assert_eq!(created[0]["outcome"], "created");
+    assert_eq!(created[1]["outcome"], "created");
+
+    let (status, body) = read_registry(address, DETAIL).await;
+    assert_eq!(status, 200);
+    let versions: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(versions[0]["members"], plain);
+    assert_eq!(
+        versions[1]["members"],
+        json!([with_facts.clone(), partial, set_member()])
+    );
+
+    let same_members = rule_set(&json!([with_facts.clone()]));
+    let mut digest_probe = rule_set(&plain);
+    digest_probe["version"] = json!("3.0");
+    let mut facts_probe = rule_set(&json!([with_facts]));
+    facts_probe["version"] = json!("4.0");
+    let probes = set_outcomes(
+        address,
+        set_batch(&[digest_probe, facts_probe, same_members]),
+    )
+    .await;
+    assert_eq!(probes[0]["digest"], created[0]["digest"]);
+    assert_eq!(probes[1]["digest"], created[0]["digest"]);
+    assert_eq!(probes[2]["outcome"], "unchanged");
+
+    let mut retry = rule_set(&plain);
+    retry["members"][0]["execution_points"] = json!(["commit-msg"]);
+    let retried = set_outcomes(address, set_batch(&[retry])).await;
+    assert_eq!(retried[0]["outcome"], "unchanged");
+    let (_, body) = read_registry(address, DETAIL).await;
+    let after: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(after[0]["members"], plain);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rejects_invalid_member_facts() {
+    let database = postgres().await;
+    let pool = migrated_pool(&database).await;
+    let address = start_service(pool).await;
+    for (field, value) in [
+        ("execution_points", json!([])),
+        ("execution_points", json!(["check", "check"])),
+        ("execution_points", json!(["Check"])),
+        ("execution_points", json!("check")),
+        ("file_change_triggers", json!("yes")),
+    ] {
+        let mut member = set_member();
+        member[field] = value;
+        let body = set_batch(&[rule_set(&json!([member]))]).to_string();
+        assert_eq!(
+            submit_to(address, RULE_SET_ROUTE, body).await.0,
+            400,
+            "{field}"
+        );
+    }
+}
+
 // @verifies REQ-0038, REQ-0039
 #[tokio::test(flavor = "multi_thread")]
 async fn reads_paged_rule_sets_and_full_version_histories() {

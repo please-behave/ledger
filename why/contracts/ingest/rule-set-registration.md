@@ -26,6 +26,16 @@ through U+001F. Use the short JSON escapes where available and lowercase
 characters directly as UTF-8. Boolean values are serialized as `true` or
 `false`. Only this array enters the digest.
 
+A member may also carry `execution_points`, a nonempty list of at most 16
+distinct execution point names, and `file_change_triggers`, a boolean. They
+state the execution points the member runs at, its own or else those of its
+Rule Set, and whether it declares file-change triggers. Both are optional and
+independent. The ledger stores them with the membership of the first
+registration. They stay outside the member-list digest, so the digest is the
+same with or without them and a repeated registration of a version is
+`unchanged` whatever they hold (DEC-0006). The
+ledger never updates or completes them afterwards.
+
 A valid batch returns `200 OK` with an `outcomes` array in request order.
 
 | Outcome | Meaning |

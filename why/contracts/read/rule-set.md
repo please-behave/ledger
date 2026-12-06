@@ -16,8 +16,9 @@ The identity follows the [Rule Set registration contract](../ingest/rule-set-reg
 
 Each entry contains the identity, version, stored name, description and
 knowledge document, and the full member list in registration order. Each
-member carries the rule identity, version, digest and enabled state.
-Optional fields are omitted when absent. The entry includes the set
+member carries the rule identity, version, digest and enabled state, and
+the `execution_points` and `file_change_triggers` it was registered with.
+Optional fields are omitted when absent; absent member fields are unknown. The entry includes the set
 `digest`, original registering `commit` and `registered_at` time. The
 timestamp follows
 [why:DEC-0027](https://github.com/please-behave/why/blob/main/why/decisions/DEC-0027.yaml).

@@ -1,6 +1,6 @@
 id: API-0001
 name: Ingest
-version: 1
+version: 2
 contracts:
   - id: CON-0001
     name: Attestation Envelope
@@ -37,6 +37,7 @@ contracts:
       - REQ-0033
       - REQ-0034
       - REQ-0035
+      - REQ-0076
   - id: CON-0015
     name: Release Fact
     document: release-fact.md

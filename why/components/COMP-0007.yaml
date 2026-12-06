@@ -50,6 +50,7 @@ files:
   - migrations/20261205000000_create_repository_monitoring.sql
   - migrations/20261205000001_add_attestation_context.sql
   - migrations/20261206000000_index_latest_by_context.sql
+  - migrations/20261207000000_add_rule_set_member_facts.sql
 depends_on:
   - COMP-0003
   - COMP-0004
@@ -108,3 +109,4 @@ requirements:
   - REQ-0073
   - REQ-0074
   - REQ-0075
+  - REQ-0076
