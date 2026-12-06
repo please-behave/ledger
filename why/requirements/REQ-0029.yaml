@@ -17,6 +17,11 @@ description: >-
   continuation must be derivable from the last summary and must never repeat
   an identity, even when a later registration renames a rule. The read must
   preserve stored texts and leave registrations unchanged.
+  An optional search term must match the name, local ID or description of
+  every registered version of a rule, ignoring case. Each rule then appears
+  once, as its newest matching version, and an entry that is not the newest
+  version must name the newest one. The ordering and continuation use the
+  summarized version.
 rationale: >-
   The cockpit can browse the rule registry without reading every version.
 decisions:
@@ -26,3 +31,4 @@ decisions:
   - why:DEC-0012
   - why:DEC-0016
   - why:DEC-0017
+  - DEC-0005

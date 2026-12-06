@@ -1,0 +1,23 @@
+id: DEC-0005
+name: Derive Archived Rule Sets and Rules
+context: >-
+  Rule Sets that no repository uses any more, and rules that only they
+  contained, stay in the registry and make it harder to find what is in use.
+  Registrations are append-only, so nothing can mark them as retired, and
+  nobody should have to maintain that by hand.
+decision: >-
+  A Rule Set is archived when no repository has a current binding of any of
+  its versions, using the bindings of the Rule Set compliance read. Archived
+  repositories count like any other. A rule is archived when it was a member
+  of some Rule Set version and its newest version is a member of no version
+  of a Rule Set that is not archived. A rule that never belonged to a Rule
+  Set is never archived. The registered rules and Rule Sets reads derive the
+  state when they read a page, list only non-archived entries unless asked
+  with `include_archived`, and report `archived` on every entry. The
+  registered rules read answers a search with the newest registered version of
+  each rule that matches, and names the newest version when it differs. It
+  summarizes one row per rule.
+rationale: >-
+  Deriving the state from bindings and memberships keeps it correct without
+  a write path, a new stored fact or a migration, and a rule that left every
+  set in use is still found by the text of an old version.

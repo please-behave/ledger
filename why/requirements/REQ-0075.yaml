@@ -1,0 +1,20 @@
+id: REQ-0075
+name: Archived Rule Sets and Rules
+area: rule-sets
+description: >-
+  The ledger must derive that a Rule Set is archived when no repository has a
+  current binding of any of its versions, using the bindings of the Rule Set
+  compliance read and treating archived repositories like any other. It must
+  derive that a rule is archived when it was a member of a Rule Set version
+  and its newest version is a member of no version of a Rule Set that is not
+  archived. A rule that never belonged to a Rule Set must never be archived.
+  The registered Rule Sets and rules reads must return only entries that
+  are not archived unless the optional boolean query parameter
+  `include_archived` is `true`, return `400` for a malformed value, and state
+  `archived` on every entry. A Rule Set that a repository binds must always
+  be returned.
+rationale: >-
+  Readers see the Rule Sets and rules in use first and can still find the
+  others, and nobody maintains the state by hand.
+decisions:
+  - DEC-0005

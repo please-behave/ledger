@@ -90,7 +90,8 @@ fn registry_after(route: &str, cursor: &Value, limit: usize) -> String {
             write!(encoded, "%{byte:02X}").unwrap();
             encoded
         });
-    format!("{route}?limit={limit}&before={encoded}")
+    let separator = if route.contains('?') { '&' } else { '?' };
+    format!("{route}{separator}limit={limit}&before={encoded}")
 }
 
 async fn rules_page(address: SocketAddr, path: &str) -> Vec<Value> {
@@ -157,7 +158,7 @@ async fn registry_pages_summaries_and_reads_all_versions() {
         vec![json!({
             "source": source, "path": path, "id": id, "version": huge_version,
             "kind": "review", "name": review["name"], "description": review["description"],
-            "owner": greatest_owner, "scan": scan, "rule_sets": [],
+            "owner": greatest_owner, "scan": scan, "rule_sets": [], "archived": false,
         })]
     );
 
@@ -166,11 +167,14 @@ async fn registry_pages_summaries_and_reads_all_versions() {
         next_page,
         vec![
             json!({"source": source, "path": path, "id": "other", "version": "1.0",
-                "kind": "check", "owner": greatest_owner, "scan": scan, "rule_sets": []}),
+                "kind": "check", "owner": greatest_owner, "scan": scan, "rule_sets": [],
+                "archived": false}),
             json!({"source": "a.test/team/rules", "path": path, "id": id, "version": "1.0",
-                "kind": "check", "owner": greatest_owner, "scan": scan, "rule_sets": []}),
+                "kind": "check", "owner": greatest_owner, "scan": scan, "rule_sets": [],
+                "archived": false}),
             json!({"source": source, "path": "checks/other", "id": id, "version": "1.0",
-                "kind": "check", "owner": greatest_owner, "scan": scan, "rule_sets": []}),
+                "kind": "check", "owner": greatest_owner, "scan": scan, "rule_sets": [],
+                "archived": false}),
         ]
     );
 
@@ -669,7 +673,7 @@ async fn rule_reads_include_memberships_for_the_exact_registered_version() {
     };
     let baseline = membership("baseline", "2.10", "  <b>Baseline</b> & more\r\n");
     let second = membership("second", "1.0", "second");
-    let page = rules_page(address, "/v1/rules").await;
+    let page = rules_page(address, "/v1/rules?include_archived=true").await;
     assert_eq!(page.len(), 3);
     for summary in &page {
         assert_eq!(summary["version"], "1.10");
@@ -807,7 +811,7 @@ async fn set_registrations_preserve_the_original_and_store_new_versions() {
 // @verifies REQ-0038, REQ-0039
 #[tokio::test(flavor = "multi_thread")]
 async fn reads_paged_rule_sets_and_full_version_histories() {
-    const LIST: &str = "/v1/rule-sets";
+    const LIST: &str = "/v1/rule-sets?include_archived=true";
     const DETAIL: &str =
         "/v1/rule-sets/detail?source=github.com%2Fexample%2Fsets&path=quality%2Fone%20%26%20two%2B";
     let database = postgres().await;
@@ -850,13 +854,13 @@ async fn reads_paged_rule_sets_and_full_version_histories() {
             .iter()
             .all(|entry| entry["outcome"] == "created")
     );
-    let page = rules_page(address, "/v1/rule-sets?limit=1").await;
+    let page = rules_page(address, "/v1/rule-sets?include_archived=true&limit=1").await;
     assert_eq!(
         page,
         [json!({
             "source": latest["source"], "path": latest["path"], "id": latest["id"],
             "version": "10.0", "name": latest["name"], "description": latest["description"],
-            "member_count": 1, "scan": page[0]["scan"],
+            "member_count": 1, "archived": true, "scan": page[0]["scan"],
         })]
     );
     let scan = &page[0]["scan"];
@@ -898,7 +902,8 @@ async fn reads_paged_rule_sets_and_full_version_histories() {
         rules_page(address, &continuation).await,
         [json!({
             "source": "github.com/example/sets", "path": ".", "id": "other",
-            "version": "1.0", "name": "other", "member_count": 0, "scan": scan,
+            "version": "1.0", "name": "other", "member_count": 0, "archived": true,
+            "scan": scan,
         })]
     );
     let fresh_page = rules_page(address, LIST).await;

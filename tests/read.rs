@@ -2689,3 +2689,159 @@ async fn repository_monitoring_validates_the_request_and_exact_repository_key() 
     let response = overview(address).await;
     assert_eq!(overview_entry(&response, repository), entry);
 }
+
+async fn register_retired_rules(address: SocketAddr) {
+    let rules = json!([
+        {"source": "github.com/example/rules", "path": ".please/checks", "id": "old-rule",
+         "version": "1.0", "kind": "check", "name": "Retired zebra check"},
+        {"source": "github.com/example/rules", "path": ".please/checks", "id": "old-rule",
+         "version": "2.0", "kind": "check", "name": "Retired check"},
+        {"source": "github.com/example/rules", "path": ".please/checks", "id": "local",
+         "version": "1.0", "kind": "check"}
+    ]);
+    let outcomes = register_for_compliance(
+        address,
+        "/v1/rule-registrations",
+        json!({"sender": "ci", "commit": COMMIT, "rules": rules}),
+    )
+    .await;
+    let retired = json!({
+        "source": SET_SOURCE, "path": ".", "id": "retired", "version": "1.0",
+        "members": [{
+            "source": rules[0]["source"], "path": rules[0]["path"], "id": "old-rule",
+            "version": "1.0", "digest": outcomes[0]["digest"], "enabled": true
+        }]
+    });
+    register_for_compliance(
+        address,
+        "/v1/rule-set-registrations",
+        json!({"sender": "ci", "commit": COMMIT, "sets": [retired]}),
+    )
+    .await;
+}
+
+async fn registry_ids(address: SocketAddr, path: &str) -> Vec<(String, bool)> {
+    let (status, body) = read_json(address, path.to_owned()).await;
+    assert_eq!(status, 200, "{body}");
+    body.as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| {
+            (
+                entry["id"].as_str().unwrap().to_owned(),
+                entry["archived"].as_bool().unwrap(),
+            )
+        })
+        .collect()
+}
+
+// @verifies REQ-0029, REQ-0038, REQ-0075: sets nobody binds and their rules are archived.
+#[tokio::test(flavor = "multi_thread")]
+async fn registry_reads_derive_archived_sets_and_rules() {
+    let postgres = postgres().await;
+    let address = start_service(migrated_pool(&postgres).await).await;
+    let rules = register_compliance_rules(address).await;
+    register_retired_rules(address).await;
+    ingest(
+        address,
+        compliance_evidence(
+            "bound",
+            &["check"],
+            &[set_binding("baseline", "1.0", &["check"])],
+            &rules,
+            &["PASS"; 5],
+        ),
+    )
+    .await;
+
+    let sets = |id: &str, archived| (id.to_owned(), archived);
+    assert_eq!(
+        registry_ids(address, "/v1/rule-sets").await,
+        vec![sets("baseline", false)]
+    );
+    assert_eq!(
+        registry_ids(address, "/v1/rule-sets?include_archived=false").await,
+        vec![sets("baseline", false)]
+    );
+    assert_eq!(
+        registry_ids(address, "/v1/rule-sets?include_archived=true").await,
+        vec![
+            sets("baseline", false),
+            sets("retired", true),
+            sets("secondary", true)
+        ]
+    );
+
+    let active: Vec<_> = [
+        "local", "member-0", "member-1", "member-2", "member-3", "member-4",
+    ]
+    .map(|id| (id.to_owned(), false))
+    .into();
+    assert_eq!(registry_ids(address, "/v1/rules").await, active);
+    let mut everything = active;
+    everything.push(("old-rule".to_owned(), true));
+    assert_eq!(
+        registry_ids(address, "/v1/rules?include_archived=true").await,
+        everything
+    );
+
+    for malformed in [
+        "/v1/rules?include_archived=yes",
+        "/v1/rule-sets?include_archived=1",
+        "/v1/rules?include_archived=true&include_archived=false",
+        "/v1/rules?q=",
+        "/v1/rules?q=a&q=b",
+        "/v1/rule-sets?q=zebra",
+    ] {
+        assert_eq!(read(address, malformed).await.0, 400, "{malformed}");
+    }
+}
+
+// @verifies REQ-0029, REQ-0075: the search covers every registered version of a rule.
+#[tokio::test(flavor = "multi_thread")]
+async fn rule_search_finds_old_versions_and_names_the_matching_one() {
+    let postgres = postgres().await;
+    let address = start_service(migrated_pool(&postgres).await).await;
+    register_retired_rules(address).await;
+    let search = |query: &str| format!("/v1/rules?include_archived=true&q={query}");
+
+    let (_, found) = read_json(address, search("ZEBRA")).await;
+    let found = found.as_array().unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0]["id"], "old-rule");
+    assert_eq!(found[0]["version"], "1.0");
+    assert_eq!(found[0]["latest_version"], "2.0");
+    assert_eq!(found[0]["name"], "Retired zebra check");
+    assert_eq!(found[0]["archived"], true);
+    assert_eq!(
+        read_json(address, "/v1/rules?q=zebra".to_owned()).await,
+        (200, json!([]))
+    );
+
+    let (_, found) = read_json(address, search("retired")).await;
+    assert_eq!(found[0]["version"], "2.0");
+    assert!(found[0].get("latest_version").is_none());
+
+    let (_, found) = read_json(address, search("old-rule")).await;
+    assert_eq!(found[0]["version"], "2.0");
+
+    let (_, first) = read_json(
+        address,
+        "/v1/rules?include_archived=true&q=e&limit=1".into(),
+    )
+    .await;
+    let cursor = json!({
+        "source": first[0]["source"], "path": first[0]["path"], "id": first[0]["id"],
+        "version": first[0]["version"], "scan": first[0]["scan"],
+    });
+    let (status, second) = read_json(
+        address,
+        format!(
+            "/v1/rules?include_archived=true&q=e&limit=1&before={}",
+            form_urlencoded::byte_serialize(cursor.to_string().as_bytes()).collect::<String>()
+        ),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_ne!(first[0]["id"], second[0]["id"]);
+}

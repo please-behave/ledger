@@ -486,6 +486,16 @@ pub(crate) struct RegistryEntry<T> {
 }
 
 #[derive(Serialize, FromRow)]
+pub(crate) struct RegisteredRule {
+    #[serde(flatten)]
+    #[sqlx(flatten)]
+    rule: RuleSummary,
+    archived: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    latest_version: Option<String>,
+}
+
+#[derive(Serialize, FromRow)]
 pub(crate) struct RuleSetSummary {
     source: String,
     path: String,
@@ -495,6 +505,7 @@ pub(crate) struct RuleSetSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     description: Option<String>,
     member_count: i32,
+    archived: bool,
 }
 
 #[derive(Serialize, FromRow)]
@@ -513,6 +524,22 @@ pub(crate) struct RuleSetVersion {
     digest: String,
     commit: String,
     registered_at: String,
+}
+
+// Matches a case-insensitive substring of the name, local ID or description of one registered version.
+fn search_predicate(alias: &str, search: &str) -> String {
+    let needle = format!(r#"lower({search} collate pg_catalog."pg_c_utf8")"#);
+    let contains = |column: &str| {
+        format!(
+            r#"strpos(lower(coalesce({alias}.{column}, '') collate pg_catalog."pg_c_utf8"), {needle}) > 0"#
+        )
+    };
+    format!(
+        "({search}::text is null or {} or {} or {})",
+        contains("name"),
+        contains("id"),
+        contains("description"),
+    )
 }
 
 enum Registry {
@@ -542,6 +569,46 @@ const READ_RULE_MEMBERSHIPS: &str = r#",
     from selected_rules left join memberships using (source, path, id, version)
 "#;
 
+macro_rules! latest_check_per_repository {
+    () => {
+        "select distinct on (repository) repository, id, rule_sets
+         from attestations
+         where execution_points @> array['check']
+         order by repository, received_at desc, id desc"
+    };
+}
+
+// A Rule Set is in use while a repository's newest check attestation binds one of its versions.
+const ARCHIVE_STATE: &str = concat!(
+    r#"set_in_use as (
+        select distinct binding->>'source' as source, binding->>'path' as path,
+                        binding->>'id' as id
+        from ("#,
+    latest_check_per_repository!(),
+    r#") a
+        cross join lateral jsonb_array_elements(a.rule_sets) as binding
+        where binding->'execution_points' ? 'check'
+    ), set_members as (
+        select member.source, member.path, member.id, member.version,
+               sets.source as set_source, sets.path as set_path, sets.id as set_id
+        from rule_set_registrations sets
+        cross join lateral json_to_recordset(sets.members)
+            as member(source text, path text, id text, version text)
+    )"#
+);
+
+const RULE_SET_ARCHIVED: &str = "not exists (
+    select 1 from set_in_use u where (u.source, u.path, u.id) = (r.source, r.path, r.id))";
+
+// Local rules never belonged to a set. A rule is archived when its newest version is in no set in use.
+const RULE_ARCHIVED: &str = "(exists (
+        select 1 from set_members m where (m.source, m.path, m.id) = (r.source, r.path, r.id))
+    and not exists (
+        select 1 from set_members m
+        join set_in_use u on (u.source, u.path, u.id) = (m.set_source, m.set_path, m.set_id)
+        where (m.source, m.path, m.id, m.version)
+            = (r.source, r.path, r.id, newest.newest_version)))";
+
 const GREATEST_SET_VERSIONS: &str = r",
     set_versions as (
         select distinct on (source, path, id) source, path, id, version, name, members
@@ -551,39 +618,50 @@ const GREATEST_SET_VERSIONS: &str = r",
     )
 ";
 
+pub(crate) struct RegistryRead {
+    pub before: Option<RegistryCursor>,
+    pub limit: i64,
+    pub include_archived: bool,
+}
+
 pub(crate) async fn registered_rules(
     pool: &PgPool,
-    before: Option<&RegistryCursor>,
-    limit: i64,
-) -> Result<Option<Vec<RegistryEntry<RuleSummary>>>, sqlx::Error> {
-    registry_page(pool, before, limit, Registry::Rules).await
+    read: &RegistryRead,
+    search: Option<&str>,
+) -> Result<Option<Vec<RegistryEntry<RegisteredRule>>>, sqlx::Error> {
+    registry_page(pool, read, search, Registry::Rules).await
 }
 
 pub(crate) async fn registered_sets(
     pool: &PgPool,
-    before: Option<&RegistryCursor>,
-    limit: i64,
+    read: &RegistryRead,
 ) -> Result<Option<Vec<RegistryEntry<RuleSetSummary>>>, sqlx::Error> {
-    registry_page(pool, before, limit, Registry::RuleSets).await
+    registry_page(pool, read, None, Registry::RuleSets).await
 }
 
 async fn registry_page<T>(
     pool: &PgPool,
-    before: Option<&RegistryCursor>,
-    limit: i64,
+    read: &RegistryRead,
+    search: Option<&str>,
     registry: Registry,
 ) -> Result<Option<Vec<RegistryEntry<T>>>, sqlx::Error>
 where
     T: for<'row> FromRow<'row, sqlx::postgres::PgRow> + Send + Unpin,
 {
     // Only these fixed SQL fragments vary. Every request value is bound.
-    let (table, fields) = match registry {
-        Registry::Rules => ("rule_registrations", "kind, name, sender as owner"),
+    let (table, fields, archived) = match registry {
+        Registry::Rules => (
+            "rule_registrations",
+            "kind, name, sender as owner",
+            RULE_ARCHIVED,
+        ),
         Registry::RuleSets => (
             "rule_set_registrations",
             "coalesce(name, id) as name, json_array_length(members) as member_count",
+            RULE_SET_ARCHIVED,
         ),
     };
+    let before = read.before.as_ref();
     let mut transaction = pool.begin().await?;
     sqlx::query("set transaction isolation level repeatable read read only")
         .execute(&mut *transaction)
@@ -591,13 +669,19 @@ where
 
     // A scan uses an append-only prefix of the registrations. Its count
     // detects a late commit whose registration time falls inside the prefix.
+    let search_u = search_predicate("u", "$6");
     let scan_query = format!(
         "select (extract(epoch from max(registered_at)) * 1000000)::bigint, count(*), \
-                (select case when version = $5 then coalesce(name, id) end \
-                 from {table} where source = $2 and path = $3 and id = $4 \
+                (select coalesce(name, id) \
+                 from {table} where source = $2 and path = $3 and id = $4 and version = $5 \
                    and extract(epoch from registered_at) * 1000000 <= $1::bigint \
-                 order by split_part(version, '.', 1)::numeric desc, \
-                          split_part(version, '.', 2)::numeric desc limit 1) \
+                   and not exists (select 1 from {table} u \
+                       where (u.source, u.path, u.id) = ($2, $3, $4) \
+                         and extract(epoch from u.registered_at) * 1000000 <= $1::bigint \
+                         and (split_part(u.version, '.', 1)::numeric, \
+                              split_part(u.version, '.', 2)::numeric) \
+                           > (split_part($5, '.', 1)::numeric, split_part($5, '.', 2)::numeric) \
+                         and {search_u})) \
          from {table} \
          where $1::bigint is null or extract(epoch from registered_at) * 1000000 <= $1",
     );
@@ -608,6 +692,7 @@ where
             .bind(before.map(|cursor| &cursor.path))
             .bind(before.map(|cursor| &cursor.id))
             .bind(before.map(|cursor| &cursor.version))
+            .bind(search)
             .fetch_one(&mut *transaction)
             .await?;
     if before.is_some_and(|cursor| {
@@ -629,23 +714,39 @@ where
         Registry::Rules => (GREATEST_SET_VERSIONS, READ_RULE_MEMBERSHIPS),
         Registry::RuleSets => ("", "select selected_rules.* from selected_rules"),
     };
+    let search_r = search_predicate("r", "$8");
     let page_query = format!(
-        r#"with greatest as (
-               select distinct on (source, path, id)
-                      source, path, id, version, description, {fields},
-                      lower(coalesce(name, id) collate pg_catalog."pg_c_utf8") as sort_name
+        r#"with newest as (
+               select distinct on (source, path, id) source as n_source, path as n_path,
+                      id as n_id, version as newest_version
                from {table}
                where extract(epoch from registered_at) * 1000000 <= $1::bigint
                order by source, path, id,
                         split_part(version, '.', 1)::numeric desc,
                         split_part(version, '.', 2)::numeric desc
+           ), {ARCHIVE_STATE}, greatest as (
+               select distinct on (r.source, r.path, r.id)
+                      r.source, r.path, r.id, r.version, r.description, {fields},
+                      lower(coalesce(r.name, r.id) collate pg_catalog."pg_c_utf8") as sort_name,
+                      case when r.version <> newest.newest_version then newest.newest_version end
+                          as latest_version,
+                      {archived} as archived
+               from {table} r
+               join newest on (newest.n_source, newest.n_path, newest.n_id)
+                            = (r.source, r.path, r.id)
+               where extract(epoch from r.registered_at) * 1000000 <= $1::bigint
+                 and {search_r}
+               order by r.source, r.path, r.id,
+                        split_part(r.version, '.', 1)::numeric desc,
+                        split_part(r.version, '.', 2)::numeric desc
            ), selected_rules as (
                select *
                from greatest
-               where $2::text is null
-                  or (sort_name, source collate pg_catalog."C", path collate pg_catalog."C",
-                      id collate pg_catalog."C")
-                   > (lower($2 collate pg_catalog."pg_c_utf8"), $3, $4, $5)
+               where ($2::text is null
+                      or (sort_name, source collate pg_catalog."C", path collate pg_catalog."C",
+                          id collate pg_catalog."C")
+                       > (lower($2 collate pg_catalog."pg_c_utf8"), $3, $4, $5))
+                 and ($7 or not archived)
                order by sort_name, source collate pg_catalog."C", path collate pg_catalog."C",
                         id collate pg_catalog."C"
                limit $6
@@ -660,7 +761,9 @@ where
         .bind(before.map(|cursor| &cursor.source))
         .bind(before.map(|cursor| &cursor.path))
         .bind(before.map(|cursor| &cursor.id))
-        .bind(limit)
+        .bind(read.limit)
+        .bind(read.include_archived)
+        .bind(search)
         .fetch_all(&mut *transaction)
         .await?;
     transaction.commit().await?;
@@ -737,15 +840,12 @@ pub(crate) struct CompletedRuleSets {
 macro_rules! rule_set_compliance_query {
     ($binding_filter:literal, $select:expr) => {
         rule_set_compliance_query!(
-            "select distinct on (repository) repository, id, rule_sets
-             from attestations
-             where execution_points @> array['check']
-             order by repository, received_at desc, id desc",
+            latest_check_per_repository!(),
             $binding_filter,
             $select
         )
     };
-    ($latest_check:literal, $binding_filter:literal, $select:expr) => {
+    ($latest_check:expr, $binding_filter:literal, $select:expr) => {
         rule_set_compliance_query!("", $latest_check, $binding_filter, $select)
     };
     ($prefix:expr, $latest_check:expr, $binding_filter:literal, $select:expr) => {

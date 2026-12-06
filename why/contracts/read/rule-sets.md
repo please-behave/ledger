@@ -11,9 +11,18 @@ is the stored name or the local ID when the name is absent. The ledger omits
 `description` when absent. The `member_count` includes every member of that
 version, including disabled members.
 
+Each summary has `archived` ([DEC-0005](../../decisions/DEC-0005.yaml)). It is
+`true` when no repository has a current binding of any version of the set.
+A current binding is one that [the compliance read](rule-set-compliance.md)
+reports: a binding with the `check` execution point in the newest `check`
+attestation of a repository, whether or not that repository is archived. The
+optional `include_archived` query parameter is `true` or `false`, defaults to
+`false` and returns archived sets only when `true`. The filter applies before
+the page limit, and a malformed value returns `400`.
+
 The ledger uses the [registered rules paging conventions](rules.md).
 It applies the same display-name and identity ordering, the same `limit`
-and `before` parameters, and the same validation and scan rules to the
+and `before` parameters, but no `q`, and the same validation and scan rules to the
 Rule Set registry. Build the cursor from the last Rule Set summary, including
 its `scan` object. The scan counts registered Rule Set versions.
 

@@ -4,9 +4,11 @@
   "type": "array",
   "items": {
     "$ref": "#/$defs/summary",
-    "required": ["scan"],
+    "required": ["scan", "archived"],
     "properties": {
-      "scan": { "$ref": "#/$defs/scan" }
+      "scan": { "$ref": "#/$defs/scan" },
+      "archived": { "type": "boolean" },
+      "latest_version": { "$ref": "#/$defs/summary/properties/version" }
     },
     "unevaluatedProperties": false
   },

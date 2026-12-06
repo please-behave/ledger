@@ -638,6 +638,18 @@ fn page_limit(limit: Option<i64>) -> Result<i64, StatusCode> {
 struct RegistryPage {
     limit: Option<i64>,
     before: Option<String>,
+    #[serde(default)]
+    include_archived: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RulePage {
+    limit: Option<i64>,
+    before: Option<String>,
+    #[serde(default)]
+    include_archived: bool,
+    q: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -657,7 +669,7 @@ impl RegistryIdentity {
 }
 
 impl RegistryPage {
-    fn parameters(self) -> Result<(Option<database::RegistryCursor>, i64), StatusCode> {
+    fn parameters(self) -> Result<database::RegistryRead, StatusCode> {
         let limit = page_limit(self.limit)?;
         let before = self
             .before
@@ -673,24 +685,39 @@ impl RegistryPage {
         }) {
             return Err(StatusCode::BAD_REQUEST);
         }
-        Ok((before, limit))
+        Ok(database::RegistryRead {
+            before,
+            limit,
+            include_archived: self.include_archived,
+        })
     }
 }
 
 async fn rules(
     State(pool): State<PgPool>,
-    Query(page): Query<RegistryPage>,
-) -> Result<Json<Vec<database::RegistryEntry<database::RuleSummary>>>, StatusCode> {
-    let (before, limit) = page.parameters()?;
-    paged_response(database::registered_rules(&pool, before.as_ref(), limit).await)
+    Query(page): Query<RulePage>,
+) -> Result<Json<Vec<database::RegistryEntry<database::RegisteredRule>>>, StatusCode> {
+    if page
+        .q
+        .as_deref()
+        .is_some_and(|search| !valid_filter_value(search, 0))
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let read = RegistryPage {
+        limit: page.limit,
+        before: page.before,
+        include_archived: page.include_archived,
+    }
+    .parameters()?;
+    paged_response(database::registered_rules(&pool, &read, page.q.as_deref()).await)
 }
 
 async fn rule_sets(
     State(pool): State<PgPool>,
     Query(page): Query<RegistryPage>,
 ) -> Result<Json<Vec<database::RegistryEntry<database::RuleSetSummary>>>, StatusCode> {
-    let (before, limit) = page.parameters()?;
-    paged_response(database::registered_sets(&pool, before.as_ref(), limit).await)
+    paged_response(database::registered_sets(&pool, &page.parameters()?).await)
 }
 
 fn paged_response<T>(

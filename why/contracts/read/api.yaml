@@ -1,6 +1,6 @@
 id: API-0002
 name: Read
-version: 4
+version: 5
 contracts:
   - id: CON-0002
     name: Latest Attestations
@@ -56,6 +56,7 @@ contracts:
     requirements:
       - REQ-0029
       - REQ-0063
+      - REQ-0075
   - id: CON-0008
     name: Registered Rule Versions
     document: rule.md
@@ -70,6 +71,7 @@ contracts:
     requirements:
       - REQ-0038
       - REQ-0063
+      - REQ-0075
   - id: CON-0012
     name: Registered Rule Set Versions
     document: rule-set.md
