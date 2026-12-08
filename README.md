@@ -34,7 +34,7 @@ Every read names its viewer in the `X-Viewer-Id` header and is rejected with `40
 
 `GET /v1/repositories/overview` serves repository status, monitoring settings, the collector heartbeat and the latest check, release and deployment in one read. See the [repository overview contract](why/contracts/read/repository-overview.md).
 
-The cockpit can set or clear repository monitoring through the ledger's [internal monitoring endpoints](why/contracts/ingest/repository-monitoring.md).
+Only administrators of a repository can set or clear its monitoring, which the cockpit does through the ledger's [internal monitoring endpoints](why/contracts/ingest/repository-monitoring.md).
 
 Each completed Read API request emits one JSON log line at `INFO` with the message `read request`. The `route` field contains the route pattern (for example, `/v1/attestations/{id}`), `status` contains the HTTP response code, and `duration_ms` measures server time through response creation in milliseconds. This includes error responses. The line omits query parameters, path identifiers, headers and bodies.
 

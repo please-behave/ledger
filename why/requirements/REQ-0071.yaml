@@ -4,11 +4,17 @@ area: platform
 description: >-
   The ledger must accept internal cockpit requests to set or clear repository
   monitoring for a key found in inventory or attestations. It must reject
-  invalid requests and unknown keys. Setting monitoring records the current
-  actor and time. Repeating an identical setting preserves its timestamp,
+  invalid requests and unknown keys. A request names the viewer by immutable
+  platform user ID and is accepted only when stored access that is not older
+  than the stated maximum age lists that viewer as an administrator of that
+  repository; otherwise it must be rejected. Administration of one repository,
+  including a public one, grants nothing for another. Setting monitoring
+  records the current actor and time. Repeating an identical setting preserves its timestamp,
   and clearing removes the stored setting.
 rationale: >-
-  Viewers can maintain one attributed monitoring exception per repository.
+  Administrators can maintain one attributed monitoring exception per
+  repository, and nobody else can change it.
 decisions:
   - why:DEC-0007
   - why:DEC-0032
+  - why:DEC-0036

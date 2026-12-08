@@ -23,7 +23,7 @@ cover only them. A viewer who sees no repository receives an empty list.
 
 ## Monitoring
 
-Every entry includes the current `monitoring` mode (why:DEC-0032).
+Every entry includes the current `monitoring` mode (why:DEC-0032). Like the entry, it is visible only to a viewer who can see the repository (why:DEC-0036).
 `monitoring_note` explains the exception. `monitoring_set_by` identifies
 the actor by immutable provider ID, and `monitoring_set_by_name` gives
 their display name. `monitoring_set_at` gives the time the setting changed.

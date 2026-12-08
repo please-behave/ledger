@@ -7,7 +7,8 @@ not forward them. The ledger trusts the cockpit's sender label on the
 internal network (why:DEC-0007).
 
 Both endpoints take the exact repository key and the viewer's immutable
-provider ID (`actor`) and display name (`actor_name`). See the
+platform user ID (`actor`, a decimal integer without sign, spaces or leading
+zeros, from 1 up to 9223372036854775807) and display name (`actor_name`). See the
 [request schema](repository-monitoring.schema.json). A set request requires
 both `mode` and `note`. A clear request omits both.
 
@@ -18,5 +19,14 @@ setting and succeeds even if the repository already has full monitoring.
 The [repository overview](../read/repository-overview.md) exposes the result.
 Consumers must escape the note and actor fields when displaying them.
 
-Both endpoints return `204` on success, `400` for invalid input, and
-`404` if neither inventory nor any attestation contains the exact key.
+A write is accepted only when stored access of that repository, read no
+longer ago than the maximum age (`LEDGER_VIEWER_ACCESS_MAX_AGE_SECONDS`, see
+the [viewer access contract](../read/viewer-access.md)), lists the actor as an
+administrator (why:DEC-0036). Access to another repository, including as
+administrator of a public one, does not count. A repository without such
+access has no administrator.
+
+Both endpoints return `204` on success, `400` for invalid input, `404` if
+neither inventory nor any attestation contains the exact key, and `403` if the
+actor is not an administrator of the repository according to current stored
+access. The key is checked before the actor.

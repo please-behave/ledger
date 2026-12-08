@@ -33,6 +33,8 @@ const REPOSITORIES: [&str; 4] = [OPEN, SHARED, HIDDEN, STALE];
 const MEMBER: i64 = 7;
 const OWNER: i64 = 8;
 const FOREIGN: i64 = 9;
+// An administrator of the public repository only.
+const PUBLIC_ADMIN: i64 = 10;
 
 async fn start_service(pool: PgPool) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
@@ -73,7 +75,11 @@ fn encoded(value: &str) -> String {
 fn access(coverage: &str, read_at: chrono::DateTime<chrono::Utc>, users: &[i64]) -> Value {
     let users: Vec<Value> = users
         .iter()
-        .map(|id| json!({ "id": id, "permission": "admin", "administrator": true }))
+        .map(|id| {
+            let administrator = *id != MEMBER;
+            let permission = if administrator { "admin" } else { "pull" };
+            json!({ "id": id, "permission": permission, "administrator": administrator })
+        })
         .collect();
     json!({ "coverage": coverage, "read_at": read_at, "users": users })
 }
@@ -82,10 +88,13 @@ async fn seed(address: SocketAddr) {
     let now = chrono::Utc::now().trunc_subsecs(0);
     let stale = now - chrono::TimeDelta::days(3);
     let inventory: Vec<Value> = [
-        ("open", access("administrators", now, &[OWNER])),
+        (
+            "open",
+            access("administrators", now, &[OWNER, PUBLIC_ADMIN]),
+        ),
         ("shared", access("all", now, &[MEMBER, OWNER])),
         ("hidden", access("all", now, &[OWNER])),
-        ("stale", access("all", stale, &[MEMBER])),
+        ("stale", access("all", stale, &[MEMBER, OWNER])),
     ]
     .into_iter()
     .map(|(name, access)| {
@@ -628,4 +637,91 @@ async fn attestation_detail_hides_invisible_repositories() {
     assert_eq!(read_as(address, MEMBER, detail(&of(STALE))).await, missing);
     assert_eq!(read_as(address, OWNER, detail(&of(HIDDEN))).await.0, 200);
     assert_eq!(read_as(address, OWNER, detail(&of(UNKNOWN))).await, missing);
+}
+
+async fn write_monitoring(
+    address: SocketAddr,
+    clear: bool,
+    repository: &str,
+    actor: &str,
+) -> (u16, Value) {
+    let path = if clear {
+        "/v1/repositories/monitoring/clear"
+    } else {
+        "/v1/repositories/monitoring"
+    };
+    let mut body = json!({
+        "sender": "cockpit", "repository": repository, "actor": actor, "actor_name": "A. Viewer"
+    });
+    if !clear {
+        body["mode"] = json!("lenient");
+        body["note"] = json!("Governed elsewhere");
+    }
+    let (status, response) =
+        tokio::task::spawn_blocking(move || post(address, path, &body.to_string()))
+            .await
+            .expect("the request finishes");
+    (
+        status,
+        serde_json::from_str(&response).unwrap_or(Value::Null),
+    )
+}
+
+// @verifies REQ-0071: only an administrator with fresh stored access of that repository writes.
+#[tokio::test(flavor = "multi_thread")]
+async fn monitoring_writes_require_a_repository_administrator() {
+    let (address, _postgres) = scoped_service().await;
+    for clear in [false, true] {
+        let (status, _) = write_monitoring(address, clear, HIDDEN, &OWNER.to_string()).await;
+        assert_eq!(status, 204, "administrator, clear {clear}");
+        for (repository, viewer, case) in [
+            (SHARED, MEMBER, "collaborator without administrator rights"),
+            (HIDDEN, MEMBER, "collaborator of another repository"),
+            (HIDDEN, FOREIGN, "unknown viewer"),
+            (STALE, OWNER, "stale access of an administrator"),
+        ] {
+            let (status, _) =
+                write_monitoring(address, clear, repository, &viewer.to_string()).await;
+            assert_eq!(status, 403, "{case}, clear {clear}");
+        }
+        let missing = "github.com/owner/missing";
+        let (status, _) = write_monitoring(address, clear, missing, &OWNER.to_string()).await;
+        assert_eq!(status, 404, "unknown repository, clear {clear}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn administrators_write_only_for_their_own_public_repository() {
+    let (address, _postgres) = scoped_service().await;
+    let owner = OWNER.to_string();
+    assert_eq!(write_monitoring(address, false, OPEN, &owner).await.0, 204);
+    assert_eq!(
+        write_monitoring(address, false, SHARED, &owner).await.0,
+        204
+    );
+    let (_, overview) = read_as(address, FOREIGN, "/v1/repositories/overview".into()).await;
+    let open = overview["repositories"]
+        .as_array()
+        .and_then(|entries| entries.iter().find(|entry| entry["repository"] == OPEN))
+        .expect("the public repository is visible to every viewer");
+    assert_eq!(open["monitoring"], "lenient");
+    let public_admin = PUBLIC_ADMIN.to_string();
+    assert_eq!(
+        write_monitoring(address, false, OPEN, &public_admin)
+            .await
+            .0,
+        204
+    );
+    assert_eq!(
+        write_monitoring(address, false, HIDDEN, &public_admin)
+            .await
+            .0,
+        403
+    );
+    assert_eq!(
+        write_monitoring(address, false, OPEN, &FOREIGN.to_string())
+            .await
+            .0,
+        403
+    );
 }

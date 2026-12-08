@@ -6,7 +6,7 @@ use crate::deployment_fact::{DeploymentFact, DeploymentOutcome};
 use crate::platform_facts::PlatformSync;
 use crate::registration::{JsonObject, Outcome, OutcomeKind, RegistrationRequest};
 use crate::release_fact::{ReleaseFact, valid_release_key_part};
-use crate::repository_monitoring::{MonitoringAction, MonitoringRequest};
+use crate::repository_monitoring::{MonitoringAction, MonitoringOutcome, MonitoringRequest};
 use crate::repository_overview::{self, RepositoryOverview};
 use crate::rule_set_registration::{RuleSetRequest, SetOutcome};
 use crate::target_registration::{TargetOutcome, TargetRequest};
@@ -68,7 +68,6 @@ pub fn router_with_config(pool: PgPool, config: OverviewConfig, viewer: ViewerCo
             "/v1/repositories/completed-rule-sets",
             get(completed_rule_sets),
         )
-        .route_layer(Extension(viewer))
         .route_layer(middleware::from_fn(require_viewer))
         .route_layer(middleware::from_fn(log_read_request))
         .route("/healthz", get(healthz))
@@ -111,6 +110,7 @@ pub fn router_with_config(pool: PgPool, config: OverviewConfig, viewer: ViewerCo
             post(clear_repository_monitoring),
         )
         .with_state(pool)
+        .layer(Extension(viewer))
 }
 
 #[derive(Clone, Copy)]
@@ -290,32 +290,38 @@ async fn record_platform_sync(
 
 async fn set_repository_monitoring(
     State(pool): State<PgPool>,
+    Extension(config): Extension<ViewerConfig>,
     body: Bytes,
 ) -> Result<StatusCode, StatusCode> {
-    change_repository_monitoring(&pool, &body, MonitoringAction::Set).await
+    change_repository_monitoring(&pool, &config, &body, MonitoringAction::Set).await
 }
 
 async fn clear_repository_monitoring(
     State(pool): State<PgPool>,
+    Extension(config): Extension<ViewerConfig>,
     body: Bytes,
 ) -> Result<StatusCode, StatusCode> {
-    change_repository_monitoring(&pool, &body, MonitoringAction::Clear).await
+    change_repository_monitoring(&pool, &config, &body, MonitoringAction::Clear).await
 }
 
 async fn change_repository_monitoring(
     pool: &PgPool,
+    config: &ViewerConfig,
     body: &[u8],
     action: MonitoringAction,
 ) -> Result<StatusCode, StatusCode> {
     let request = MonitoringRequest::parse(body, action).map_err(|_| StatusCode::BAD_REQUEST)?;
-    let known = request.store(pool).await.map_err(|error| {
-        tracing::error!(%error, "cannot change repository monitoring");
-        StatusCode::INTERNAL_SERVER_ERROR
-    })?;
-    if known {
-        Ok(StatusCode::NO_CONTENT)
-    } else {
-        Err(StatusCode::NOT_FOUND)
+    let outcome = request
+        .store(pool, config.access_max_age)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "cannot change repository monitoring");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
+    match outcome {
+        MonitoringOutcome::Stored => Ok(StatusCode::NO_CONTENT),
+        MonitoringOutcome::UnknownRepository => Err(StatusCode::NOT_FOUND),
+        MonitoringOutcome::NotAdministrator => Err(StatusCode::FORBIDDEN),
     }
 }
 

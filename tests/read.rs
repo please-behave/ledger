@@ -2169,10 +2169,24 @@ async fn write_monitoring(address: SocketAddr, path: &'static str, request: Valu
         .unwrap()
 }
 
+async fn grant_administrator(pool: &PgPool, repository: &str, user: i64) {
+    sqlx::query(
+        "insert into repository_access_users
+             (platform, host, owner, name, user_id, permission, administrator)
+         select platform, host, owner, name, $2, 'admin', true
+         from repository_inventory where repository = $1",
+    )
+    .bind(repository)
+    .bind(user)
+    .execute(pool)
+    .await
+    .expect("grant administrator access");
+}
+
 fn monitoring_actor(repository: &str) -> Value {
     json!({
         "sender": "cockpit", "repository": repository,
-        "actor": "github:123", "actor_name": "A. Viewer"
+        "actor": "123", "actor_name": "A. Viewer"
     })
 }
 
@@ -2663,6 +2677,8 @@ async fn repository_monitoring_round_trips_through_the_overview() {
     let now = database_now(&pool).await;
     let repository = "github.com/owner/profile";
     sync_at(address, "owner/*", now, &[("profile", false)], &[]).await;
+    grant_administrator(&pool, repository, 123).await;
+    grant_administrator(&pool, repository, 456).await;
 
     let response = overview(address).await;
     let entry = overview_entry(&response, repository);
@@ -2697,7 +2713,7 @@ async fn repository_monitoring_round_trips_through_the_overview() {
 
     setting["mode"] = json!("ignored");
     setting["note"] = json!("Profile README only");
-    setting["actor"] = json!("github:456");
+    setting["actor"] = json!("456");
     setting["actor_name"] = json!("B. Viewer");
     assert_eq!(
         write_monitoring(address, SET_MONITORING, setting.clone()).await,
@@ -2746,15 +2762,12 @@ async fn repository_monitoring_validates_the_request_and_exact_repository_key() 
         404
     );
 
-    // An attestation establishes a known key even before it carries a commit.
+    // An attestation establishes a known key even before it carries a commit,
+    // but without stored access nobody administers it.
     ingest(address, pre_commit_report(repository)).await;
     assert_eq!(
         write_monitoring(address, SET_MONITORING, setting.clone()).await,
-        204
-    );
-    assert_eq!(
-        overview(address).await["repositories"],
-        serde_json::json!([])
+        403
     );
     ingest(address, envelope(repository, &["check"], COMMIT, &[])).await;
     sync_at(
@@ -2765,6 +2778,11 @@ async fn repository_monitoring_validates_the_request_and_exact_repository_key() 
         &[],
     )
     .await;
+    grant_administrator(&pool, repository, 123).await;
+    assert_eq!(
+        write_monitoring(address, SET_MONITORING, setting.clone()).await,
+        204
+    );
     let response = overview(address).await;
     let entry = overview_entry(&response, repository);
     assert_eq!(entry["monitoring"], "ignored");
@@ -2781,6 +2799,9 @@ async fn repository_monitoring_validates_the_request_and_exact_repository_key() 
         ("note", json!("x".repeat(1001))),
         ("note", json!("contains\u{0}null")),
         ("actor", json!("")),
+        ("actor", json!("github:123")),
+        ("actor", json!("0123")),
+        ("actor", json!("9223372036854775808")),
         ("sender", json!("github-collector")),
     ] {
         let mut request = setting.clone();

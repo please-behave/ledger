@@ -15,7 +15,8 @@ description: >-
   viewer, but their usage must count only visible repositories: the usage
   state of a Rule Set or rule and the repositories listed as binding a Rule
   Set. A Rule Set used only in repositories the viewer cannot see must read as
-  unused.
+  unused. The monitoring setting of a repository is read with the repository
+  and follows its visibility.
 rationale: >-
   Each viewer sees what they can see at the platform and nothing a guessed
   identifier, filter or cursor could reveal beyond it.
