@@ -183,9 +183,11 @@ pub(crate) async fn read(
     pool: &PgPool,
     config: &OverviewConfig,
     include_archived: bool,
+    visible: &[String],
 ) -> Result<RepositoryOverview, sqlx::Error> {
     let rows: Vec<OverviewRow> = sqlx::query_as(include_str!("repository_overview.sql"))
         .bind(include_archived)
+        .bind(visible)
         .fetch_all(pool)
         .await?;
     // The statement returns its metadata even when there are no repositories.

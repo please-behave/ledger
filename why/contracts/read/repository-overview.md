@@ -6,17 +6,20 @@ is in [api.yaml](api.yaml) and the
 [response schema](repository-overview.schema.json) defines the shape.
 Entries are ordered by ascending repository identity, then platform.
 
-Each non-archived inventory row contributes an entry with its `repository`
-key (`host/owner/name`), `platform` and `managed: true`. This includes
-retained inventory rows for repositories marked gone. A repository key
-absent from inventory and reported in an attestation with a commit contributes
-one entry with `managed: false` and `platform: null`. An archived
-inventory row contributes an entry only when the optional boolean query
-parameter `include_archived` is `true`. It defaults to `false`. A malformed
-value returns `400`. Each entry includes `archived`, which is `true` for
-archived inventory rows and `false` for all other entries. An archived
-inventory row always prevents an unmanaged entry for its key
-(why:DEC-0025, why:DEC-0033). Reports join on the repository key as stored.
+Each non-archived inventory row the viewer can see contributes an entry
+with its `repository` key (`host/owner/name`), `platform` and
+`managed: true`. This includes retained inventory rows for repositories
+marked gone. A repository absent from inventory has no stored access, so it
+is not visible and contributes no entry. An archived inventory row
+contributes an entry only when the optional boolean query parameter
+`include_archived` is `true`. It defaults to `false`. A malformed value
+returns `400`. Each entry includes `archived`, which is `true` for archived
+inventory rows and `false` for all other entries (why:DEC-0025,
+why:DEC-0033). Reports join on the repository key as stored.
+
+Only [visible repositories](viewer-access.md#visibility) contribute entries.
+The heartbeat summary and every count a consumer derives from the entries
+cover only them. A viewer who sees no repository receives an empty list.
 
 ## Monitoring
 
@@ -33,8 +36,7 @@ the setting through the [internal write contract](../ingest/repository-monitorin
 Each entry's `heartbeat_completed_at` is the completion time of the
 latest heartbeat covering its platform, host and owner-wide or exact
 repository scope. The field is `null` when no heartbeat covers the entry.
-An unmanaged entry has no qualified scope. An unrelated heartbeat cannot
-refresh a repository's status.
+An unrelated heartbeat cannot refresh a repository's status.
 
 The top-level `heartbeat.completed_at` is the oldest non-null covering
 completion time among the non-archived entries, or `null` when none exists.

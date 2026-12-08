@@ -12,7 +12,10 @@ use crate::rule_set_registration::{RuleSetRequest, SetOutcome};
 use crate::target_registration::{TargetOutcome, TargetRequest};
 use crate::viewer_access;
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, MatchedPath, Path, Query, RawQuery, Request, State};
+use axum::extract::{
+    DefaultBodyLimit, FromRequestParts, MatchedPath, Path, Query, RawQuery, Request, State,
+};
+use axum::http::request::Parts;
 use axum::http::{Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::Response;
@@ -57,10 +60,7 @@ pub fn router_with_config(pool: PgPool, config: OverviewConfig, viewer: ViewerCo
         .route("/v1/deployments", get(deployments))
         .route("/v1/rules", get(rules))
         .route("/v1/rules/detail", get(rule_detail))
-        .route(
-            "/v1/viewer/access",
-            get(viewer_access).layer(Extension(viewer)),
-        )
+        .route("/v1/viewer/access", get(viewer_access))
         .route("/v1/rule-sets", get(rule_sets))
         .route("/v1/rule-sets/detail", get(rule_set_detail))
         .route("/v1/rule-sets/compliance", get(rule_set_compliance))
@@ -68,6 +68,7 @@ pub fn router_with_config(pool: PgPool, config: OverviewConfig, viewer: ViewerCo
             "/v1/repositories/completed-rule-sets",
             get(completed_rule_sets),
         )
+        .route_layer(Extension(viewer))
         .route_layer(middleware::from_fn(require_viewer))
         .route_layer(middleware::from_fn(log_read_request))
         .route("/healthz", get(healthz))
@@ -132,6 +133,32 @@ async fn require_viewer(mut request: Request, next: Next) -> Result<Response, St
         .extensions_mut()
         .insert(viewer.ok_or(StatusCode::BAD_REQUEST)?);
     Ok(next.run(request).await)
+}
+
+/// The repositories the viewer of the request may read.
+struct Visible(Vec<String>);
+
+impl Visible {
+    fn contains(&self, repository: &str) -> bool {
+        self.0.iter().any(|visible| visible == repository)
+    }
+}
+
+impl FromRequestParts<PgPool> for Visible {
+    type Rejection = StatusCode;
+
+    async fn from_request_parts(parts: &mut Parts, pool: &PgPool) -> Result<Self, Self::Rejection> {
+        let (Some(Viewer(viewer)), Some(config)) = (
+            parts.extensions.get::<Viewer>().copied(),
+            parts.extensions.get::<ViewerConfig>(),
+        ) else {
+            return Err(StatusCode::INTERNAL_SERVER_ERROR);
+        };
+        viewer_access::visible_repositories(pool, viewer, config.access_max_age)
+            .await
+            .map(Self)
+            .map_err(|error| read_failure(&error))
+    }
 }
 
 async fn log_read_request(path: MatchedPath, request: Request, next: Next) -> Response {
@@ -473,9 +500,10 @@ struct OverviewQuery {
 async fn repository_overview(
     State(pool): State<PgPool>,
     Extension(config): Extension<OverviewConfig>,
+    visible: Visible,
     Query(query): Query<OverviewQuery>,
 ) -> Result<Json<RepositoryOverview>, StatusCode> {
-    repository_overview::read(&pool, &config, query.include_archived)
+    repository_overview::read(&pool, &config, query.include_archived, &visible.0)
         .await
         .map(Json)
         .map_err(|error| read_failure(&error))
@@ -501,6 +529,7 @@ struct CommitQuery {
 
 async fn commit_detail(
     State(pool): State<PgPool>,
+    visible: Visible,
     Query(query): Query<CommitQuery>,
 ) -> Result<Json<Vec<database::CommitAttestation>>, StatusCode> {
     if query.repository.is_empty()
@@ -508,6 +537,9 @@ async fn commit_detail(
         || !valid_commit(&query.commit)
     {
         return Err(StatusCode::BAD_REQUEST);
+    }
+    if !visible.contains(&query.repository) {
+        return Ok(Json(Vec::new()));
     }
     database::commit_attestations(&pool, &query.repository, &query.commit)
         .await
@@ -517,14 +549,19 @@ async fn commit_detail(
 
 async fn commit_evidence(
     State(pool): State<PgPool>,
+    visible: Visible,
     Query(query): Query<CommitQuery>,
 ) -> Result<Json<Value>, StatusCode> {
     if query.repository.contains('\0') || !valid_commit(&query.commit) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let evidence = database::commit_evidence(&pool, &query.repository, &query.commit)
-        .await
-        .map_err(|error| read_failure(&error))?;
+    let evidence = if visible.contains(&query.repository) {
+        database::commit_evidence(&pool, &query.repository, &query.commit)
+            .await
+            .map_err(|error| read_failure(&error))?
+    } else {
+        None
+    };
     Ok(Json(json!({ "evidence": evidence })))
 }
 
@@ -593,22 +630,37 @@ impl ReleasePage {
 
 async fn release_history(
     State(pool): State<PgPool>,
+    visible: Visible,
     RawQuery(query): RawQuery,
 ) -> Result<Json<Vec<database::ReleaseSummary>>, StatusCode> {
-    release_list(&pool, query.as_deref(), database::ReleaseList::History).await
+    release_list(
+        &pool,
+        query.as_deref(),
+        database::ReleaseList::History,
+        &visible,
+    )
+    .await
 }
 
 async fn latest_releases(
     State(pool): State<PgPool>,
+    visible: Visible,
     RawQuery(query): RawQuery,
 ) -> Result<Json<Vec<database::ReleaseSummary>>, StatusCode> {
-    release_list(&pool, query.as_deref(), database::ReleaseList::Latest).await
+    release_list(
+        &pool,
+        query.as_deref(),
+        database::ReleaseList::Latest,
+        &visible,
+    )
+    .await
 }
 
 async fn release_list(
     pool: &PgPool,
     query: Option<&str>,
     list: database::ReleaseList,
+    visible: &Visible,
 ) -> Result<Json<Vec<database::ReleaseSummary>>, StatusCode> {
     let page = ReleasePage::parse(query, list).ok_or(StatusCode::BAD_REQUEST)?;
     let cursor = page
@@ -629,7 +681,8 @@ async fn release_list(
     {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let result = database::release_page(pool, list, before, page.limit, &page.filters).await;
+    let result =
+        database::release_page(pool, list, before, page.limit, &page.filters, &visible.0).await;
     if let Err(sqlx::Error::Database(error)) = &result
         && !page.filters.evidence.is_empty()
         && error.code().as_deref() == Some("57014")
@@ -641,10 +694,11 @@ async fn release_list(
 
 async fn release_detail(
     State(pool): State<PgPool>,
+    visible: Visible,
     Query(key): Query<ReleaseKey>,
 ) -> Result<Json<database::ReleaseDetail>, StatusCode> {
     let (repository, version) = key.parts()?;
-    database::release_detail(&pool, repository, version)
+    database::release_detail(&pool, repository, version, &visible.0)
         .await
         .map_err(|error| read_failure(&error))?
         .map(Json)
@@ -661,6 +715,7 @@ struct DeploymentPage {
 
 async fn deployments(
     State(pool): State<PgPool>,
+    visible: Visible,
     Query(page): Query<DeploymentPage>,
 ) -> Result<Json<Vec<database::DeploymentSummary>>, StatusCode> {
     let repository = page.repository.as_deref();
@@ -670,7 +725,9 @@ async fn deployments(
         return Err(StatusCode::BAD_REQUEST);
     }
     let limit = page_limit(page.limit)?;
-    paged_response(database::deployment_page(&pool, repository, page.before, limit).await)
+    paged_response(
+        database::deployment_page(&pool, repository, page.before, limit, &visible.0).await,
+    )
 }
 
 fn read_failure(error: &sqlx::Error) -> StatusCode {
@@ -810,8 +867,9 @@ async fn rule_set_compliance(
 
 async fn completed_rule_sets(
     State(pool): State<PgPool>,
+    visible: Visible,
 ) -> Result<Json<Vec<database::CompletedRuleSets>>, StatusCode> {
-    database::completed_rule_sets(&pool)
+    database::completed_rule_sets(&pool, &visible.0)
         .await
         .map(Json)
         .map_err(|error| read_failure(&error))

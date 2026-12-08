@@ -30,7 +30,7 @@ The ledger accepts attestations with `POST /v1/attestations` and serves them wit
 Trusted collectors send repository inventory, optional per-repository user access, default-branch head observations and sync heartbeats through the ledger's [internal platform sync endpoint](why/contracts/ingest/platform-sync.md).
 The ledger appends a head only when it differs from the nearest stored earlier observation for that repository and branch, or when no earlier observation exists. Exact retries leave the original observation intact.
 
-Every read names its viewer in the `X-Viewer-Id` header and is rejected with `400` without it. `GET /v1/viewer/access` reports whether the viewer may sign in. See the [viewer access contract](why/contracts/read/viewer-access.md).
+Every read names its viewer in the `X-Viewer-Id` header and is rejected with `400` without it. `GET /v1/viewer/access` reports whether the viewer may sign in. See the [viewer access contract](why/contracts/read/viewer-access.md), which also defines the repositories a viewer can see: repository-based reads cover only those.
 
 `GET /v1/repositories/overview` serves repository status, monitoring settings, the collector heartbeat and the latest check, release and deployment in one read. See the [repository overview contract](why/contracts/read/repository-overview.md).
 

@@ -6,7 +6,7 @@ parameters. URL-encode the stored repository identity and supply the full
 
 | Status | Meaning |
 | --- | --- |
-| `200` | An array of up to 100 matching attestations. An unknown repository or commit returns an empty array. |
+| `200` | An array of up to 100 matching attestations. An unknown repository or commit, or a repository the viewer cannot see ([visibility](viewer-access.md#visibility)), returns an empty array. |
 | `400` | A parameter is missing, repeated or unknown, the repository is empty or contains a NUL character, or the commit ID is malformed. |
 
 An attestation matches if its reported `commit` or its resolved `linked_commit`

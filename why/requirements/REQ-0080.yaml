@@ -1,0 +1,17 @@
+id: REQ-0080
+name: Scope Repository-Based Reads to the Viewer
+area: access
+description: >-
+  Every repository-based read of the Read API must cover only the
+  repositories the viewer can see: those whose stored access, not older than
+  the stated maximum age, lists the viewer or covers only administrators, as
+  for a public repository. Lists, counts, status groups and paging must cover
+  only those repositories. A read that names a repository the viewer cannot
+  see, by filter, cursor or identifier, must answer as for a repository the
+  ledger does not know, so that the viewer cannot tell the two apart. A
+  repository without current stored access must not be visible to anyone.
+rationale: >-
+  Each viewer sees what they can see at the platform and nothing a guessed
+  identifier, filter or cursor could reveal beyond it.
+decisions:
+  - why:DEC-0036

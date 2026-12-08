@@ -6,7 +6,7 @@ scope:
   - >-
     Validates and stores complete platform syncs atomically, keeping the inventory, heartbeats, distinct default-branch heads and the access of each repository.
   - >-
-    Reads one overview entry per inventory repository and per unmanaged attestation repository.
+    Reads one overview entry per visible inventory repository.
   - >-
     Stores current repository monitoring settings and reads them alongside inventory and evidence.
   - >-
@@ -44,3 +44,4 @@ requirements:
   - REQ-0072
   - REQ-0077
   - REQ-0079
+  - REQ-0080

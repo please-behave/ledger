@@ -7,7 +7,9 @@ applies the [release filters](releases.md#filters), ordering and paging.
 A repository may be selected by one or more exact `repository` values
 using the shared repeatable filter form. A repository whose newest release
 does not match is omitted even if an older release matches.
-The cursor may identify a release that has since been superseded.
+The cursor may identify a release that has since been superseded. Only
+repositories the viewer can see ([visibility](viewer-access.md#visibility))
+are selected, and a cursor naming another repository is rejected as unknown.
 
 The compatibility version is in [api.yaml](api.yaml). The
 [response schema](releases.schema.json) defines the list entries and cursor.

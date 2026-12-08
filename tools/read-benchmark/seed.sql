@@ -17,6 +17,10 @@ select 'github', 'github.com', 'benchmark', name, 'benchmark', 'main', false, fa
        epoch - interval '1 year', epoch, epoch - interval '1 day'
 from fixture_repositories cross join fixture;
 
+insert into repository_access (platform, host, owner, name, coverage, read_at)
+select 'github', 'github.com', 'benchmark', name, 'administrators', now()
+from fixture_repositories;
+
 insert into collector_heartbeats (sender, platform, host, scope, completed_at)
 select 'benchmark', 'github', 'github.com', 'benchmark/*', epoch from fixture;
 

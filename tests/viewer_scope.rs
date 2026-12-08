@@ -1,0 +1,425 @@
+mod support {
+    pub mod envelope;
+    pub mod http_get_as;
+    pub mod http_post;
+    pub mod http_response;
+    pub mod migrated;
+    pub mod postgres;
+}
+
+use ledger::http;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use std::net::SocketAddr;
+use support::envelope::attestation_envelope as envelope;
+use support::http_get_as::get_as;
+use support::http_post::post;
+use support::migrated::migrated_pool;
+use support::postgres::postgres;
+use tokio::net::TcpListener;
+
+const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+const SET_SOURCE: &str = "github.com/example/sets";
+const OPEN: &str = "github.com/owner/open";
+const SHARED: &str = "github.com/owner/shared";
+const HIDDEN: &str = "github.com/owner/hidden";
+const STALE: &str = "github.com/owner/stale";
+const UNKNOWN: &str = "github.com/owner/unlisted";
+const REPOSITORIES: [&str; 4] = [OPEN, SHARED, HIDDEN, STALE];
+
+// The member of the shared repository, the administrator of the hidden one and a viewer the
+// ledger holds no access data for.
+const MEMBER: i64 = 7;
+const OWNER: i64 = 8;
+const FOREIGN: i64 = 9;
+
+async fn start_service(pool: PgPool) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let address = listener.local_addr().expect("address");
+    tokio::spawn(http::run(listener, pool));
+    address
+}
+
+async fn read_as(address: SocketAddr, viewer: i64, path: String) -> (u16, Value) {
+    let (status, body) = tokio::task::spawn_blocking(move || {
+        get_as(address, &path, &[("X-Viewer-Id", &viewer.to_string())])
+    })
+    .await
+    .expect("the request finishes");
+    (status, serde_json::from_str(&body).unwrap_or(Value::Null))
+}
+
+async fn post_ok(address: SocketAddr, path: &'static str, body: Value, status: u16) {
+    let (actual, receipt) =
+        tokio::task::spawn_blocking(move || post(address, path, &body.to_string()))
+            .await
+            .expect("the request finishes");
+    assert_eq!(actual, status, "{receipt}");
+}
+
+fn encoded(value: &str) -> String {
+    value
+        .bytes()
+        .map(|byte| match byte {
+            b'0'..=b'9' | b'a'..=b'z' | b'A'..=b'Z' | b'-' | b'.' | b'_' => {
+                char::from(byte).to_string()
+            }
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
+}
+
+fn access(coverage: &str, read_at: chrono::DateTime<chrono::Utc>, users: &[i64]) -> Value {
+    let users: Vec<Value> = users
+        .iter()
+        .map(|id| json!({ "id": id, "permission": "admin", "administrator": true }))
+        .collect();
+    json!({ "coverage": coverage, "read_at": read_at, "users": users })
+}
+
+async fn seed(address: SocketAddr) {
+    let now = chrono::Utc::now();
+    let stale = now - chrono::TimeDelta::days(3);
+    let inventory: Vec<Value> = [
+        ("open", access("administrators", now, &[OWNER])),
+        ("shared", access("all", now, &[MEMBER, OWNER])),
+        ("hidden", access("all", now, &[OWNER])),
+        ("stale", access("all", stale, &[MEMBER])),
+    ]
+    .into_iter()
+    .map(|(name, access)| {
+        json!({
+            "name": name, "default_branch": "main", "archived": false, "fork": false,
+            "last_activity_at": null, "access": access
+        })
+    })
+    .collect();
+    post_ok(
+        address,
+        "/v1/facts/platform-syncs",
+        json!({
+            "sender": "github-collector", "platform": "github", "host": "github.com",
+            "scope": "owner/*", "completed_at": now, "inventory": inventory, "heads": []
+        }),
+        204,
+    )
+    .await;
+    post_ok(
+        address,
+        "/v1/target-registrations",
+        json!({"sender": "ci", "targets": [{"name": "production"}]}),
+        200,
+    )
+    .await;
+}
+
+fn rule() -> Value {
+    json!({
+        "source": "github.com/example/rules", "path": ".please/checks", "id": "member",
+        "version": "1.0", "kind": "check"
+    })
+}
+
+async fn register_set(address: SocketAddr) {
+    let (status, receipt) = tokio::task::spawn_blocking(move || {
+        post(
+            address,
+            "/v1/rule-registrations",
+            &json!({"sender": "ci", "commit": COMMIT, "rules": [rule()]}).to_string(),
+        )
+    })
+    .await
+    .expect("the request finishes");
+    assert_eq!(status, 200, "{receipt}");
+    let receipt: Value = serde_json::from_str(&receipt).expect("a JSON receipt");
+    post_ok(
+        address,
+        "/v1/rule-set-registrations",
+        json!({"sender": "ci", "commit": COMMIT, "sets": [{
+            "source": SET_SOURCE, "path": ".", "id": "baseline", "version": "1.0",
+            "members": [{
+                "source": rule()["source"], "path": rule()["path"], "id": "member",
+                "version": "1.0", "digest": receipt["outcomes"][0]["digest"], "enabled": true
+            }]
+        }]}),
+        200,
+    )
+    .await;
+}
+
+async fn facts(address: SocketAddr, repository: &str) {
+    let mut report = envelope(repository, &["check"], COMMIT, &["PASS"]);
+    report["attestation"]["rule_sets"] = json!([{
+        "source": SET_SOURCE, "path": ".", "id": "baseline", "version": "1.0",
+        "execution_points": ["check"]
+    }]);
+    report["attestation"]["results"][0]["rule"] = json!({
+        "source": rule()["source"], "path": rule()["path"], "id": "member"
+    });
+    post_ok(address, "/v1/attestations", report, 201).await;
+    post_ok(
+        address,
+        "/v1/facts/releases",
+        json!({
+            "repository": repository, "version": "v1", "commit": COMMIT,
+            "sender": "release-ci", "auth_method": "api_key"
+        }),
+        201,
+    )
+    .await;
+    post_ok(
+        address,
+        "/v1/facts/deployments",
+        json!({
+            "target": "production", "repository": repository, "version": "v1",
+            "sender": "ci", "auth_method": "api_key"
+        }),
+        201,
+    )
+    .await;
+}
+
+async fn scoped_service() -> (SocketAddr, impl Sized) {
+    let postgres = postgres().await;
+    let address = start_service(migrated_pool(&postgres).await).await;
+    seed(address).await;
+    register_set(address).await;
+    for repository in REPOSITORIES.into_iter().chain([UNKNOWN]) {
+        facts(address, repository).await;
+    }
+    (address, postgres)
+}
+
+fn repositories(entries: &Value) -> Vec<&str> {
+    let mut names: Vec<&str> = entries
+        .as_array()
+        .expect("an array")
+        .iter()
+        .map(|entry| entry["repository"].as_str().expect("a repository"))
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+async fn paged(address: SocketAddr, viewer: i64, path: &str) -> Vec<Value> {
+    let mut all = Vec::new();
+    let mut next = format!("{path}?limit=1");
+    loop {
+        let (status, page) = read_as(address, viewer, next.clone()).await;
+        assert_eq!(status, 200, "{next}");
+        let page = page.as_array().expect("an array").clone();
+        let Some(last) = page.last() else {
+            return all;
+        };
+        next = if path.contains("deployments") {
+            format!("{path}?limit=1&before={}", last["id"].as_str().unwrap())
+        } else {
+            let cursor = json!({"repository": last["repository"], "version": last["version"]});
+            format!("{path}?limit=1&before={}", encoded(&cursor.to_string()))
+        };
+        all.extend(page);
+    }
+}
+
+// @verifies REQ-0080: the repository overview covers only repositories the viewer can see.
+#[tokio::test(flavor = "multi_thread")]
+async fn overview_lists_only_visible_repositories() {
+    let (address, _postgres) = scoped_service().await;
+    for (viewer, expected) in [
+        (FOREIGN, vec![OPEN]),
+        (MEMBER, vec![OPEN, SHARED]),
+        (OWNER, vec![HIDDEN, OPEN, SHARED]),
+    ] {
+        let (status, overview) = read_as(address, viewer, "/v1/repositories/overview".into()).await;
+        assert_eq!(status, 200);
+        assert_eq!(
+            repositories(&overview["repositories"]),
+            expected,
+            "viewer {viewer}"
+        );
+    }
+}
+
+// @verifies REQ-0080: completed Rule Sets cover only repositories the viewer can see.
+#[tokio::test(flavor = "multi_thread")]
+async fn completed_rule_sets_cover_only_visible_repositories() {
+    let (address, _postgres) = scoped_service().await;
+    for (viewer, expected) in [
+        (FOREIGN, vec![OPEN]),
+        (MEMBER, vec![OPEN, SHARED]),
+        (OWNER, vec![HIDDEN, OPEN, SHARED]),
+    ] {
+        let (status, sets) = read_as(
+            address,
+            viewer,
+            "/v1/repositories/completed-rule-sets".into(),
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(repositories(&sets), expected, "viewer {viewer}");
+    }
+}
+
+// @verifies REQ-0080: release lists, their paging and their filters cover only visible
+// repositories, and a repository the viewer cannot see reads as one without releases.
+#[tokio::test(flavor = "multi_thread")]
+async fn release_lists_cover_only_visible_repositories() {
+    let (address, _postgres) = scoped_service().await;
+    for (viewer, expected) in [
+        (FOREIGN, vec![OPEN]),
+        (MEMBER, vec![OPEN, SHARED]),
+        (OWNER, vec![HIDDEN, OPEN, SHARED]),
+    ] {
+        let (status, latest) = read_as(address, viewer, "/v1/releases/latest".into()).await;
+        assert_eq!(status, 200);
+        assert_eq!(repositories(&latest), expected, "viewer {viewer}");
+        let pages = paged(address, viewer, "/v1/releases/latest").await;
+        assert_eq!(repositories(&json!(pages)), expected, "viewer {viewer}");
+    }
+    for repository in [HIDDEN, SHARED, STALE, UNKNOWN] {
+        let named = format!("repository={}", encoded(repository));
+        let (status, history) = read_as(address, FOREIGN, format!("/v1/releases?{named}")).await;
+        assert_eq!((status, history), (200, json!([])), "{repository}");
+        let (status, latest) =
+            read_as(address, FOREIGN, format!("/v1/releases/latest?{named}")).await;
+        assert_eq!((status, latest), (200, json!([])), "{repository}");
+    }
+    let (status, history) = read_as(
+        address,
+        FOREIGN,
+        format!("/v1/releases?repository={}", encoded(OPEN)),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(repositories(&history), [OPEN]);
+}
+
+// @verifies REQ-0080: a cursor naming a repository the viewer cannot see is rejected like an
+// unknown one.
+#[tokio::test(flavor = "multi_thread")]
+async fn release_cursors_of_invisible_repositories_are_rejected() {
+    let (address, _postgres) = scoped_service().await;
+    for repository in [HIDDEN, UNKNOWN] {
+        let cursor = json!({"repository": repository, "version": "v1"}).to_string();
+        let (status, _) = read_as(
+            address,
+            FOREIGN,
+            format!("/v1/releases/latest?before={}", encoded(&cursor)),
+        )
+        .await;
+        assert_eq!(status, 400, "{repository}");
+    }
+}
+
+// @verifies REQ-0080: release detail answers not found for an invisible repository, as for a
+// missing one, including guessed identifiers.
+#[tokio::test(flavor = "multi_thread")]
+async fn release_detail_hides_invisible_repositories() {
+    let (address, _postgres) = scoped_service().await;
+    let detail = |repository: &str| {
+        format!(
+            "/v1/releases/detail?repository={}&version=v1",
+            encoded(repository)
+        )
+    };
+    let (status, release) = read_as(address, FOREIGN, detail(OPEN)).await;
+    assert_eq!(status, 200);
+    assert_eq!(release["repository"], OPEN);
+    let missing = read_as(address, FOREIGN, detail("github.com/owner/none")).await;
+    assert_eq!(missing.0, 404);
+    for repository in [HIDDEN, SHARED, STALE, UNKNOWN] {
+        assert_eq!(
+            read_as(address, FOREIGN, detail(repository)).await,
+            missing,
+            "{repository}"
+        );
+    }
+    assert_eq!(read_as(address, MEMBER, detail(SHARED)).await.0, 200);
+    assert_eq!(read_as(address, MEMBER, detail(HIDDEN)).await, missing);
+    assert_eq!(read_as(address, MEMBER, detail(STALE)).await, missing);
+    assert_eq!(read_as(address, OWNER, detail(HIDDEN)).await.0, 200);
+}
+
+// @verifies REQ-0080: deployments, their paging and their filter cover only visible repositories.
+#[tokio::test(flavor = "multi_thread")]
+async fn deployments_cover_only_visible_repositories() {
+    let (address, _postgres) = scoped_service().await;
+    for (viewer, expected) in [
+        (FOREIGN, vec![OPEN]),
+        (MEMBER, vec![OPEN, SHARED]),
+        (OWNER, vec![HIDDEN, OPEN, SHARED]),
+    ] {
+        let (status, list) = read_as(address, viewer, "/v1/deployments".into()).await;
+        assert_eq!(status, 200);
+        assert_eq!(repositories(&list), expected, "viewer {viewer}");
+        let pages = paged(address, viewer, "/v1/deployments").await;
+        assert_eq!(repositories(&json!(pages)), expected, "viewer {viewer}");
+    }
+    for repository in [HIDDEN, STALE, UNKNOWN] {
+        let (status, list) = read_as(
+            address,
+            FOREIGN,
+            format!("/v1/deployments?repository={}", encoded(repository)),
+        )
+        .await;
+        assert_eq!((status, list), (200, json!([])), "{repository}");
+    }
+
+    let (_, all) = read_as(address, OWNER, "/v1/deployments".into()).await;
+    let hidden_id = all
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["repository"] == HIDDEN)
+        .expect("a deployment of the hidden repository")["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for query in [
+        format!("before={hidden_id}"),
+        format!("repository={}&before={hidden_id}", encoded(HIDDEN)),
+    ] {
+        let (status, _) = read_as(address, FOREIGN, format!("/v1/deployments?{query}")).await;
+        assert_eq!(status, 400, "{query}");
+    }
+}
+
+// @verifies REQ-0080: commit detail and commit evidence of an invisible repository read as
+// those of an unknown one.
+#[tokio::test(flavor = "multi_thread")]
+async fn commit_reads_hide_invisible_repositories() {
+    let (address, _postgres) = scoped_service().await;
+    let query = |repository: &str| format!("repository={}&commit={COMMIT}", encoded(repository));
+    let detail = |repository: &str| format!("/v1/commits/detail?{}", query(repository));
+    let evidence =
+        |repository: &str| format!("/v1/repositories/commit-evidence?{}", query(repository));
+    let (status, visible) = read_as(address, FOREIGN, detail(OPEN)).await;
+    assert_eq!((status, visible.as_array().map(Vec::len)), (200, Some(1)));
+    let (status, visible) = read_as(address, FOREIGN, evidence(OPEN)).await;
+    assert_eq!(status, 200);
+    assert!(visible["evidence"].is_object());
+    for repository in [HIDDEN, SHARED, STALE, UNKNOWN] {
+        assert_eq!(
+            read_as(address, FOREIGN, detail(repository)).await,
+            (200, json!([])),
+            "{repository}"
+        );
+        assert_eq!(
+            read_as(address, FOREIGN, evidence(repository)).await,
+            (200, json!({"evidence": null})),
+            "{repository}"
+        );
+    }
+    assert_eq!(
+        read_as(address, MEMBER, detail(SHARED))
+            .await
+            .1
+            .as_array()
+            .map(Vec::len),
+        Some(1)
+    );
+    assert_eq!(
+        read_as(address, MEMBER, evidence(HIDDEN)).await,
+        (200, json!({"evidence": null}))
+    );
+}

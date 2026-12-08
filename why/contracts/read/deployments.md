@@ -33,6 +33,11 @@ and present deployments and evidence as reported by their senders.
 | `limit` | Page size from 1 to 200. Defaults to 100. |
 | `before` | Exclusive cursor. Pass the last entry's decimal event ID, keeping the same repository filter. The cursor event must exist in scope and may have been superseded. |
 
+Only events of repositories the viewer can see
+([visibility](viewer-access.md#visibility)) are in scope, so a `repository`
+filter naming another one matches nothing and a cursor naming its event is
+rejected.
+
 The response is `200` with an empty array when nothing matches or the page
 is exhausted. It is `400` for an invalid, unknown or repeated parameter, or
 if the cursor does not identify an event in scope. Each page reflects the

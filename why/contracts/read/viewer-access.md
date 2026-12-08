@@ -13,3 +13,9 @@ Every read of this API, including this one, names its viewer in the request head
 A viewer may sign in when stored repository access lists them as a collaborator of a repository whose access covers all collaborators, or as an administrator of any repository, including a public one whose access covers only administrators. Access counts only while its read time is not older than the maximum age, which the ledger configures (`LEDGER_VIEWER_ACCESS_MAX_AGE_SECONDS`, default 24 hours), and only for a repository that is not marked gone. A viewer the ledger holds no such access for, or whose access is all stale, is not eligible: the answer is `200` with `false`, never an error.
 
 The read changes nothing.
+
+## Visibility
+
+Every read of a repository, whether it lists repositories or names one, covers only the repositories the viewer can see (why:DEC-0036). A viewer can see a repository when stored access that is not older than the maximum age either lists them or covers only administrators, which marks a public repository that every viewer sees. A repository without such access is visible to no viewer, so a viewer the ledger holds no access data for sees only public repositories.
+
+A repository the viewer cannot see is treated as one the ledger does not know. Lists omit it from their entries, counts, status groups and pages, a filter or cursor that names it matches nothing or is rejected as an unknown cursor, and a detail read answers as for a missing repository, without a status that tells the two apart. Reads of attestations, rules and Rule Sets are not scoped by this section.

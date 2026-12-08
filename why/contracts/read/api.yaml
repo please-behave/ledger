@@ -104,6 +104,7 @@ contracts:
       - REQ-0041
       - REQ-0063
       - REQ-0078
+      - REQ-0080
   - id: CON-0016
     name: Commit Evidence
     document: commit-evidence.md
@@ -113,6 +114,7 @@ contracts:
       - REQ-0046
       - REQ-0063
       - REQ-0078
+      - REQ-0080
   - id: CON-0017
     name: Latest Releases
     document: latest-releases.md
@@ -123,6 +125,7 @@ contracts:
       - REQ-0063
       - REQ-0073
       - REQ-0078
+      - REQ-0080
   - id: CON-0018
     name: Release History
     document: releases.md
@@ -133,6 +136,7 @@ contracts:
       - REQ-0063
       - REQ-0073
       - REQ-0078
+      - REQ-0080
   - id: CON-0019
     name: Release Detail
     document: release.md
@@ -141,6 +145,7 @@ contracts:
       - REQ-0048
       - REQ-0063
       - REQ-0078
+      - REQ-0080
   - id: CON-0022
     name: Current Deployments
     document: deployments.md
@@ -152,6 +157,7 @@ contracts:
       - REQ-0055
       - REQ-0063
       - REQ-0078
+      - REQ-0080
   - id: CON-0024
     name: Repository Overview
     document: repository-overview.md
@@ -163,6 +169,7 @@ contracts:
       - REQ-0063
       - REQ-0072
       - REQ-0078
+      - REQ-0080
   - id: CON-0026
     name: Commit Detail
     document: commit-detail.md
@@ -174,6 +181,7 @@ contracts:
       - REQ-0067
       - REQ-0069
       - REQ-0078
+      - REQ-0080
   - id: CON-0028
     name: Viewer Access
     document: viewer-access.md
@@ -181,3 +189,4 @@ contracts:
     requirements:
       - REQ-0078
       - REQ-0079
+      - REQ-0080

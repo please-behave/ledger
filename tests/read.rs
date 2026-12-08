@@ -32,6 +32,39 @@ async fn start_service(pool: PgPool) -> SocketAddr {
     address
 }
 
+// Reads show only repositories whose stored access is fresh. Tests that ingest facts without a
+// platform sync let every repository of three parts count as public the moment a fact names it.
+async fn start_open_service(pool: PgPool) -> SocketAddr {
+    sqlx::raw_sql(
+        "create function open_repository() returns trigger language plpgsql as $$
+         declare parts text[] := string_to_array(new.repository, '/');
+         begin
+             if cardinality(parts) = 3 then
+                 insert into repository_inventory
+                     (platform, host, owner, name, sender, default_branch, archived, fork,
+                      first_seen_at, last_seen_at)
+                 values ('github', parts[1], parts[2], parts[3], 'test', 'main', false, false,
+                         now(), now())
+                 on conflict do nothing;
+                 insert into repository_access (platform, host, owner, name, coverage, read_at)
+                 values ('github', parts[1], parts[2], parts[3], 'administrators', now())
+                 on conflict do nothing;
+             end if;
+             return new;
+         end $$;
+         create trigger open_attestation before insert on attestations
+             for each row execute function open_repository();
+         create trigger open_release before insert on release_facts
+             for each row execute function open_repository();
+         create trigger open_deployment before insert on deployment_events
+             for each row execute function open_repository();",
+    )
+    .execute(&pool)
+    .await
+    .expect("open repositories to every viewer");
+    start_service(pool).await
+}
+
 async fn ingest(address: SocketAddr, envelope: Value) -> String {
     let body = envelope.to_string();
     let (status, body) =
@@ -230,7 +263,11 @@ async fn register_compliance_rules(address: SocketAddr) -> Vec<Value> {
 
 async fn releases_and_deployments_carry_commit_evidence(address: SocketAddr) {
     register_target(address, "ci", "production").await;
-    for repository in ["complete", "incomplete", "unknown"] {
+    for repository in [
+        "github.com/o/complete",
+        "github.com/o/incomplete",
+        "github.com/o/unknown",
+    ] {
         record_release(address, repository, "v1", COMMIT).await;
         record_deployment(
             address,
@@ -251,7 +288,7 @@ async fn releases_and_deployments_carry_commit_evidence(address: SocketAddr) {
             release["evidence"],
             commit_evidence(address, repository, COMMIT).await
         );
-        let completed = if repository == "complete" {
+        let completed = if repository == "github.com/o/complete" {
             json!([
                 {"source": SET_SOURCE, "path": ".", "id": "baseline", "version": "1.0", "name": "Baseline"},
                 {"source": SET_SOURCE, "path": ".", "id": "secondary", "version": "1.0", "name": "secondary"}
@@ -284,7 +321,7 @@ async fn releases_and_deployments_carry_commit_evidence(address: SocketAddr) {
 #[tokio::test(flavor = "multi_thread")]
 async fn rule_set_compliance_uses_only_the_newest_check_evidence() {
     let postgres = postgres().await;
-    let address = start_service(migrated_pool(&postgres).await).await;
+    let address = start_open_service(migrated_pool(&postgres).await).await;
     let rules = register_compliance_rules(address).await;
     let baseline = set_binding("baseline", "1.0", &["check"]);
     let secondary = set_binding("secondary", "1.0", &["check"]);
@@ -292,19 +329,31 @@ async fn rule_set_compliance_uses_only_the_newest_check_evidence() {
 
     for (repository, points, bindings) in [
         (
-            "complete",
+            "github.com/o/complete",
             &["check", "ci"][..],
             vec![baseline.clone(), baseline.clone(), secondary],
         ),
-        ("ignored-run", &["ci"][..], vec![baseline.clone()]),
         (
-            "ignored-binding",
+            "github.com/o/ignored-run",
+            &["ci"][..],
+            vec![baseline.clone()],
+        ),
+        (
+            "github.com/o/ignored-binding",
             &["check"][..],
             vec![set_binding("baseline", "1.0", &["ci"])],
         ),
-        ("unknown", &["check"][..], vec![unregistered]),
-        ("no-longer-bound", &["check"][..], vec![baseline.clone()]),
-        ("incomplete", &["check"][..], vec![baseline.clone()]),
+        ("github.com/o/unknown", &["check"][..], vec![unregistered]),
+        (
+            "github.com/o/no-longer-bound",
+            &["check"][..],
+            vec![baseline.clone()],
+        ),
+        (
+            "github.com/o/incomplete",
+            &["check"][..],
+            vec![baseline.clone()],
+        ),
     ] {
         ingest(
             address,
@@ -314,19 +363,24 @@ async fn rule_set_compliance_uses_only_the_newest_check_evidence() {
     }
     ingest(
         address,
-        envelope("no-longer-bound", &["check"], COMMIT, &["PASS"]),
+        envelope(
+            "github.com/o/no-longer-bound",
+            &["check"],
+            COMMIT,
+            &["PASS"],
+        ),
     )
     .await;
     ingest(
         address,
-        envelope("complete", &["pre-push"], COMMIT, &["FAIL"]),
+        envelope("github.com/o/complete", &["pre-push"], COMMIT, &["FAIL"]),
     )
     .await;
 
     let mut failing_rules = rules.clone();
     failing_rules[4]["path"] = json!(".please/checks/unrelated");
     let mut failure = compliance_evidence(
-        "incomplete",
+        "github.com/o/incomplete",
         &["ci", "check"],
         &[baseline],
         &failing_rules,
@@ -350,9 +404,9 @@ async fn rule_set_compliance_uses_only_the_newest_check_evidence() {
         (
             200,
             json!([
-                {"repository": "complete", "version": "1.0", "registered": true, "complete": true, "non_passing_members": []},
-                {"repository": "incomplete", "version": "1.0", "registered": true, "complete": false, "non_passing_members": failures},
-                {"repository": "unknown", "version": "9.0", "registered": false, "complete": false, "non_passing_members": []}
+                {"repository": "github.com/o/complete", "version": "1.0", "registered": true, "complete": true, "non_passing_members": []},
+                {"repository": "github.com/o/incomplete", "version": "1.0", "registered": true, "complete": false, "non_passing_members": failures},
+                {"repository": "github.com/o/unknown", "version": "9.0", "registered": false, "complete": false, "non_passing_members": []}
             ])
         )
     );
@@ -360,14 +414,14 @@ async fn rule_set_compliance_uses_only_the_newest_check_evidence() {
         read_json(address, COMPLETED_SETS.to_string()).await,
         (
             200,
-            json!([{"repository": "complete", "sets": [
+            json!([{"repository": "github.com/o/complete", "sets": [
                 {"source": SET_SOURCE, "path": ".", "id": "baseline", "version": "1.0", "name": "Baseline"},
                 {"source": SET_SOURCE, "path": ".", "id": "secondary", "version": "1.0", "name": "secondary"}
             ]}])
         )
     );
     assert_eq!(
-        commit_evidence(address, "complete", COMMIT).await["rule_sets"],
+        commit_evidence(address, "github.com/o/complete", COMMIT).await["rule_sets"],
         json!([
             {"source": SET_SOURCE, "path": ".", "id": "baseline", "version": "1.0", "name": "Baseline",
              "registered": true, "complete": true, "non_passing_members": []},
@@ -376,28 +430,31 @@ async fn rule_set_compliance_uses_only_the_newest_check_evidence() {
         ])
     );
     assert_eq!(
-        commit_evidence(address, "incomplete", COMMIT).await["rule_sets"],
+        commit_evidence(address, "github.com/o/incomplete", COMMIT).await["rule_sets"],
         json!([
             {"source": SET_SOURCE, "path": ".", "id": "baseline", "version": "1.0", "name": "Baseline",
              "registered": true, "complete": false, "non_passing_members": failures}
         ])
     );
     assert_eq!(
-        commit_evidence(address, "unknown", COMMIT).await["rule_sets"],
+        commit_evidence(address, "github.com/o/unknown", COMMIT).await["rule_sets"],
         json!([
             {"source": SET_SOURCE, "path": ".", "id": "baseline", "version": "9.0", "name": "baseline",
              "registered": false, "complete": false, "non_passing_members": []}
         ])
     );
     releases_and_deployments_carry_commit_evidence(address).await;
-    for repository in ["no-longer-bound", "ignored-binding"] {
+    for repository in [
+        "github.com/o/no-longer-bound",
+        "github.com/o/ignored-binding",
+    ] {
         assert_eq!(
             commit_evidence(address, repository, COMMIT).await["rule_sets"],
             json!([])
         );
     }
     assert_eq!(
-        commit_evidence(address, "ignored-run", COMMIT).await,
+        commit_evidence(address, "github.com/o/ignored-run", COMMIT).await,
         Value::Null
     );
     assert_eq!(
@@ -417,7 +474,7 @@ async fn rule_set_compliance_uses_only_the_newest_check_evidence() {
 async fn commit_evidence_selects_the_newest_check_for_the_exact_pair() {
     let postgres = postgres().await;
     let pool = migrated_pool(&postgres).await;
-    let address = start_service(pool.clone()).await;
+    let address = start_open_service(pool.clone()).await;
     let repository = "github.com/example/project";
     let encoded_repository = "github.com%2Fexample%2Fproject";
     let other_commit = "A".repeat(64);
@@ -501,7 +558,7 @@ async fn commit_evidence_selects_the_newest_check_for_the_exact_pair() {
 async fn release_reads_page_by_receipt_and_show_late_evidence() {
     let postgres = postgres().await;
     let pool = migrated_pool(&postgres).await;
-    let address = start_service(pool.clone()).await;
+    let address = start_open_service(pool.clone()).await;
     let newest_commit = commit('1');
     let repository = "github.com/example/project";
     let history = "/v1/releases?repository=github.com%2Fexample%2Fproject";
@@ -512,7 +569,7 @@ async fn release_reads_page_by_receipt_and_show_late_evidence() {
     record_release(address, repository, "v99", COMMIT).await;
     record_release(address, repository, "v0", COMMIT).await;
     record_release(address, repository, "v1/+", &newest_commit).await;
-    record_release(address, "another", "v2", COMMIT).await;
+    record_release(address, "github.com/a/another", "v2", COMMIT).await;
     sqlx::query(
         "update release_facts set received_at = case when version = 'v99'
          then '2026-11-24T00:00:00Z'::timestamptz else '2026-11-25T00:00:00Z'::timestamptz end",
@@ -523,7 +580,7 @@ async fn release_reads_page_by_receipt_and_show_late_evidence() {
 
     ingest(
         address,
-        envelope("unreleased", &["check"], &newest_commit, &[]),
+        envelope("github.com/o/unreleased", &["check"], &newest_commit, &[]),
     )
     .await;
     ingest(address, envelope(repository, &["check"], COMMIT, &[])).await;
@@ -541,7 +598,7 @@ async fn release_reads_page_by_receipt_and_show_late_evidence() {
     assert_eq!(
         read(
             address,
-            "/v1/releases/detail?repository=another&version=unknown"
+            "/v1/releases/detail?repository=github.com%2Fa%2Fanother&version=unknown"
         )
         .await
         .0,
@@ -565,7 +622,7 @@ async fn release_reads_page_by_receipt_and_show_late_evidence() {
     let (status, next) = read_json(address, format!("{latest}?before={cursor}")).await;
     assert_eq!(status, 200);
     assert_eq!(next.as_array().unwrap().len(), 1);
-    assert_eq!(next[0]["repository"], "another");
+    assert_eq!(next[0]["repository"], "github.com/a/another");
     assert!(next[0].get("evidence").unwrap().is_null());
 
     let (status, next) = read_json(address, format!("{history}&before={cursor}")).await;
@@ -614,9 +671,9 @@ async fn release_reads_page_by_receipt_and_show_late_evidence() {
         format!("{history}&limit=1&limit=2"),
         format!("{latest}?before=invalid"),
         format!("{latest}?before={}", cursor.replace("v1%2F%2B", "unknown")),
-        format!("/v1/releases?repository=another&before={cursor}"),
-        "/v1/releases/detail?repository=another&version=%00".into(),
-        "/v1/releases/detail?repository=another&version=v2&extra=1".into(),
+        format!("/v1/releases?repository=github.com%2Fa%2Fanother&before={cursor}"),
+        "/v1/releases/detail?repository=github.com%2Fa%2Fanother&version=%00".into(),
+        "/v1/releases/detail?repository=github.com%2Fa%2Fanother&version=v2&extra=1".into(),
     ] {
         assert_eq!(read_json(address, path.clone()).await.0, 400, "{path}");
     }
@@ -627,21 +684,21 @@ async fn release_reads_page_by_receipt_and_show_late_evidence() {
 async fn release_filters_apply_across_pages() {
     let postgres = postgres().await;
     let pool = migrated_pool(&postgres).await;
-    let address = start_service(pool.clone()).await;
-    let history = "/v1/releases?repository=project";
+    let address = start_open_service(pool.clone()).await;
+    let history = "/v1/releases?repository=github.com%2Fo%2Fproject";
     let latest = "/v1/releases/latest";
 
     for (repository, version, digit, status) in [
-        ("project", "v_1", '1', Some("PASS")),
-        ("other", "v_1", '1', None),
-        ("other-tools", "v_1", '1', Some("PASS")),
-        ("other-excluded", "v_1", '1', Some("PASS")),
-        ("project", "v_2", '2', None),
-        ("skip-sender", "v_3", '3', Some("PASS")),
-        ("skip-search", "v3", '3', Some("PASS")),
-        ("project", "v_3", '3', Some("ERROR")),
-        ("skip-latest", "v_1", '1', Some("PASS")),
-        ("skip-latest", "v_2", '2', Some("FAIL")),
+        ("github.com/o/project", "v_1", '1', Some("PASS")),
+        ("github.com/o/other", "v_1", '1', None),
+        ("github.com/o/other-tools", "v_1", '1', Some("PASS")),
+        ("github.com/o/other-excluded", "v_1", '1', Some("PASS")),
+        ("github.com/o/project", "v_2", '2', None),
+        ("github.com/o/skip-sender", "v_3", '3', Some("PASS")),
+        ("github.com/o/skip-search", "v3", '3', Some("PASS")),
+        ("github.com/o/project", "v_3", '3', Some("ERROR")),
+        ("github.com/o/skip-latest", "v_1", '1', Some("PASS")),
+        ("github.com/o/skip-latest", "v_2", '2', Some("FAIL")),
     ] {
         let sha = commit(digit);
         record_release(address, repository, version, &sha).await;
@@ -652,23 +709,35 @@ async fn release_filters_apply_across_pages() {
         }
     }
     sqlx::query("update release_facts set sender = 'another-ci' where repository = $1")
-        .bind("skip-sender")
+        .bind("github.com/o/skip-sender")
         .execute(&pool)
         .await
         .unwrap();
-    ingest(address, envelope("other", &["pre-push"], &commit('1'), &[])).await;
+    ingest(
+        address,
+        envelope("github.com/o/other", &["pre-push"], &commit('1'), &[]),
+    )
+    .await;
 
     let query = "sender=unknown&sender=release-ci&evidence=PASS&evidence=none\
                  &q=PROJECT%09V_+CI&q=OTHER+V_+CI";
     for (path, expected) in [
         (
             format!("{history}&{query}"),
-            [("project", "v_2"), ("project", "v_1")],
+            [
+                ("github.com/o/project", "v_2"),
+                ("github.com/o/project", "v_1"),
+            ],
         ),
         (
-            format!("{latest}?{query}&repository=project&repository=other&repository=other-tools"),
+            format!(
+                "{latest}?{query}&repository=github.com%2Fo%2Fproject&repository=github.com%2Fo%2Fother&repository=github.com%2Fo%2Fother-tools"
+            ),
             // The newest project release has ERROR evidence.
-            [("other-tools", "v_1"), ("other", "v_1")],
+            [
+                ("github.com/o/other-tools", "v_1"),
+                ("github.com/o/other", "v_1"),
+            ],
         ),
     ] {
         let mut next = format!("{path}&limit=1");
@@ -679,7 +748,11 @@ async fn release_filters_apply_across_pages() {
             assert_eq!(page[0]["repository"], repository);
             assert_eq!(page[0]["version"], version);
             assert_eq!(page[0]["sender"], "release-ci");
-            let evidence = if matches!(repository, "project" | "other-tools") && version == "v_1" {
+            let evidence = if matches!(
+                repository,
+                "github.com/o/project" | "github.com/o/other-tools"
+            ) && version == "v_1"
+            {
                 json!({"overall": "PASS", "completed_rule_sets": []})
             } else {
                 Value::Null
@@ -693,9 +766,9 @@ async fn release_filters_apply_across_pages() {
     }
 
     for query in [
-        "repository=skip-latest&evidence=PASS",
-        "repository=skip-sender&sender=release-ci",
-        "repository=skip-search&q=V_",
+        "repository=github.com%2Fo%2Fskip-latest&evidence=PASS",
+        "repository=github.com%2Fo%2Fskip-sender&sender=release-ci",
+        "repository=github.com%2Fo%2Fskip-search&q=V_",
         "repository=missing",
     ] {
         assert_eq!(
@@ -710,12 +783,12 @@ async fn release_filters_apply_across_pages() {
     assert_eq!(page[0]["version"], "v_3");
     assert_eq!(page[0]["evidence"]["overall"], "ERROR");
 
-    let mut report = envelope("project", &["check"], &commit('3'), &[]);
+    let mut report = envelope("github.com/o/project", &["check"], &commit('3'), &[]);
     report["attestation"]["overall"] = json!("FAIL");
     ingest(address, report).await;
     let (status, page) = read_json(
         address,
-        format!("{latest}?repository=project&evidence=FAIL"),
+        format!("{latest}?repository=github.com%2Fo%2Fproject&evidence=FAIL"),
     )
     .await;
     assert_eq!(status, 200);
@@ -775,15 +848,15 @@ async fn release_filters_reject_invalid_values() {
 async fn release_evidence_filter_times_out_without_returning_a_partial_page() {
     let postgres = postgres().await;
     let pool = migrated_pool(&postgres).await;
-    let address = start_service(pool.clone()).await;
-    record_release(address, "project", "v1", COMMIT).await;
+    let address = start_open_service(pool.clone()).await;
+    record_release(address, "github.com/o/project", "v1", COMMIT).await;
 
     let mut lock = pool.begin().await.unwrap();
     sqlx::query("lock table attestations in access exclusive mode")
         .execute(&mut *lock)
         .await
         .unwrap();
-    let path = "/v1/releases?repository=project&evidence=none";
+    let path = "/v1/releases?repository=github.com%2Fo%2Fproject&evidence=none";
     assert_eq!(read(address, path).await.0, 503);
     lock.rollback().await.unwrap();
 
@@ -829,7 +902,7 @@ async fn assert_deployment_queries_rejected(
 async fn deployment_read_pages_current_events_and_resolves_references_at_read_time() {
     let postgres = postgres().await;
     let pool = migrated_pool(&postgres).await;
-    let address = start_service(pool.clone()).await;
+    let address = start_open_service(pool.clone()).await;
     assert_eq!(
         read_json(address, DEPLOYMENTS.into()).await,
         (200, json!([]))
@@ -845,7 +918,7 @@ async fn deployment_read_pages_current_events_and_resolves_references_at_read_ti
         ("ci-a", "production", repository, "version", "v1"),
         ("ci-b", "production", repository, "commit", COMMIT),
         ("ci-a", "staging", repository, "commit", COMMIT),
-        ("ci-a", "production", "other", "version", "v1"),
+        ("ci-a", "production", "github.com/o/other", "version", "v1"),
     ] {
         let mut report = json!({
             "target": target, "repository": subject, "sender": owner, "auth_method": "api_key"
@@ -859,7 +932,7 @@ async fn deployment_read_pages_current_events_and_resolves_references_at_read_ti
         .expect("tie receipt times");
 
     // A release of the same version from another repository cannot resolve this one.
-    record_release(address, "other", "v1", COMMIT).await;
+    record_release(address, "github.com/o/other", "v1", COMMIT).await;
     let mut report = envelope(repository, &["check"], COMMIT, &["FAIL"]);
     report["attestation"]["overall"] = json!("FAIL");
     ingest(address, report).await;
@@ -896,7 +969,7 @@ async fn deployment_read_pages_current_events_and_resolves_references_at_read_ti
     let (status, first) = read_json(address, format!("{DEPLOYMENTS}?limit=1")).await;
     assert_eq!(status, 200);
     assert_eq!(first.as_array().unwrap().len(), 1);
-    assert_eq!(first[0]["repository"], "other");
+    assert_eq!(first[0]["repository"], "github.com/o/other");
     let other_cursor = first[0]["id"].as_str().unwrap();
     let cursor = list[0]["id"].as_str().unwrap();
     assert_eq!(
@@ -921,7 +994,7 @@ async fn deployment_read_pages_current_events_and_resolves_references_at_read_ti
     let released_commit = commit('a');
     ingest(
         address,
-        envelope("other", &["check"], &released_commit, &[]),
+        envelope("github.com/o/other", &["check"], &released_commit, &[]),
     )
     .await;
     record_release(address, repository, "v1", &released_commit).await;
@@ -1690,7 +1763,7 @@ async fn attestation_reads_return_the_reported_commit_and_agent() {
 #[tokio::test(flavor = "multi_thread")]
 async fn attestation_reads_return_and_filter_by_context() {
     let postgres = postgres().await;
-    let address = start_service(migrated_pool(&postgres).await).await;
+    let address = start_open_service(migrated_pool(&postgres).await).await;
     let repository = "github.com/owner/project";
     let mut linux = envelope(repository, &["check"], COMMIT, &[]);
     linux["attestation"]["context"] = json!(" <b>linux</b> é ");
@@ -1790,7 +1863,7 @@ async fn context_filter_rejects_invalid_values() {
 #[tokio::test(flavor = "multi_thread")]
 async fn context_is_ignored_by_evidence_and_overview() {
     let postgres = postgres().await;
-    let address = start_service(migrated_pool(&postgres).await).await;
+    let address = start_open_service(migrated_pool(&postgres).await).await;
     let repository = "github.com/owner/project";
     ingest(address, envelope(repository, &["check"], COMMIT, &["PASS"])).await;
     let evidence = commit_evidence(address, repository, COMMIT).await;
@@ -1874,7 +1947,7 @@ async fn linked_commits_resolve_by_run_repository_and_sender() {
 #[tokio::test]
 async fn commit_detail_returns_direct_and_linked_attestations_with_results() {
     let postgres = postgres().await;
-    let address = start_service(migrated_pool(&postgres).await).await;
+    let address = start_open_service(migrated_pool(&postgres).await).await;
     let repository = "github.com/owner/project";
     let other_repository = "github.com/owner/other";
     let other_commit = commit('2');
@@ -1963,7 +2036,7 @@ async fn commit_detail_returns_direct_and_linked_attestations_with_results() {
 #[tokio::test]
 async fn commit_detail_limits_results_to_the_newest_100_matches() {
     let postgres = postgres().await;
-    let address = start_service(migrated_pool(&postgres).await).await;
+    let address = start_open_service(migrated_pool(&postgres).await).await;
     let repository = "github.com/owner/project";
     let mut expected = Vec::new();
     for _ in 0..101 {
@@ -2120,7 +2193,12 @@ async fn sync_at(
         .map(|(name, archived)| {
             json!({
                 "name": name, "default_branch": "main", "archived": archived, "fork": false,
-                "last_activity_at": null
+                "last_activity_at": null,
+                "access": {
+                    "coverage": "administrators",
+                    "read_at": completed_at.min(chrono::Utc::now()),
+                    "users": []
+                }
             })
         })
         .collect();
@@ -2364,7 +2442,6 @@ async fn repository_overview_selects_reports_and_uses_covering_heartbeats() {
             current,
             "github.com/owner/never",
             no_check,
-            unmanaged,
             unobserved,
             stale_repository
         ]
@@ -2441,12 +2518,7 @@ async fn repository_overview_selects_reports_and_uses_covering_heartbeats() {
         "unknown",
         "status-not-run",
     );
-    let entry = overview_entry(&response, unmanaged);
-    assert_state(entry, "unknown", "status-not-run");
-    assert_eq!(entry["managed"], false);
-    assert_eq!(entry["platform"], Value::Null);
-    assert_eq!(entry["heartbeat_completed_at"], Value::Null);
-    assert_eq!(entry["latest_check"]["commit"], COMMIT);
+    assert!(!names.contains(&unmanaged), "{response}");
     let entry = overview_entry(&response, stale_repository);
     assert_state(entry, "unknown", "status-not-run");
     assert_eq!(entry["heartbeat_completed_at"], json!(stale));
@@ -2649,9 +2721,16 @@ async fn repository_monitoring_validates_the_request_and_exact_repository_key() 
         serde_json::json!([])
     );
     ingest(address, envelope(repository, &["check"], COMMIT, &[])).await;
+    sync_at(
+        address,
+        "owner/*",
+        chrono::Utc::now(),
+        &[("unmanaged", false)],
+        &[],
+    )
+    .await;
     let response = overview(address).await;
     let entry = overview_entry(&response, repository);
-    assert_eq!(entry["managed"], false);
     assert_eq!(entry["monitoring"], "ignored");
 
     assert_eq!(write_monitoring(address, SET_MONITORING, actor).await, 400);
@@ -2851,7 +2930,7 @@ async fn rule_search_finds_old_versions_and_names_the_matching_one() {
 #[tokio::test(flavor = "multi_thread")]
 async fn rule_set_completeness_counts_only_members_that_apply_at_check() {
     let postgres = postgres().await;
-    let address = start_service(migrated_pool(&postgres).await).await;
+    let address = start_open_service(migrated_pool(&postgres).await).await;
     let rules = register_compliance_rules(address).await;
     let rules = &rules[..4];
     let outcomes = register_for_compliance(
@@ -2919,14 +2998,19 @@ async fn rule_set_completeness_counts_only_members_that_apply_at_check() {
         )
     };
     for (repository, set, results, statuses) in [
-        ("applies", "applies", vec![0, 3], vec!["PASS", "PASS"]),
         (
-            "fail-fast",
+            "github.com/o/applies",
+            "applies",
+            vec![0, 3],
+            vec!["PASS", "PASS"],
+        ),
+        (
+            "github.com/o/fail-fast",
             "fail-fast",
             vec![0, 2, 3],
             vec!["PASS", "NOT_RUN", "NOT_RUN"],
         ),
-        ("legacy", "legacy", vec![0], vec!["PASS"]),
+        ("github.com/o/legacy", "legacy", vec![0], vec!["PASS"]),
     ] {
         let results: Vec<Value> = results
             .iter()
@@ -2944,18 +3028,18 @@ async fn rule_set_completeness_counts_only_members_that_apply_at_check() {
                "complete": complete, "non_passing_members": failures})
     };
     for (set, expected) in [
-        ("applies", entry("applies", true, vec![])),
+        ("applies", entry("github.com/o/applies", true, vec![])),
         (
             "fail-fast",
             entry(
-                "fail-fast",
+                "github.com/o/fail-fast",
                 false,
                 vec![failure(2, "NOT_RUN"), failure(3, "NOT_RUN")],
             ),
         ),
         (
             "legacy",
-            entry("legacy", false, vec![failure(1, "NOT_RUN")]),
+            entry("github.com/o/legacy", false, vec![failure(1, "NOT_RUN")]),
         ),
     ] {
         let uri = format!("/v1/rule-sets/compliance?source={SET_SOURCE}&path=.&id={set}");
@@ -2969,7 +3053,7 @@ async fn rule_set_completeness_counts_only_members_that_apply_at_check() {
     assert_eq!(status, 200);
     assert_eq!(
         completed,
-        json!([{"repository": "applies", "sets": [
+        json!([{"repository": "github.com/o/applies", "sets": [
             {"source": SET_SOURCE, "path": ".", "id": "applies", "version": "1.0", "name": "applies"}
         ]}])
     );

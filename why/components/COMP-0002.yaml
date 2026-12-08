@@ -14,6 +14,8 @@ scope:
   - >-
     Rejects a Read API request that does not name exactly one valid viewer before any storage call.
   - >-
+    Passes the repositories the viewer can see to every repository-based read.
+  - >-
     Logs the duration and outcome of Read API requests.
 out_of_scope:
   - description: Validating the content of an ingested document.
@@ -84,3 +86,4 @@ requirements:
   - REQ-0075
   - REQ-0078
   - REQ-0079
+  - REQ-0080

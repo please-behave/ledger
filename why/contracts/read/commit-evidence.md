@@ -11,7 +11,7 @@ matched as stored.
 
 | Status | Meaning |
 | --- | --- |
-| `200` | The `evidence` field contains the selected attestation's metadata and Rule Set completeness, or is `null` when no attestation qualifies. |
+| `200` | The `evidence` field contains the selected attestation's metadata and Rule Set completeness, or is `null` when no attestation qualifies or the viewer cannot see the repository ([visibility](viewer-access.md#visibility)). |
 | `400` | A parameter is missing, repeated or unknown, the commit ID is malformed, or the repository contains a NUL character. |
 
 The ledger selects the newest attestation for the pair whose execution points

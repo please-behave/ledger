@@ -10,7 +10,9 @@ completed Rule Sets under the [compliance contract](rule-set-compliance.md),
 which also defines which members count,
 ordered by source, path, ID and version text. Each set carries its bound
 identity, version and display name from that version's registration, with the
-set ID as the fallback name. Repositories with no completed set are omitted.
+set ID as the fallback name. Repositories with no completed set are omitted,
+and so are repositories the viewer cannot see
+([visibility](viewer-access.md#visibility)).
 
 Consumers must treat stored text as untrusted and escape it for display.
 The read changes no stored data.

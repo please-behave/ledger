@@ -10,7 +10,7 @@ The compatibility version is in [api.yaml](api.yaml), and the
 | --- | --- |
 | `200` | The stored release and its commit evidence. |
 | `400` | A parameter is missing, repeated, unknown or invalid. |
-| `404` | The repository and version do not identify a recorded release. |
+| `404` | The repository and version do not identify a recorded release, or the viewer cannot see the repository ([visibility](viewer-access.md#visibility)). |
 
 The response has the same release metadata as the [release history](releases.md).
 Its `evidence` field contains the full [commit evidence](commit-evidence.md)

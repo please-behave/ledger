@@ -1,13 +1,7 @@
 with repositories as (
     select repository, platform, host, owner, name, archived
     from repository_inventory
-    where not archived or $1
-    union all
-    select distinct a.repository, null, null, null, null, false
-    from attestations a
-    where a.commit_sha is not null and not exists (
-        select 1 from repository_inventory i where i.repository = a.repository
-    )
+    where (not archived or $1) and repository = any($2)
 ), overview as (
     select r.repository, r.platform, r.archived, heartbeat.completed_at,
            to_jsonb(latest_check) as latest_check,

@@ -48,7 +48,7 @@ PostgreSQL cancels the evidence-filtered page query after two seconds.
 
 | Status | Meaning |
 | --- | --- |
-| `200` | A page of release summaries. An unknown repository or exhausted page yields an empty array. |
+| `200` | A page of release summaries. An unknown repository, a repository the viewer cannot see ([visibility](viewer-access.md#visibility)) or an exhausted page yields an empty array. |
 | `400` | A required parameter is missing, a single-valued parameter is repeated, a parameter is unknown or invalid, or the cursor does not identify a recorded release in scope. |
 | `503` | An evidence-filtered page query exceeded its time budget. |
 

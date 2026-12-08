@@ -927,15 +927,17 @@ pub(crate) async fn rule_set_compliance(
 
 pub(crate) async fn completed_rule_sets(
     pool: &PgPool,
+    visible: &[String],
 ) -> Result<Vec<CompletedRuleSets>, sqlx::Error> {
     sqlx::query_as(rule_set_compliance_query!(
         "",
         "select repository, json_agg(json_build_object(
              'source', source, 'path', path, 'id', id, 'version', version, 'name', name
          ) order by source, path, id, version) as sets
-         from compliance where complete
+         from compliance where complete and repository = any($1)
          group by repository order by repository"
     ))
+    .bind(visible)
     .fetch_all(pool)
     .await
 }
@@ -1038,14 +1040,16 @@ pub(crate) async fn release_detail(
     pool: &PgPool,
     repository: &str,
     version: &str,
+    visible: &[String],
 ) -> Result<Option<ReleaseDetail>, sqlx::Error> {
     let release: Option<Release> = sqlx::query_as(
         r#"select repository, version, commit_sha as commit, sender, auth_method,
                   to_char(received_at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as received_at
-           from release_facts where repository = $1 and version = $2"#,
+           from release_facts where repository = $1 and version = $2 and repository = any($3)"#,
     )
     .bind(repository)
     .bind(version)
+    .bind(visible)
     .fetch_optional(pool)
     .await?;
     let Some(release) = release else {
@@ -1128,13 +1132,16 @@ pub(crate) async fn release_page(
     before: Option<(&str, &str)>,
     limit: i64,
     filters: &ReleaseFilters,
+    visible: &[String],
 ) -> Result<Option<Vec<ReleaseSummary>>, sqlx::Error> {
     if let Some((repository, version)) = before {
         let exists: bool = sqlx::query_scalar(
-            "select exists(select from release_facts where repository = $1 and version = $2)",
+            "select exists(select from release_facts
+             where repository = $1 and version = $2 and repository = any($3))",
         )
         .bind(repository)
         .bind(version)
+        .bind(visible)
         .fetch_one(pool)
         .await?;
         if !exists {
@@ -1143,11 +1150,14 @@ pub(crate) async fn release_page(
     }
     let query = match list {
         ReleaseList::History => {
-            release_page_query!("select * from release_facts where repository = ($1::text[])[1]")
+            release_page_query!(
+                "select * from release_facts
+             where repository = ($1::text[])[1] and repository = any($8)"
+            )
         }
         ReleaseList::Latest => release_page_query!(
             "select distinct on (repository) * from release_facts
-             where cardinality($1::text[]) = 0 or repository = any($1)
+             where (cardinality($1::text[]) = 0 or repository = any($1)) and repository = any($8)
              order by repository, received_at desc, version desc"
         ),
     };
@@ -1158,7 +1168,8 @@ pub(crate) async fn release_page(
         .bind(limit)
         .bind(&filters.senders)
         .bind(&filters.evidence)
-        .bind((!filters.search_terms.is_empty()).then_some(Json(&filters.search_terms)));
+        .bind((!filters.search_terms.is_empty()).then_some(Json(&filters.search_terms)))
+        .bind(visible);
     if filters.evidence.is_empty() {
         return page.fetch_all(pool).await.map(Some);
     }
@@ -1193,14 +1204,16 @@ pub(crate) async fn deployment_page(
     repository: Option<&str>,
     before: Option<i64>,
     limit: i64,
+    visible: &[String],
 ) -> Result<Option<Vec<DeploymentSummary>>, sqlx::Error> {
     if let Some(id) = before {
         let exists: bool = sqlx::query_scalar(
             "select exists(select from deployment_events
-             where id = $1 and ($2::text is null or repository = $2))",
+             where id = $1 and ($2::text is null or repository = $2) and repository = any($3))",
         )
         .bind(id)
         .bind(repository)
+        .bind(visible)
         .fetch_one(pool)
         .await?;
         if !exists {
@@ -1213,7 +1226,7 @@ pub(crate) async fn deployment_page(
         "current_events as (
              select distinct on (sender, target_name, repository) *
              from deployment_events
-             where ($1::text is null or repository = $1)
+             where ($1::text is null or repository = $1) and repository = any($4)
              order by sender, target_name, repository, received_at desc, id desc
          ), page as (
              select * from current_events
@@ -1246,6 +1259,7 @@ pub(crate) async fn deployment_page(
     .bind(repository)
     .bind(before)
     .bind(limit)
+    .bind(visible)
     .fetch_all(pool)
     .await
     .map(Some)
