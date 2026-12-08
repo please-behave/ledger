@@ -42,6 +42,18 @@ platforms it preserves their case.
   an omission with the same completion time. For late sightings from
   an overlapping scope, the ledger checks the covering heartbeats it
   still has and preserves any earlier omission already on the row.
+- An inventory entry may carry `access`, the users with access to that
+  repository as read from the platform (why:DEC-0036). It holds `coverage`,
+  `all` when `users` lists every collaborator and `administrators` when it
+  lists only the administrators, the `read_at` time and `users`. Each user
+  has a positive integer `id`, a `permission` of `pull`, `triage`, `push`,
+  `maintain` or `admin`, and an `administrator` flag. `read_at` follows the
+  timestamp convention below and must not be after `completed_at`. A user
+  appears once per repository. An entry without `access` leaves the stored
+  access unchanged. An entry with an empty `users` list removes the stored
+  users and records the read. The ledger replaces the access of a
+  repository as a whole and stores its coverage and `read_at`. It ignores
+  access whose `read_at` is not later than the stored one.
 - `heads` lists the first or changed default-branch head observed for
   each repository during the sync. A head must name a repository in
   `inventory` and match its default branch. The commit ID is full-length
@@ -65,13 +77,13 @@ platforms it preserves their case.
   and scope succeeds as a no-op. Reuse the original completion and
   observation times on retry.
 
-`completed_at`, non-null `last_activity_at`, `committed_at` and
+`completed_at`, non-null `last_activity_at`, `read_at`, `committed_at` and
 `observed_at` must follow the shared timestamp convention in
 [why:DEC-0027](https://github.com/please-behave/why/blob/main/why/decisions/DEC-0027.yaml).
 Send RFC 3339 UTC with a literal `Z` suffix and up to six fractional
 digits. The ledger rejects numeric offsets, including `+00:00`.
 
-Inventory updates, omissions, heads and the heartbeat commit together.
+Inventory updates, omissions, access, heads and the heartbeat commit together.
 
 | Status | Meaning |
 | --- | --- |

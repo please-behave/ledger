@@ -41,7 +41,28 @@
         "default_branch": { "$ref": "#/$defs/branch" },
         "archived": { "type": "boolean" },
         "fork": { "type": "boolean" },
-        "last_activity_at": { "anyOf": [{ "$ref": "#/$defs/timestamp" }, { "type": "null" }] }
+        "last_activity_at": { "anyOf": [{ "$ref": "#/$defs/timestamp" }, { "type": "null" }] },
+        "access": { "$ref": "#/$defs/access" }
+      }
+    },
+    "access": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["coverage", "read_at", "users"],
+      "properties": {
+        "coverage": { "enum": ["all", "administrators"] },
+        "read_at": { "$ref": "#/$defs/timestamp" },
+        "users": { "type": "array", "items": { "$ref": "#/$defs/access-user" } }
+      }
+    },
+    "access-user": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "permission", "administrator"],
+      "properties": {
+        "id": { "type": "integer", "minimum": 1, "maximum": 9223372036854775807 },
+        "permission": { "enum": ["pull", "triage", "push", "maintain", "admin"] },
+        "administrator": { "type": "boolean" }
       }
     },
     "head-observation": {

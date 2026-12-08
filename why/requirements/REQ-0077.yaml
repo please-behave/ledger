@@ -1,0 +1,20 @@
+id: REQ-0077
+name: Store Repository Access from Platform Syncs
+area: platform
+description: >-
+  The ledger must accept an optional access list for each inventory entry of a
+  platform sync, holding positive integer user IDs with their permission level
+  and administrator flag, whether the list covers all collaborators or only
+  administrators, and the time of the read. It must reject a non-integer or
+  non-positive ID, an unknown permission and a duplicate user within a
+  repository like any other invalid sync. An entry without access must leave
+  the stored access unchanged and an entry with an empty list must remove its
+  users. The ledger must replace the access of a repository as a whole,
+  atomically with the sync that carries it, store its coverage and read time,
+  and ignore access that is not read later than the stored access.
+rationale: >-
+  Reads can later be scoped to a viewer by what the platform grants them,
+  while a sync that does not refresh access cannot erase it and a stale or
+  repeated delivery cannot replace newer access.
+decisions:
+  - why:DEC-0036

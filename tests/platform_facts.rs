@@ -435,3 +435,140 @@ async fn rolls_back_inventory_and_heartbeat_if_head_storage_fails() {
     report(address, &snapshot).await;
     assert_eq!(counts(&pool).await, (1, 1, 1));
 }
+
+fn with_access(name: &str, coverage: &str, read_at: &str, users: &[Value]) -> Value {
+    let mut entry = repository(name);
+    entry["access"] = json!({ "coverage": coverage, "read_at": read_at, "users": users });
+    entry
+}
+
+fn user(id: i64, permission: &str, administrator: bool) -> Value {
+    json!({ "id": id, "permission": permission, "administrator": administrator })
+}
+
+async fn stored_access(pool: &PgPool, name: &str) -> (Option<(String, String)>, Vec<i64>) {
+    let read =
+        sqlx::query_as("select coverage, read_at::text from repository_access where name = $1")
+            .bind(name)
+            .fetch_optional(pool)
+            .await
+            .expect("read the access metadata");
+    let users = sqlx::query_scalar(
+        "select user_id from repository_access_users where name = $1 order by user_id",
+    )
+    .bind(name)
+    .fetch_all(pool)
+    .await
+    .expect("read the access users");
+    (read, users)
+}
+
+// @verifies REQ-0077: access is stored, replaced as a whole, kept when omitted and cleared when empty.
+#[tokio::test]
+async fn stores_replaces_keeps_and_clears_repository_access() {
+    let database = postgres().await;
+    let pool = migrated_pool(&database).await;
+    let address = start_service(pool.clone()).await;
+    let scope = "owner/*";
+
+    let first = with_access(
+        "name",
+        "all",
+        FIRST,
+        &[user(1, "admin", true), user(2, "pull", false)],
+    );
+    report(
+        address,
+        &sync(scope, FIRST, &[first, repository("other")], &[]),
+    )
+    .await;
+    let (read, users) = stored_access(&pool, "name").await;
+    assert_eq!(read.expect("stored").0, "all");
+    assert_eq!(users, [1, 2]);
+    assert_eq!(stored_access(&pool, "other").await, (None, vec![]));
+
+    let omitted = sync(
+        scope,
+        SECOND,
+        &[repository("name"), repository("other")],
+        &[],
+    );
+    report(address, &omitted).await;
+    assert_eq!(stored_access(&pool, "name").await.1, [1, 2]);
+
+    let replacement = with_access("name", "administrators", THIRD, &[user(3, "admin", true)]);
+    report(address, &sync(scope, THIRD, &[replacement], &[])).await;
+    let (read, users) = stored_access(&pool, "name").await;
+    assert_eq!(read.expect("stored").0, "administrators");
+    assert_eq!(users, [3]);
+
+    let stale = with_access("name", "all", SECOND, &[user(9, "push", false)]);
+    report(address, &sync(scope, FOURTH, &[stale], &[])).await;
+    assert_eq!(stored_access(&pool, "name").await.1, [3]);
+
+    let empty = with_access("name", "all", FOURTH, &[]);
+    let later = "2026-11-26T10:20:00Z";
+    report(address, &sync(scope, later, &[empty], &[])).await;
+    let (read, users) = stored_access(&pool, "name").await;
+    assert_eq!(read.expect("the read stays recorded").0, "all");
+    assert_eq!(users, Vec::<i64>::new());
+}
+
+// @verifies REQ-0077: invalid access is rejected like other invalid syncs and nothing is stored.
+#[tokio::test]
+async fn rejects_invalid_repository_access() {
+    let database = postgres().await;
+    let pool = migrated_pool(&database).await;
+    let address = start_service(pool.clone()).await;
+    let valid = with_access("name", "all", FIRST, &[user(1, "admin", true)]);
+    let snapshot = sync("owner/name", FIRST, &[valid], &[]);
+    let invalid = [
+        ("/inventory/0/access/users/0/id", json!(1.5)),
+        ("/inventory/0/access/users/0/id", json!("1")),
+        ("/inventory/0/access/users/0/id", json!(0)),
+        ("/inventory/0/access/users/0/id", json!(-1)),
+        ("/inventory/0/access/users/0/permission", json!("owner")),
+        ("/inventory/0/access/users/0/administrator", json!("true")),
+        ("/inventory/0/access/coverage", json!("some")),
+        ("/inventory/0/access/read_at", json!(SECOND)),
+        (
+            "/inventory/0/access/read_at",
+            json!("2026-11-26T10:00:00+00:00"),
+        ),
+        (
+            "/inventory/0/access/users",
+            json!([user(1, "pull", false), user(1, "admin", true)]),
+        ),
+    ];
+    for (pointer, value) in invalid {
+        let mut report = snapshot.clone();
+        *report.pointer_mut(pointer).expect("field exists") = value;
+        assert_eq!(
+            submit(address, report.to_string()).await.0,
+            400,
+            "{pointer}"
+        );
+    }
+    assert_eq!(counts(&pool).await, (0, 0, 0));
+    report(address, &snapshot).await;
+    assert_eq!(stored_access(&pool, "name").await.1, [1]);
+}
+
+// @verifies REQ-0077: a storage failure rolls back the access with the rest of the sync.
+#[tokio::test]
+async fn rolls_back_access_with_the_rest_of_the_sync() {
+    let database = postgres().await;
+    let pool = migrated_pool(&database).await;
+    let address = start_service(pool.clone()).await;
+    sqlx::query(
+        "alter table repository_head_observations add constraint test_reject_head check (false)",
+    )
+    .execute(&pool)
+    .await
+    .expect("simulate a database error after access storage");
+    let entry = with_access("name", "all", FIRST, &[user(1, "admin", true)]);
+    let snapshot = sync("owner/*", FIRST, &[entry], &[head("name", COMMIT, FIRST)]);
+    assert_eq!(submit(address, snapshot.to_string()).await.0, 500);
+    assert_eq!(stored_access(&pool, "name").await, (None, vec![]));
+    assert_eq!(counts(&pool).await, (0, 0, 0));
+}

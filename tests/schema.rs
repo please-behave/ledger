@@ -989,6 +989,55 @@ async fn monitoring_migration_preserves_existing_reads_and_writes() {
     assert_eq!(latest().await.as_array().expect("an array").len(), 2);
 }
 
+// @verifies REQ-0077: the expansion leaves inventory reads and writes intact and creates no access.
+#[tokio::test]
+async fn access_migration_preserves_inventory_and_legacy_writes() {
+    const MIGRATIONS: Migrator = sqlx::migrate!();
+    const PRE_ACCESS_SCHEMA: i64 = 20_261_207_000_000;
+    let database = postgres().await;
+    let pool = ledger::database::connect(&database.url)
+        .await
+        .expect("connect");
+    MIGRATIONS
+        .run_to(PRE_ACCESS_SCHEMA, &pool)
+        .await
+        .expect("apply the preceding schema");
+    let insert_inventory = async |name: &str| {
+        sqlx::query(
+            "insert into repository_inventory
+                 (platform, host, owner, name, sender, default_branch,
+                  archived, fork, first_seen_at, last_seen_at)
+             values ('github', 'github.com', 'owner', $1, 'collector', 'main',
+                     false, false, now(), now())",
+        )
+        .bind(name)
+        .execute(&pool)
+        .await
+        .expect("insert inventory through the existing columns");
+    };
+    insert_inventory("before").await;
+
+    ledger::database::migrate(&pool)
+        .await
+        .expect("expand the schema");
+
+    insert_inventory("after").await;
+    let repositories: Vec<String> =
+        sqlx::query_scalar("select repository from repository_inventory order by name")
+            .fetch_all(&pool)
+            .await
+            .expect("read the inventory");
+    assert_eq!(
+        repositories,
+        ["github.com/owner/after", "github.com/owner/before"]
+    );
+    let access: i64 = sqlx::query_scalar("select count(*) from repository_access")
+        .fetch_one(&pool)
+        .await
+        .expect("count the stored access");
+    assert_eq!(access, 0);
+}
+
 // @verifies REQ-0070: the table stores only one valid exception with its note, actor and time.
 #[tokio::test]
 async fn repository_monitoring_requires_a_mode_and_bounded_note() {

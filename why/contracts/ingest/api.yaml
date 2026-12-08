@@ -67,6 +67,7 @@ contracts:
       - REQ-0056
       - REQ-0057
       - REQ-0058
+      - REQ-0077
   - id: CON-0025
     name: Commit Link
     document: commit-link.md

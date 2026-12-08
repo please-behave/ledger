@@ -38,6 +38,46 @@ struct InventoryEntry {
     archived: bool,
     fork: bool,
     last_activity_at: Option<DateTime<Utc>>,
+    #[serde(skip_serializing)]
+    access: Option<Access>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Access {
+    coverage: Coverage,
+    read_at: DateTime<Utc>,
+    users: Vec<AccessUser>,
+}
+
+#[derive(Deserialize, Serialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+enum Coverage {
+    All,
+    Administrators,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AccessUser {
+    id: i64,
+    permission: String,
+    administrator: bool,
+}
+
+#[derive(Serialize)]
+struct AccessRead<'a> {
+    name: &'a str,
+    coverage: Coverage,
+    read_at: DateTime<Utc>,
+}
+
+#[derive(Serialize)]
+struct AccessGrant<'a> {
+    name: &'a str,
+    id: i64,
+    permission: &'a str,
+    administrator: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -84,6 +124,17 @@ impl PlatformSync {
                     .is_none(),
                 "duplicate inventory entry"
             );
+            if let Some(access) = &entry.access {
+                ensure!(
+                    access.read_at <= sync.completed_at,
+                    "access read after the sync completed"
+                );
+                let mut users = HashSet::new();
+                ensure!(
+                    access.users.iter().all(|user| users.insert(user.id)),
+                    "duplicate access user"
+                );
+            }
         }
         let mut observed = HashSet::new();
         for head in &sync.heads {
@@ -141,6 +192,7 @@ impl PlatformSync {
         if advanced {
             self.store_inventory(&mut transaction, owner, scoped_name)
                 .await?;
+            self.store_access(&mut transaction, owner).await?;
             self.store_heads(&mut transaction, owner).await?;
         }
         transaction.commit().await
@@ -223,6 +275,77 @@ impl PlatformSync {
         .bind(&self.sender)
         .bind(scoped_name)
         .bind(&names)
+        .execute(connection)
+        .await?;
+        Ok(())
+    }
+
+    async fn store_access(
+        &self,
+        connection: &mut PgConnection,
+        owner: &str,
+    ) -> Result<(), sqlx::Error> {
+        let mut reads = Vec::new();
+        let mut grants = Vec::new();
+        for entry in &self.inventory {
+            let Some(access) = &entry.access else {
+                continue;
+            };
+            reads.push(AccessRead {
+                name: &entry.name,
+                coverage: access.coverage,
+                read_at: access.read_at,
+            });
+            grants.extend(access.users.iter().map(|user| AccessGrant {
+                name: &entry.name,
+                id: user.id,
+                permission: &user.permission,
+                administrator: user.administrator,
+            }));
+        }
+        if reads.is_empty() {
+            return Ok(());
+        }
+        // Only a read later than the stored one replaces the access of its repository.
+        let replaced: Vec<String> = sqlx::query_scalar(
+            "insert into repository_access as current
+                 (platform, host, owner, name, coverage, read_at)
+             select $1, $2, $3, read.name, read.coverage, read.read_at
+             from jsonb_to_recordset($4) as read(name text, coverage text, read_at timestamptz)
+             on conflict (platform, host, owner, name) do update
+             set coverage = excluded.coverage, read_at = excluded.read_at
+             where current.read_at < excluded.read_at
+             returning name",
+        )
+        .bind(&self.platform)
+        .bind(&self.host)
+        .bind(owner)
+        .bind(Json(&reads))
+        .fetch_all(&mut *connection)
+        .await?;
+        sqlx::query(
+            "delete from repository_access_users
+             where platform = $1 and host = $2 and owner = $3 and name = any($4)",
+        )
+        .bind(&self.platform)
+        .bind(&self.host)
+        .bind(owner)
+        .bind(&replaced)
+        .execute(&mut *connection)
+        .await?;
+        sqlx::query(
+            "insert into repository_access_users
+                 (platform, host, owner, name, user_id, permission, administrator)
+             select $1, $2, $3, grant_.name, grant_.id, grant_.permission, grant_.administrator
+             from jsonb_to_recordset($4) as grant_(name text, id bigint, permission text,
+                 administrator boolean)
+             where grant_.name = any($5)",
+        )
+        .bind(&self.platform)
+        .bind(&self.host)
+        .bind(owner)
+        .bind(Json(&grants))
+        .bind(&replaced)
         .execute(connection)
         .await?;
         Ok(())
