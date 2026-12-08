@@ -1,6 +1,6 @@
 use crate::attestation::{Envelope, valid_commit, valid_rule_identity, valid_version};
 use crate::commit_link::CommitLink;
-use crate::config::OverviewConfig;
+use crate::config::{OverviewConfig, ViewerConfig};
 use crate::database;
 use crate::deployment_fact::{DeploymentFact, DeploymentOutcome};
 use crate::platform_facts::PlatformSync;
@@ -10,6 +10,7 @@ use crate::repository_monitoring::{MonitoringAction, MonitoringRequest};
 use crate::repository_overview::{self, RepositoryOverview};
 use crate::rule_set_registration::{RuleSetRequest, SetOutcome};
 use crate::target_registration::{TargetOutcome, TargetRequest};
+use crate::viewer_access;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, MatchedPath, Path, Query, RawQuery, Request, State};
 use axum::http::{Method, StatusCode};
@@ -25,6 +26,7 @@ use tokio::net::TcpListener;
 use tokio::signal;
 use uuid::Uuid;
 
+const VIEWER_HEADER: &str = "x-viewer-id";
 const DEFAULT_PAGE_SIZE: i64 = 100;
 const MAX_PAGE_SIZE: i64 = 200;
 const MAX_INGEST_BODY_BYTES: usize = 2 * 1024 * 1024;
@@ -35,6 +37,10 @@ pub fn router(pool: PgPool) -> Router {
 }
 
 pub fn router_with_overview_config(pool: PgPool, config: OverviewConfig) -> Router {
+    router_with_config(pool, config, ViewerConfig::default())
+}
+
+pub fn router_with_config(pool: PgPool, config: OverviewConfig, viewer: ViewerConfig) -> Router {
     Router::new()
         .route("/v1/attestations", get(history))
         .route("/v1/attestations/latest", get(latest))
@@ -51,6 +57,10 @@ pub fn router_with_overview_config(pool: PgPool, config: OverviewConfig) -> Rout
         .route("/v1/deployments", get(deployments))
         .route("/v1/rules", get(rules))
         .route("/v1/rules/detail", get(rule_detail))
+        .route(
+            "/v1/viewer/access",
+            get(viewer_access).layer(Extension(viewer)),
+        )
         .route("/v1/rule-sets", get(rule_sets))
         .route("/v1/rule-sets/detail", get(rule_set_detail))
         .route("/v1/rule-sets/compliance", get(rule_set_compliance))
@@ -58,6 +68,7 @@ pub fn router_with_overview_config(pool: PgPool, config: OverviewConfig) -> Rout
             "/v1/repositories/completed-rule-sets",
             get(completed_rule_sets),
         )
+        .route_layer(middleware::from_fn(require_viewer))
         .route_layer(middleware::from_fn(log_read_request))
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
@@ -101,6 +112,28 @@ pub fn router_with_overview_config(pool: PgPool, config: OverviewConfig) -> Rout
         .with_state(pool)
 }
 
+#[derive(Clone, Copy)]
+struct Viewer(i64);
+
+impl Viewer {
+    fn parse(value: &str) -> Option<Self> {
+        let canonical = value.bytes().all(|byte| byte.is_ascii_digit()) && !value.starts_with('0');
+        canonical.then(|| value.parse().ok()).flatten().map(Self)
+    }
+}
+
+async fn require_viewer(mut request: Request, next: Next) -> Result<Response, StatusCode> {
+    let mut values = request.headers().get_all(VIEWER_HEADER).iter();
+    let viewer = match (values.next(), values.next()) {
+        (Some(value), None) => value.to_str().ok().and_then(Viewer::parse),
+        _ => None,
+    };
+    request
+        .extensions_mut()
+        .insert(viewer.ok_or(StatusCode::BAD_REQUEST)?);
+    Ok(next.run(request).await)
+}
+
 async fn log_read_request(path: MatchedPath, request: Request, next: Next) -> Response {
     if !matches!(*request.method(), Method::GET | Method::HEAD) {
         return next.run(request).await;
@@ -126,7 +159,16 @@ pub async fn run_with_overview_config(
     pool: PgPool,
     config: OverviewConfig,
 ) -> std::io::Result<()> {
-    serve(listener, router_with_overview_config(pool, config))
+    run_with_config(listener, pool, config, ViewerConfig::default()).await
+}
+
+pub async fn run_with_config(
+    listener: TcpListener,
+    pool: PgPool,
+    config: OverviewConfig,
+    viewer: ViewerConfig,
+) -> std::io::Result<()> {
+    serve(listener, router_with_config(pool, config, viewer))
         .with_graceful_shutdown(shutdown_signal())
         .await
 }
@@ -436,6 +478,17 @@ async fn repository_overview(
     repository_overview::read(&pool, &config, query.include_archived)
         .await
         .map(Json)
+        .map_err(|error| read_failure(&error))
+}
+
+async fn viewer_access(
+    State(pool): State<PgPool>,
+    Extension(config): Extension<ViewerConfig>,
+    Extension(Viewer(viewer)): Extension<Viewer>,
+) -> Result<Json<Value>, StatusCode> {
+    viewer_access::may_sign_in(&pool, viewer, config.access_max_age)
+        .await
+        .map(|eligible| Json(json!({ "eligible": eligible })))
         .map_err(|error| read_failure(&error))
 }
 

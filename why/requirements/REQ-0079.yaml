@@ -1,0 +1,15 @@
+id: REQ-0079
+name: Report Viewer Sign-in Eligibility
+area: access
+description: >-
+  The ledger must report whether a viewer may sign in. A viewer may sign in
+  when stored access that is not older than the stated maximum age lists
+  them as a collaborator of a repository whose access covers all
+  collaborators, or as an administrator of any repository. A viewer without
+  such access, including one the ledger does not know, must not be eligible.
+rationale: >-
+  Admission follows what the platform grants, and access that is no longer
+  refreshed stops granting rights, so a viewer without current access data
+  gets nothing.
+decisions:
+  - why:DEC-0036

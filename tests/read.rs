@@ -1,6 +1,7 @@
 mod support {
     pub mod envelope;
     pub mod http_get;
+    pub mod http_get_as;
     pub mod http_post;
     pub mod http_response;
     pub mod migrated;

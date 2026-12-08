@@ -18,6 +18,7 @@ The ledger stores its data in PostgreSQL and is configured through environment v
 | `LEDGER_LISTEN_ADDRESS` | Address to listen on. Defaults to `0.0.0.0:8080`. |
 | `LEDGER_OVERVIEW_HEARTBEAT_STALE_SECONDS` | Maximum age of a completed sync in positive whole seconds. Defaults to `3600`. |
 | `LEDGER_OVERVIEW_GRACE_SECONDS` | Grace period for a head without evidence in whole seconds, including zero. Defaults to `3600`. |
+| `LEDGER_VIEWER_ACCESS_MAX_AGE_SECONDS` | Maximum age of stored repository access in positive whole seconds before it stops granting sign-in. Defaults to `86400`. |
 | `LEDGER_OVERVIEW_OVERDUE_STEP_SECONDS` | Comma-separated step starts in whole seconds after the grace period, beginning at zero and strictly increasing. Defaults to `0,86400,259200,604800` (immediately, then at 1, 3 and 7 days overdue). |
 
 `ledger migrate` applies the embedded migrations and logs each applied migration's version and name. If it applies none, it logs that the schema is already up to date. Starting `ledger` never migrates. `GET /healthz` answers while the process runs, and `GET /readyz` answers only when the database is reachable and has the schema this build requires.
@@ -28,6 +29,8 @@ The ledger accepts attestations with `POST /v1/attestations` and serves them wit
 
 Trusted collectors send repository inventory, optional per-repository user access, default-branch head observations and sync heartbeats through the ledger's [internal platform sync endpoint](why/contracts/ingest/platform-sync.md).
 The ledger appends a head only when it differs from the nearest stored earlier observation for that repository and branch, or when no earlier observation exists. Exact retries leave the original observation intact.
+
+Every read names its viewer in the `X-Viewer-Id` header and is rejected with `400` without it. `GET /v1/viewer/access` reports whether the viewer may sign in. See the [viewer access contract](why/contracts/read/viewer-access.md).
 
 `GET /v1/repositories/overview` serves repository status, monitoring settings, the collector heartbeat and the latest check, release and deployment in one read. See the [repository overview contract](why/contracts/read/repository-overview.md).
 

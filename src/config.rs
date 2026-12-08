@@ -8,6 +8,7 @@ const DEFAULT_LISTEN_ADDRESS: &str = "0.0.0.0:8080";
 const HEARTBEAT_STALE_SECONDS: &str = "LEDGER_OVERVIEW_HEARTBEAT_STALE_SECONDS";
 const GRACE_SECONDS: &str = "LEDGER_OVERVIEW_GRACE_SECONDS";
 const OVERDUE_STEP_SECONDS: &str = "LEDGER_OVERVIEW_OVERDUE_STEP_SECONDS";
+const ACCESS_MAX_AGE_SECONDS: &str = "LEDGER_VIEWER_ACCESS_MAX_AGE_SECONDS";
 
 pub fn database_url() -> Result<String> {
     std::env::var(DATABASE_URL).with_context(|| format!("{DATABASE_URL} must be set"))
@@ -69,6 +70,34 @@ impl OverviewConfig {
                         .is_sorted_by(|left, right| left < right),
                 "{OVERDUE_STEP_SECONDS} must start at zero and strictly increase"
             );
+        }
+        Ok(config)
+    }
+}
+
+#[derive(Clone)]
+pub struct ViewerConfig {
+    pub(crate) access_max_age: TimeDelta,
+}
+
+impl Default for ViewerConfig {
+    fn default() -> Self {
+        Self {
+            access_max_age: TimeDelta::hours(24),
+        }
+    }
+}
+
+impl ViewerConfig {
+    pub fn from_env() -> Result<Self> {
+        let mut config = Self::default();
+        if let Some(value) = optional_env(ACCESS_MAX_AGE_SECONDS)? {
+            config.access_max_age =
+                TimeDelta::try_seconds(seconds(&value, ACCESS_MAX_AGE_SECONDS)?)
+                    .filter(|duration| *duration > TimeDelta::zero())
+                    .with_context(|| {
+                        format!("{ACCESS_MAX_AGE_SECONDS} must be a positive duration")
+                    })?;
         }
         Ok(config)
     }

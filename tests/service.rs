@@ -1,5 +1,6 @@
 mod support {
     pub mod http_get;
+    pub mod http_get_as;
     pub mod http_response;
     pub mod postgres;
 }

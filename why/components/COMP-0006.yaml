@@ -10,6 +10,8 @@ scope:
   - >-
     Stores current repository monitoring settings and reads them alongside inventory and evidence.
   - >-
+    Decides from stored, fresh repository access whether a viewer may sign in.
+  - >-
     Derives each repository's status on read from heartbeats, sampled heads and check evidence.
 out_of_scope:
   - description: Reading the thresholds from the environment.
@@ -26,6 +28,7 @@ files:
   - src/repository_overview.rs
   - src/repository_overview.sql
   - src/repository_monitoring.rs
+  - src/viewer_access.rs
   - why/contracts/ingest/platform-sync.schema.json
   - why/contracts/ingest/repository-monitoring.schema.json
 depends_on:
@@ -40,3 +43,4 @@ requirements:
   - REQ-0071
   - REQ-0072
   - REQ-0077
+  - REQ-0079

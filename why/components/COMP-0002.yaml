@@ -12,6 +12,8 @@ scope:
   - >-
     Answers the liveness and readiness probes.
   - >-
+    Rejects a Read API request that does not name exactly one valid viewer before any storage call.
+  - >-
     Logs the duration and outcome of Read API requests.
 out_of_scope:
   - description: Validating the content of an ingested document.
@@ -80,3 +82,5 @@ requirements:
   - REQ-0073
   - REQ-0074
   - REQ-0075
+  - REQ-0078
+  - REQ-0079

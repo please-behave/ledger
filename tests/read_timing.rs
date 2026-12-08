@@ -83,6 +83,7 @@ async fn read_requests_log_timing_and_omit_request_data() {
                 Request::get(format!(
                     "/v1/attestations/{path_id}?private_query=private-value"
                 ))
+                .header("x-viewer-id", "1")
                 .header("x-private-header", "private-header-value")
                 .body(Body::from("private-body"))
                 .unwrap(),

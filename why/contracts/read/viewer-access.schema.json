@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Viewer access",
+  "description": "Whether the viewer may sign in.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["eligible"],
+  "properties": {
+    "eligible": { "type": "boolean" }
+  }
+}

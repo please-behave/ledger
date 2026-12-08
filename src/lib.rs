@@ -13,3 +13,4 @@ mod repository_overview;
 pub mod rule_digest;
 mod rule_set_registration;
 mod target_registration;
+mod viewer_access;

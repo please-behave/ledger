@@ -1,0 +1,15 @@
+# Viewer access
+
+Producer: the ledger. Consumer: the cockpit. All paths of this API start with `/v1/`; the compatibility version is in [api.yaml](api.yaml). [viewer-access.schema.json](viewer-access.schema.json) defines the structure of the response.
+
+## Viewer
+
+Every read of this API, including this one, names its viewer in the request header `X-Viewer-Id`. The value is the immutable platform user ID of the signed-in person as a decimal integer without sign, spaces or leading zeros, from 1 up to 9223372036854775807. The consumer supplies it from its authenticated session and never from client input (why:DEC-0036, why:DEC-0007). The ledger answers `400` to a read without the header, with more than one such header or with an invalid value, before any other check. The viewer is not a query parameter, so it never appears in a URL or a log line. The health probes do not carry a viewer.
+
+## Read
+
+`GET /v1/viewer/access` answers with `200` and `{"eligible": true}` when the viewer may sign in, and `{"eligible": false}` otherwise.
+
+A viewer may sign in when stored repository access lists them as a collaborator of a repository whose access covers all collaborators, or as an administrator of any repository, including a public one whose access covers only administrators. Access counts only while its read time is not older than the maximum age, which the ledger configures (`LEDGER_VIEWER_ACCESS_MAX_AGE_SECONDS`, default 24 hours), and only for a repository that is not marked gone. A viewer the ledger holds no such access for, or whose access is all stale, is not eligible: the answer is `200` with `false`, never an error.
+
+The read changes nothing.

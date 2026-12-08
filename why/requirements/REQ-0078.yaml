@@ -1,0 +1,14 @@
+id: REQ-0078
+name: Identify the Viewer on Every Read
+area: access
+description: >-
+  Every read of the Read API must name its viewer by the immutable platform
+  user ID, a positive integer, supplied by the authenticated call of the
+  consumer. The ledger must reject a read that names no viewer, names more
+  than one or names an invalid one, and must take the viewer from nowhere
+  else.
+rationale: >-
+  Reads can be scoped to what the viewer may see, and a consumer cannot
+  widen that scope through request parameters.
+decisions:
+  - why:DEC-0036

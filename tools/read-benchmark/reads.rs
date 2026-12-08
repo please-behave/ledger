@@ -101,7 +101,11 @@ fn uri<'a>(path: &str, query: impl IntoIterator<Item = (&'a str, &'a str)>) -> S
 pub async fn get(router: &Router, uri: &str) -> Result<axum::body::Bytes> {
     let response = router
         .clone()
-        .oneshot(Request::get(uri).body(body::Body::empty())?)
+        .oneshot(
+            Request::get(uri)
+                .header("x-viewer-id", "1")
+                .body(body::Body::empty())?,
+        )
         .await?;
     ensure!(
         response.status().is_success(),
