@@ -2731,7 +2731,7 @@ async fn repository_monitoring_round_trips_through_the_overview() {
 async fn repository_monitoring_validates_the_request_and_exact_repository_key() {
     let postgres = postgres().await;
     let pool = migrated_pool(&postgres).await;
-    let address = start_service(pool).await;
+    let address = start_service(pool.clone()).await;
     let repository = "github.com/owner/unmanaged";
     let actor = monitoring_actor(repository);
     let mut setting = actor.clone();
@@ -2760,7 +2760,7 @@ async fn repository_monitoring_validates_the_request_and_exact_repository_key() 
     sync_at(
         address,
         "owner/*",
-        chrono::Utc::now(),
+        database_now(&pool).await,
         &[("unmanaged", false)],
         &[],
     )

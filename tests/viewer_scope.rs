@@ -7,6 +7,7 @@ mod support {
     pub mod postgres;
 }
 
+use chrono::SubsecRound;
 use ledger::http;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -78,7 +79,7 @@ fn access(coverage: &str, read_at: chrono::DateTime<chrono::Utc>, users: &[i64])
 }
 
 async fn seed(address: SocketAddr) {
-    let now = chrono::Utc::now();
+    let now = chrono::Utc::now().trunc_subsecs(0);
     let stale = now - chrono::TimeDelta::days(3);
     let inventory: Vec<Value> = [
         ("open", access("administrators", now, &[OWNER])),
