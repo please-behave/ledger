@@ -57,7 +57,9 @@ beyond the time bound do not affect that scan, including new versions that
 rename a rule. If another registration becomes visible at or before the bound,
 the cursor is invalid and the consumer can start a new scan. The ledger
 returns `400` for an invalid limit, cursor, `include_archived` or `q`, repeated
-parameters or unknown parameters. A cursor must come from a read with the same `q`. A page shorter than the limit ends the scan.
+parameters or unknown parameters. A cursor must come from a read with the same `q` and name the version the
+read summarizes; a cursor that names an older matching version is invalid.
+A page shorter than the limit ends the scan.
 
 The read changes nothing. The ledger returns texts as stored. Consumers must
 treat them as untrusted data and escape them for the display context. For all
