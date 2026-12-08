@@ -811,6 +811,7 @@ impl RegistryPage {
 
 async fn rules(
     State(pool): State<PgPool>,
+    visible: Visible,
     Query(page): Query<RulePage>,
 ) -> Result<Json<Vec<database::RegistryEntry<database::RegisteredRule>>>, StatusCode> {
     if page
@@ -826,14 +827,15 @@ async fn rules(
         include_archived: page.include_archived,
     }
     .parameters()?;
-    paged_response(database::registered_rules(&pool, &read, page.q.as_deref()).await)
+    paged_response(database::registered_rules(&pool, &read, page.q.as_deref(), &visible.0).await)
 }
 
 async fn rule_sets(
     State(pool): State<PgPool>,
+    visible: Visible,
     Query(page): Query<RegistryPage>,
 ) -> Result<Json<Vec<database::RegistryEntry<database::RuleSetSummary>>>, StatusCode> {
-    paged_response(database::registered_sets(&pool, &page.parameters()?).await)
+    paged_response(database::registered_sets(&pool, &page.parameters()?, &visible.0).await)
 }
 
 fn paged_response<T>(
@@ -862,10 +864,11 @@ async fn rule_set_detail(
 
 async fn rule_set_compliance(
     State(pool): State<PgPool>,
+    visible: Visible,
     Query(identity): Query<RegistryIdentity>,
 ) -> Result<Json<Vec<database::RuleSetCompliance>>, StatusCode> {
     let (source, path, id) = identity.parts()?;
-    database::rule_set_compliance(&pool, source, path, id)
+    database::rule_set_compliance(&pool, source, path, id, &visible.0)
         .await
         .map(Json)
         .map_err(|error| read_failure(&error))

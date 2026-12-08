@@ -64,6 +64,7 @@ contracts:
       - REQ-0063
       - REQ-0075
       - REQ-0078
+      - REQ-0080
   - id: CON-0008
     name: Registered Rule Versions
     document: rule.md
@@ -81,6 +82,7 @@ contracts:
       - REQ-0063
       - REQ-0075
       - REQ-0078
+      - REQ-0080
   - id: CON-0012
     name: Registered Rule Set Versions
     document: rule-set.md
@@ -98,6 +100,7 @@ contracts:
       - REQ-0040
       - REQ-0063
       - REQ-0078
+      - REQ-0080
   - id: CON-0014
     name: Completed Rule Sets by Repository
     document: completed-rule-sets.md

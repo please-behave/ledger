@@ -33,7 +33,9 @@ Each summary has `archived` ([DEC-0005](../../decisions/DEC-0005.yaml)). It is
 `true` when the rule was a member of a Rule Set version and its newest
 version is a member of no version of a Rule Set that is not archived, as
 [registered Rule Sets](rule-sets.md) define it. A rule that never belonged to a
-Rule Set has `archived: false`. Archived rules appear only when
+Rule Set has `archived: false`. Whether a Rule Set is archived follows the
+viewer's [visibility](viewer-access.md#visibility), as
+[registered Rule Sets](rule-sets.md) state. Archived rules appear only when
 `include_archived` is `true`, and the filter applies before the page limit.
 
 Without `q`, a summary describes the greatest registered version. With `q`,

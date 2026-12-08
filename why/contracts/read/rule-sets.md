@@ -15,7 +15,9 @@ Each summary has `archived` ([DEC-0005](../../decisions/DEC-0005.yaml)). It is
 `true` when no repository has a current binding of any version of the set.
 A current binding is one that [the compliance read](rule-set-compliance.md)
 reports: a binding with the `check` execution point in the newest `check`
-attestation of a repository, whether or not that repository is archived. The
+attestation of a repository, whether or not that repository is archived. Only
+repositories the viewer can see ([visibility](viewer-access.md#visibility))
+count, so a set bound only in other repositories is archived for that viewer. The
 optional `include_archived` query parameter is `true` or `false`, defaults to
 `false` and returns archived sets only when `true`. The filter applies before
 the page limit, and a malformed value returns `400`.

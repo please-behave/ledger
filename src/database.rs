@@ -582,7 +582,7 @@ macro_rules! latest_check_per_repository {
     };
 }
 
-// A Rule Set is in use while a repository's newest check attestation binds one of its versions.
+// A Rule Set is in use while the newest check attestation of a repository the viewer can see binds one of its versions.
 const ARCHIVE_STATE: &str = concat!(
     r#"set_in_use as (
         select distinct binding->>'source' as source, binding->>'path' as path,
@@ -591,7 +591,7 @@ const ARCHIVE_STATE: &str = concat!(
     latest_check_per_repository!(),
     r#") a
         cross join lateral jsonb_array_elements(a.rule_sets) as binding
-        where binding->'execution_points' ? 'check'
+        where binding->'execution_points' ? 'check' and a.repository = any($9)
     ), set_members as (
         select member.source, member.path, member.id, member.version,
                sets.source as set_source, sets.path as set_path, sets.id as set_id
@@ -632,21 +632,24 @@ pub(crate) async fn registered_rules(
     pool: &PgPool,
     read: &RegistryRead,
     search: Option<&str>,
+    visible: &[String],
 ) -> Result<Option<Vec<RegistryEntry<RegisteredRule>>>, sqlx::Error> {
-    registry_page(pool, read, search, Registry::Rules).await
+    registry_page(pool, read, search, visible, Registry::Rules).await
 }
 
 pub(crate) async fn registered_sets(
     pool: &PgPool,
     read: &RegistryRead,
+    visible: &[String],
 ) -> Result<Option<Vec<RegistryEntry<RuleSetSummary>>>, sqlx::Error> {
-    registry_page(pool, read, None, Registry::RuleSets).await
+    registry_page(pool, read, None, visible, Registry::RuleSets).await
 }
 
 async fn registry_page<T>(
     pool: &PgPool,
     read: &RegistryRead,
     search: Option<&str>,
+    visible: &[String],
     registry: Registry,
 ) -> Result<Option<Vec<RegistryEntry<T>>>, sqlx::Error>
 where
@@ -768,6 +771,7 @@ where
         .bind(read.limit)
         .bind(read.include_archived)
         .bind(search)
+        .bind(visible)
         .fetch_all(&mut *transaction)
         .await?;
     transaction.commit().await?;
@@ -912,15 +916,18 @@ pub(crate) async fn rule_set_compliance(
     source: &str,
     path: &str,
     id: &str,
+    visible: &[String],
 ) -> Result<Vec<RuleSetCompliance>, sqlx::Error> {
     sqlx::query_as(rule_set_compliance_query!(
-        "and (binding->>'source', binding->>'path', binding->>'id') = ($1, $2, $3)",
+        "and (binding->>'source', binding->>'path', binding->>'id') = ($1, $2, $3)
+         and a.repository = any($4)",
         "select repository, version, registered, complete, non_passing_members
          from compliance order by repository, version"
     ))
     .bind(source)
     .bind(path)
     .bind(id)
+    .bind(visible)
     .fetch_all(pool)
     .await
 }

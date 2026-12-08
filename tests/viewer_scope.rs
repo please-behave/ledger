@@ -132,16 +132,19 @@ async fn register_set(address: SocketAddr) {
     .expect("the request finishes");
     assert_eq!(status, 200, "{receipt}");
     let receipt: Value = serde_json::from_str(&receipt).expect("a JSON receipt");
-    post_ok(
-        address,
-        "/v1/rule-set-registrations",
-        json!({"sender": "ci", "commit": COMMIT, "sets": [{
-            "source": SET_SOURCE, "path": ".", "id": "baseline", "version": "1.0",
+    let sets = ["baseline", "private"].map(|id| {
+        json!({
+            "source": SET_SOURCE, "path": ".", "id": id, "version": "1.0",
             "members": [{
                 "source": rule()["source"], "path": rule()["path"], "id": "member",
                 "version": "1.0", "digest": receipt["outcomes"][0]["digest"], "enabled": true
             }]
-        }]}),
+        })
+    });
+    post_ok(
+        address,
+        "/v1/rule-set-registrations",
+        json!({"sender": "ci", "commit": COMMIT, "sets": sets}),
         200,
     )
     .await;
@@ -177,6 +180,19 @@ async fn facts(address: SocketAddr, repository: &str) {
         201,
     )
     .await;
+}
+
+// The newest check of the hidden repository binds only the set no visible repository uses.
+async fn bind_private_set(address: SocketAddr) {
+    let mut report = envelope(HIDDEN, &["check"], COMMIT, &["PASS"]);
+    report["attestation"]["rule_sets"] = json!([{
+        "source": SET_SOURCE, "path": ".", "id": "private", "version": "1.0",
+        "execution_points": ["check"]
+    }]);
+    report["attestation"]["results"][0]["rule"] = json!({
+        "source": rule()["source"], "path": rule()["path"], "id": "member"
+    });
+    post_ok(address, "/v1/attestations", report, 201).await;
 }
 
 async fn scoped_service() -> (SocketAddr, impl Sized) {
@@ -257,6 +273,74 @@ async fn completed_rule_sets_cover_only_visible_repositories() {
         .await;
         assert_eq!(status, 200);
         assert_eq!(repositories(&sets), expected, "viewer {viewer}");
+    }
+}
+
+// @verifies REQ-0080: Rule Set compliance lists only repositories the viewer can see.
+#[tokio::test(flavor = "multi_thread")]
+async fn rule_set_compliance_covers_only_visible_repositories() {
+    let (address, _postgres) = scoped_service().await;
+    bind_private_set(address).await;
+    let identity = |id: &str| {
+        format!(
+            "/v1/rule-sets/compliance?source={}&path=.&id={id}",
+            encoded(SET_SOURCE)
+        )
+    };
+    for (viewer, baseline, private) in [
+        (FOREIGN, vec![OPEN], vec![]),
+        (MEMBER, vec![OPEN, SHARED], vec![]),
+        (OWNER, vec![OPEN, SHARED], vec![HIDDEN]),
+    ] {
+        for (id, expected) in [("baseline", baseline), ("private", private)] {
+            let (status, entries) = read_as(address, viewer, identity(id)).await;
+            assert_eq!(status, 200);
+            assert_eq!(repositories(&entries), expected, "viewer {viewer} {id}");
+        }
+    }
+}
+
+// @verifies REQ-0080: a Rule Set used only in repositories the viewer cannot see is listed as
+// unused, and its definition stays visible.
+#[tokio::test(flavor = "multi_thread")]
+async fn rule_set_usage_counts_only_visible_repositories() {
+    let (address, _postgres) = scoped_service().await;
+    bind_private_set(address).await;
+    for (viewer, archived) in [(FOREIGN, true), (MEMBER, true), (OWNER, false)] {
+        let (status, sets) = read_as(
+            address,
+            viewer,
+            "/v1/rule-sets?include_archived=true".into(),
+        )
+        .await;
+        assert_eq!(status, 200);
+        let state: Vec<(&str, bool)> = sets
+            .as_array()
+            .expect("an array")
+            .iter()
+            .map(|set| {
+                (
+                    set["id"].as_str().unwrap(),
+                    set["archived"].as_bool().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            state,
+            vec![("baseline", false), ("private", archived)],
+            "viewer {viewer}"
+        );
+        let (status, versions) = read_as(
+            address,
+            viewer,
+            format!(
+                "/v1/rule-sets/detail?source={}&path=.&id=private",
+                encoded(SET_SOURCE)
+            ),
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(versions.as_array().expect("an array").len(), 1);
     }
 }
 

@@ -2855,13 +2855,13 @@ async fn registry_ids(address: SocketAddr, path: &str) -> Vec<(String, bool)> {
 #[tokio::test(flavor = "multi_thread")]
 async fn registry_reads_derive_archived_sets_and_rules() {
     let postgres = postgres().await;
-    let address = start_service(migrated_pool(&postgres).await).await;
+    let address = start_open_service(migrated_pool(&postgres).await).await;
     let rules = register_compliance_rules(address).await;
     register_retired_rules(address).await;
     ingest(
         address,
         compliance_evidence(
-            "bound",
+            "github.com/owner/bound",
             &["check"],
             &[set_binding("baseline", "1.0", &["check"])],
             &rules,

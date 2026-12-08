@@ -35,5 +35,7 @@ version registered without these fields counts and needs `PASS`. The
 apply the same rule.
 
 An unregistered bound version has `registered: false`, `complete: false` and
-an empty `non_passing_members` list. The read uses current registrations and
+an empty `non_passing_members` list. The response omits repositories the viewer cannot see
+([visibility](viewer-access.md#visibility)).
+The read uses current registrations and
 changes no stored data.

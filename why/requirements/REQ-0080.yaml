@@ -11,6 +11,11 @@ description: >-
   attestation, must answer as for a repository the
   ledger does not know, so that the viewer cannot tell the two apart. A
   repository without current stored access must not be visible to anyone.
+  Rule and Rule Set definitions are catalog data and stay visible to every
+  viewer, but their usage must count only visible repositories: the usage
+  state of a Rule Set or rule and the repositories listed as binding a Rule
+  Set. A Rule Set used only in repositories the viewer cannot see must read as
+  unused.
 rationale: >-
   Each viewer sees what they can see at the platform and nothing a guessed
   identifier, filter or cursor could reveal beyond it.
