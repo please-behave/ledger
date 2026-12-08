@@ -1368,14 +1368,18 @@ macro_rules! linked_commit_column {
     };
 }
 
-pub async fn latest_attestations(pool: &PgPool) -> Result<Vec<Summary>, sqlx::Error> {
+pub async fn latest_attestations(
+    pool: &PgPool,
+    visible: &[String],
+) -> Result<Vec<Summary>, sqlx::Error> {
     sqlx::query_as(summary_query!(
         "(select distinct on (repository, execution_points, context) * from attestations \
-          where commit_sha is not null \
+          where commit_sha is not null and repository = any($1) \
           order by repository, execution_points, context nulls first, received_at desc, id desc) a \
          order by a.repository, a.execution_points, a.context nulls first",
         ", a.context"
     ))
+    .bind(visible)
     .fetch_all(pool)
     .await
 }
@@ -1395,10 +1399,11 @@ pub(crate) async fn attestation_history(
     limit: i64,
     repository: Option<&str>,
     filters: &HistoryFilters,
+    visible: &[String],
 ) -> Result<Vec<Summary>, sqlx::Error> {
     sqlx::query_as(summary_query!(
         "(select * from attestations where ($1::uuid is null or id < $1) \
-          and ($3::text is null or repository = $3) \
+          and ($3::text is null or repository = $3) and repository = any($9) \
           and (cardinality($4::text[]) = 0 or sender = any($4)) \
           and (cardinality($5::text[]) = 0 or overall = any($5)) \
           and (cardinality($6::text[]) = 0 or execution_points && $6) \
@@ -1424,6 +1429,7 @@ pub(crate) async fn attestation_history(
     .bind(&filters.execution_points)
     .bind((!filters.search_terms.is_empty()).then_some(Json(&filters.search_terms)))
     .bind(&filters.contexts)
+    .bind(visible)
     .fetch_all(pool)
     .await
 }
@@ -1470,9 +1476,10 @@ pub(crate) async fn commit_attestations(
 pub async fn attestation(
     pool: &PgPool,
     id: Uuid,
+    visible: &[String],
 ) -> Result<Option<StoredAttestation>, sqlx::Error> {
     let attestation = sqlx::query(summary_query!(
-        "attestations a where a.id = $1",
+        "attestations a where a.id = $1 and a.repository = any($2)",
         linked_commit_column!(),
         ", a.agent, a.context, (select coalesce(jsonb_agg(
                 case when s.description is null then binding
@@ -1485,6 +1492,7 @@ pub async fn attestation(
              and s.id = binding->>'id' and s.version = binding->>'version') as rule_sets"
     ))
     .bind(id)
+    .bind(visible)
     .fetch_optional(pool)
     .await?;
     let Some(attestation) = attestation else {

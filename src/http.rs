@@ -376,8 +376,11 @@ async fn register_targets(
     Ok(Json(RegistrationReceipt { outcomes }))
 }
 
-async fn latest(State(pool): State<PgPool>) -> Result<Json<Vec<database::Summary>>, StatusCode> {
-    database::latest_attestations(&pool)
+async fn latest(
+    State(pool): State<PgPool>,
+    visible: Visible,
+) -> Result<Json<Vec<database::Summary>>, StatusCode> {
+    database::latest_attestations(&pool, &visible.0)
         .await
         .map(Json)
         .map_err(|error| read_failure(&error))
@@ -464,6 +467,7 @@ fn search_terms(value: &str) -> Option<Vec<String>> {
 
 async fn history(
     State(pool): State<PgPool>,
+    visible: Visible,
     RawQuery(query): RawQuery,
 ) -> Result<Json<Vec<database::Summary>>, StatusCode> {
     let page = HistoryPage::parse(query.as_deref()).ok_or(StatusCode::BAD_REQUEST)?;
@@ -473,6 +477,7 @@ async fn history(
         page.limit,
         page.repository.as_deref(),
         &page.filters,
+        &visible.0,
     )
     .await
     .map(Json)
@@ -481,10 +486,11 @@ async fn history(
 
 async fn read(
     State(pool): State<PgPool>,
+    visible: Visible,
     Path(id): Path<String>,
 ) -> Result<Json<database::StoredAttestation>, StatusCode> {
     let id: Uuid = id.parse().map_err(|_| StatusCode::BAD_REQUEST)?;
-    match database::attestation(&pool, id).await {
+    match database::attestation(&pool, id, &visible.0).await {
         Ok(Some(attestation)) => Ok(Json(attestation)),
         Ok(None) => Err(StatusCode::NOT_FOUND),
         Err(error) => Err(read_failure(&error)),

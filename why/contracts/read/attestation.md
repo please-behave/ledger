@@ -10,7 +10,7 @@ Producer: the ledger. Consumer: the cockpit. All paths of this API start with `/
 | --- | --- |
 | `200` | The body contains the attestation's summary fields, its `rule_sets` bindings and its `results` in reported order. Its `result_count` equals the length of `results`. |
 | `400` | The identifier is not a UUID. |
-| `404` | No attestation has the identifier. |
+| `404` | No attestation of a repository the viewer can see ([visibility](viewer-access.md#visibility)) has the identifier. The answer is the same for an attestation of another repository. |
 
 The read changes nothing.
 

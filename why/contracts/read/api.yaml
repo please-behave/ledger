@@ -15,6 +15,7 @@ contracts:
       - REQ-0064
       - REQ-0074
       - REQ-0078
+      - REQ-0080
   - id: CON-0003
     name: Attestation
     document: attestation.md
@@ -35,6 +36,7 @@ contracts:
       - REQ-0067
       - REQ-0074
       - REQ-0078
+      - REQ-0080
   - id: CON-0004
     name: Attestation History
     document: history.md
@@ -52,6 +54,7 @@ contracts:
       - REQ-0068
       - REQ-0074
       - REQ-0078
+      - REQ-0080
   - id: CON-0007
     name: Registered Rules
     document: rules.md

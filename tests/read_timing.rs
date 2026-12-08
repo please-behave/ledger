@@ -35,6 +35,18 @@ impl Write for LogBuffer {
 async fn read_requests_log_timing_and_omit_request_data() {
     let postgres = postgres().await;
     let pool = migrated_pool(&postgres).await;
+    sqlx::raw_sql(
+        "insert into repository_inventory
+             (platform, host, owner, name, sender, default_branch, archived, fork,
+              first_seen_at, last_seen_at)
+         values ('github', 'github.com', 'example', 'private-body', 'test', 'main', false, false,
+                 now(), now());
+         insert into repository_access (platform, host, owner, name, coverage, read_at)
+         values ('github', 'github.com', 'example', 'private-body', 'administrators', now())",
+    )
+    .execute(&pool)
+    .await
+    .expect("make the repository visible to every viewer");
     let app = http::router(pool.clone());
     let logs = LogBuffer::default();
     let subscriber = tracing_subscriber::fmt()

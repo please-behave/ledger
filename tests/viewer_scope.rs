@@ -423,3 +423,124 @@ async fn commit_reads_hide_invisible_repositories() {
         (200, json!({"evidence": null}))
     );
 }
+
+async fn stored_ids(address: SocketAddr) -> Vec<(&'static str, String)> {
+    let mut ids = Vec::new();
+    for repository in REPOSITORIES.into_iter().chain([UNKNOWN]) {
+        let report = envelope(repository, &["check"], COMMIT, &["PASS"]);
+        let (status, receipt) = tokio::task::spawn_blocking(move || {
+            post(address, "/v1/attestations", &report.to_string())
+        })
+        .await
+        .expect("the request finishes");
+        assert_eq!(status, 201, "{receipt}");
+        let receipt: Value = serde_json::from_str(&receipt).expect("a JSON receipt");
+        ids.push((
+            repository,
+            receipt["id"].as_str().expect("an id").to_owned(),
+        ));
+    }
+    ids
+}
+
+// @verifies REQ-0080: the latest attestations cover only repositories the viewer can see.
+#[tokio::test(flavor = "multi_thread")]
+async fn latest_attestations_cover_only_visible_repositories() {
+    let (address, _postgres) = scoped_service().await;
+    for (viewer, expected) in [
+        (FOREIGN, vec![OPEN]),
+        (MEMBER, vec![OPEN, SHARED]),
+        (OWNER, vec![HIDDEN, OPEN, SHARED]),
+    ] {
+        let (status, latest) = read_as(address, viewer, "/v1/attestations/latest".into()).await;
+        assert_eq!(status, 200);
+        assert_eq!(repositories(&latest), expected, "viewer {viewer}");
+    }
+}
+
+// @verifies REQ-0080: the attestation history, its paging, its repository filter and a guessed
+// cursor reveal nothing of repositories the viewer cannot see.
+#[tokio::test(flavor = "multi_thread")]
+async fn attestation_history_covers_only_visible_repositories() {
+    let (address, _postgres) = scoped_service().await;
+    stored_ids(address).await;
+    for (viewer, expected) in [
+        (FOREIGN, vec![OPEN, OPEN]),
+        (MEMBER, vec![OPEN, OPEN, SHARED, SHARED]),
+        (OWNER, vec![HIDDEN, HIDDEN, OPEN, OPEN, SHARED, SHARED]),
+    ] {
+        let (status, history) = read_as(address, viewer, "/v1/attestations".into()).await;
+        assert_eq!(status, 200);
+        assert_eq!(repositories(&history), expected, "viewer {viewer}");
+
+        let mut pages = Vec::new();
+        let mut path = "/v1/attestations?limit=1".to_owned();
+        loop {
+            let (status, page) = read_as(address, viewer, path).await;
+            assert_eq!(status, 200);
+            let page = page.as_array().expect("an array").clone();
+            let Some(last) = page.last() else { break };
+            path = format!(
+                "/v1/attestations?limit=1&before={}",
+                last["id"].as_str().unwrap()
+            );
+            pages.extend(page);
+        }
+        assert_eq!(repositories(&json!(pages)), expected, "viewer {viewer}");
+    }
+    for repository in [HIDDEN, SHARED, STALE, UNKNOWN] {
+        let (status, history) = read_as(
+            address,
+            FOREIGN,
+            format!("/v1/attestations?repository={}", encoded(repository)),
+        )
+        .await;
+        assert_eq!((status, history), (200, json!([])), "{repository}");
+    }
+    let (_, newest) = read_as(address, OWNER, "/v1/attestations?limit=1".into()).await;
+    let cursor = newest[0]["id"].as_str().unwrap();
+    let (_, foreign) = read_as(
+        address,
+        FOREIGN,
+        format!("/v1/attestations?before={cursor}"),
+    )
+    .await;
+    assert_eq!(repositories(&foreign), [OPEN, OPEN]);
+}
+
+// @verifies REQ-0080: the attestation detail answers as for a missing attestation when the
+// repository is invisible, including a guessed identifier.
+#[tokio::test(flavor = "multi_thread")]
+async fn attestation_detail_hides_invisible_repositories() {
+    let (address, _postgres) = scoped_service().await;
+    let ids = stored_ids(address).await;
+    let detail = |id: &str| format!("/v1/attestations/{id}");
+    let missing = read_as(
+        address,
+        FOREIGN,
+        detail("0192f0a0-0000-7000-8000-000000000001"),
+    )
+    .await;
+    assert_eq!(missing.0, 404);
+    for (repository, id) in &ids {
+        let seen = read_as(address, FOREIGN, detail(id)).await;
+        if *repository == OPEN {
+            assert_eq!(seen.0, 200);
+            assert_eq!(seen.1["repository"], OPEN);
+        } else {
+            assert_eq!(seen, missing, "{repository}");
+        }
+    }
+    let of = |repository: &str| {
+        ids.iter()
+            .find(|(name, _)| *name == repository)
+            .expect("an attestation")
+            .1
+            .clone()
+    };
+    assert_eq!(read_as(address, MEMBER, detail(&of(SHARED))).await.0, 200);
+    assert_eq!(read_as(address, MEMBER, detail(&of(HIDDEN))).await, missing);
+    assert_eq!(read_as(address, MEMBER, detail(&of(STALE))).await, missing);
+    assert_eq!(read_as(address, OWNER, detail(&of(HIDDEN))).await.0, 200);
+    assert_eq!(read_as(address, OWNER, detail(&of(UNKNOWN))).await, missing);
+}

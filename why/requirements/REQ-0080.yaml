@@ -7,7 +7,8 @@ description: >-
   the stated maximum age, lists the viewer or covers only administrators, as
   for a public repository. Lists, counts, status groups and paging must cover
   only those repositories. A read that names a repository the viewer cannot
-  see, by filter, cursor or identifier, must answer as for a repository the
+  see, by filter, cursor or identifier, including the identifier of an
+  attestation, must answer as for a repository the
   ledger does not know, so that the viewer cannot tell the two apart. A
   repository without current stored access must not be visible to anyone.
 rationale: >-

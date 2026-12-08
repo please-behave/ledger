@@ -161,10 +161,11 @@ async fn rule_identity_migrations_preserve_existing_rows_and_legacy_inserts() {
         .fetch_one(&pool)
         .await
         .expect("the legacy attestation ID");
-    let attestation = ledger::database::attestation(&pool, id)
-        .await
-        .expect("read the legacy attestation")
-        .expect("the legacy attestation exists");
+    let attestation =
+        ledger::database::attestation(&pool, id, &["github.com/owner/name".to_owned()])
+            .await
+            .expect("read the legacy attestation")
+            .expect("the legacy attestation exists");
     let response = serde_json::to_value(attestation).expect("serialize the response");
     let unregistered = serde_json::json!({"status": "unverified", "reason": "unregistered"});
     assert_eq!(response["results"][0]["verification"], unregistered);

@@ -1049,7 +1049,7 @@ async fn deployment_read_pages_current_events_and_resolves_references_at_read_ti
 async fn latest_selects_the_newest_attestation_of_every_combination_in_order() {
     let postgres = postgres().await;
     let pool = migrated_pool(&postgres).await;
-    let address = start_service(pool).await;
+    let address = start_open_service(pool).await;
     let (b, a) = ("github.com/o/b", "github.com/o/a");
     ingest(address, envelope(b, &["ci"], &commit('1'), &[])).await;
     ingest(address, envelope(a, &["pre-push", "ci"], &commit('2'), &[])).await;
@@ -1093,7 +1093,7 @@ async fn latest_selects_the_newest_attestation_of_every_combination_in_order() {
 #[tokio::test(flavor = "multi_thread")]
 async fn latest_has_one_entry_per_context_combination() {
     let postgres = postgres().await;
-    let address = start_service(migrated_pool(&postgres).await).await;
+    let address = start_open_service(migrated_pool(&postgres).await).await;
     let repository = "github.com/o/a";
     let with_context = |context: &str, sha: char| {
         let mut body = envelope(repository, &["release"], &commit(sha), &[]);
@@ -1158,9 +1158,13 @@ async fn latest_is_empty_without_attestations() {
 #[tokio::test(flavor = "multi_thread")]
 async fn counts_and_results_follow_the_stored_attestation() {
     let postgres = postgres().await;
-    let address = start_service(migrated_pool(&postgres).await).await;
+    let address = start_open_service(migrated_pool(&postgres).await).await;
     let statuses = ["WARN", "PASS", "NOT_RUN", "WARN", "FAIL", "NOT_RUN", "WARN"];
-    let id = ingest(address, envelope("r", &["ci"], COMMIT, &statuses)).await;
+    let id = ingest(
+        address,
+        envelope("github.com/o/r", &["ci"], COMMIT, &statuses),
+    )
+    .await;
 
     let summaries = latest(address).await;
     let (status, attestation) = read_json(address, format!("/v1/attestations/{id}")).await;
@@ -1171,7 +1175,7 @@ async fn counts_and_results_follow_the_stored_attestation() {
     assert_eq!(status, 200);
     assert_eq!(attestation["id"], id);
     assert_eq!(attestation["sender"], "ci");
-    assert_eq!(attestation["repository"], "r");
+    assert_eq!(attestation["repository"], "github.com/o/r");
     assert_eq!(attestation["commit"], COMMIT);
     assert_eq!(attestation["execution_points"], json!(["ci"]));
     assert_eq!(attestation["overall"], "PASS");
@@ -1214,7 +1218,7 @@ async fn counts_and_results_follow_the_stored_attestation() {
 #[tokio::test(flavor = "multi_thread")]
 async fn attestation_detail_returns_the_stored_rule_set_bindings() {
     let postgres = postgres().await;
-    let address = start_service(migrated_pool(&postgres).await).await;
+    let address = start_open_service(migrated_pool(&postgres).await).await;
     let points = ["check", "pre-push", "ci"];
     let baseline = set_binding("baseline", "2.0", &["pre-push", "check"]);
     let older = set_binding("baseline", "1.0", &["ci"]);
@@ -1233,12 +1237,12 @@ async fn attestation_detail_returns_the_stored_rule_set_bindings() {
         ]}),
     )
     .await;
-    let mut bound = envelope("bound", &points, COMMIT, &["PASS"]);
+    let mut bound = envelope("github.com/o/bound", &points, COMMIT, &["PASS"]);
     bound["attestation"]["rule_sets"] = bindings.clone();
     let mut enriched = bindings;
     enriched[0]["description"] = json!(description);
     enriched[4]["description"] = json!(description);
-    let unbound = envelope("unbound", &points, COMMIT, &["PASS"]);
+    let unbound = envelope("github.com/o/unbound", &points, COMMIT, &["PASS"]);
     let schema: Value = serde_json::from_str(include_str!(
         "../why/contracts/read/attestation.schema.json"
     ))
@@ -1265,8 +1269,8 @@ async fn attestation_detail_returns_the_stored_rule_set_bindings() {
 #[tokio::test(flavor = "multi_thread")]
 async fn results_return_the_stored_rule_identity_when_present() {
     let postgres = postgres().await;
-    let address = start_service(migrated_pool(&postgres).await).await;
-    let mut report = envelope("r", &["ci"], COMMIT, &["PASS"; 3]);
+    let address = start_open_service(migrated_pool(&postgres).await).await;
+    let mut report = envelope("github.com/o/r", &["ci"], COMMIT, &["PASS"; 3]);
     let identity =
         json!({"source": "example.org/Org/Rules", "path": "rules/é & #", "id": "Check<1>"});
     let mut versioned_identity = identity.clone();
@@ -1293,7 +1297,7 @@ async fn results_return_the_stored_rule_identity_when_present() {
 #[tokio::test(flavor = "multi_thread")]
 async fn verification_reflects_a_registration_that_arrives_after_ingest() {
     let postgres = postgres().await;
-    let address = start_service(migrated_pool(&postgres).await).await;
+    let address = start_open_service(migrated_pool(&postgres).await).await;
     let vectors: Value =
         serde_json::from_str(include_str!("../why/contracts/rule-digest/vectors.json")).unwrap();
     let unnamed = &vectors[0]["input"];
@@ -1383,8 +1387,8 @@ async fn verification_reflects_a_registration_that_arrives_after_ingest() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_attestation_without_results_has_zero_counts() {
     let postgres = postgres().await;
-    let address = start_service(migrated_pool(&postgres).await).await;
-    let id = ingest(address, envelope("r", &["ci"], COMMIT, &[])).await;
+    let address = start_open_service(migrated_pool(&postgres).await).await;
+    let id = ingest(address, envelope("github.com/o/r", &["ci"], COMMIT, &[])).await;
 
     let summaries = latest(address).await;
     let (status, attestation) = read_json(address, format!("/v1/attestations/{id}")).await;
@@ -1402,7 +1406,7 @@ async fn an_attestation_without_results_has_zero_counts() {
 async fn unknown_and_malformed_identifiers_are_told_apart() {
     let postgres = postgres().await;
     let address = start_service(migrated_pool(&postgres).await).await;
-    ingest(address, envelope("r", &["ci"], COMMIT, &[])).await;
+    ingest(address, envelope("github.com/o/r", &["ci"], COMMIT, &[])).await;
 
     let (unknown, _) = read(
         address,
@@ -1421,7 +1425,11 @@ async fn reading_changes_nothing() {
     let postgres = postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
-    let id = ingest(address, envelope("r", &["ci"], COMMIT, &["WARN"])).await;
+    let id = ingest(
+        address,
+        envelope("github.com/o/r", &["ci"], COMMIT, &["WARN"]),
+    )
+    .await;
     let snapshot = || async {
         let attestations: Vec<String> =
             sqlx::query_scalar("select attestations::text from attestations order by id")
@@ -1459,7 +1467,7 @@ async fn insert_sequential(pool: &PgPool, count: i64) {
         "insert into attestations \
          (id, received_at, sender, repository, commit_sha, execution_points, overall, schema_version, document) \
          select ('0190a8c2-0000-7000-8000-' || lpad(to_hex(n), 12, '0'))::uuid, \
-                timestamptz '2026-01-01 00:00:00+00', 'ci', 'r', $1, array['ci'], 'PASS', 1, '{}'::jsonb \
+                timestamptz '2026-01-01 00:00:00+00', 'ci', 'github.com/o/r', $1, array['ci'], 'PASS', 1, '{}'::jsonb \
          from generate_series(1, $2::bigint) n",
     )
     .bind(commit('a'))
@@ -1484,7 +1492,7 @@ async fn history_ids(address: SocketAddr, query: &str) -> Vec<String> {
 async fn history_orders_by_identifier_from_greatest_to_smallest() {
     let postgres = postgres().await;
     let pool = migrated_pool(&postgres).await;
-    let address = start_service(pool.clone()).await;
+    let address = start_open_service(pool.clone()).await;
     insert_sequential(&pool, 5).await;
 
     let ids = history_ids(address, "").await;
@@ -1498,7 +1506,11 @@ async fn history_orders_by_identifier_from_greatest_to_smallest() {
 async fn history_returns_the_summaries_of_the_latest_read() {
     let postgres = postgres().await;
     let address = start_service(migrated_pool(&postgres).await).await;
-    ingest(address, envelope("r", &["ci"], COMMIT, &["WARN", "PASS"])).await;
+    ingest(
+        address,
+        envelope("github.com/o/r", &["ci"], COMMIT, &["WARN", "PASS"]),
+    )
+    .await;
 
     let (_, history) = read_json(address, "/v1/attestations".to_string()).await;
 
@@ -1519,7 +1531,7 @@ async fn history_is_empty_without_attestations() {
 async fn history_defaults_to_100_and_allows_at_most_200() {
     let postgres = postgres().await;
     let pool = migrated_pool(&postgres).await;
-    let address = start_service(pool.clone()).await;
+    let address = start_open_service(pool.clone()).await;
     insert_sequential(&pool, 250).await;
 
     assert_eq!(history_ids(address, "").await.len(), 100);
@@ -1532,7 +1544,7 @@ async fn history_defaults_to_100_and_allows_at_most_200() {
 async fn history_before_returns_only_smaller_identifiers() {
     let postgres = postgres().await;
     let pool = migrated_pool(&postgres).await;
-    let address = start_service(pool.clone()).await;
+    let address = start_open_service(pool.clone()).await;
     insert_sequential(&pool, 5).await;
 
     let stored = history_ids(address, &format!("?before={}", sequential_id(3))).await;
@@ -1551,7 +1563,7 @@ async fn history_before_returns_only_smaller_identifiers() {
 async fn history_pages_return_every_attestation_once() {
     let postgres = postgres().await;
     let pool = migrated_pool(&postgres).await;
-    let address = start_service(pool.clone()).await;
+    let address = start_open_service(pool.clone()).await;
     insert_sequential(&pool, 7).await;
 
     let mut seen = Vec::new();
@@ -1559,7 +1571,7 @@ async fn history_pages_return_every_attestation_once() {
     loop {
         let page = history_ids(address, &format!("?limit=3{before}")).await;
         seen.extend(page.clone());
-        ingest(address, envelope("r", &["ci"], COMMIT, &[])).await;
+        ingest(address, envelope("github.com/o/r", &["ci"], COMMIT, &[])).await;
         if page.len() < 3 {
             break;
         }
@@ -1574,7 +1586,7 @@ async fn history_pages_return_every_attestation_once() {
 #[tokio::test(flavor = "multi_thread")]
 async fn history_pages_only_through_the_requested_repository() {
     let postgres = postgres().await;
-    let address = start_service(migrated_pool(&postgres).await).await;
+    let address = start_open_service(migrated_pool(&postgres).await).await;
     let repository = "github.com/owner/project";
     let oldest = ingest(address, envelope(repository, &["ci"], COMMIT, &[])).await;
     ingest(
@@ -1610,23 +1622,43 @@ async fn history_pages_only_through_the_requested_repository() {
 #[tokio::test]
 async fn history_filters_apply_across_pages() {
     let postgres = postgres().await;
-    let address = start_service(migrated_pool(&postgres).await).await;
+    let address = start_open_service(migrated_pool(&postgres).await).await;
 
     let mut ids = Vec::new();
     for (repository, sender, overall, points) in [
-        ("widget", "Release_Ops", "PASS", &["check", "custom"][..]),
-        ("widget", "Release_Ops", "ERROR", &["custom"][..]),
-        ("build", "CI", "FAIL", &["pre-push"][..]),
-        ("widget-tools", "Third_Ops", "PASS", &["custom"][..]),
         (
-            "widget-tools",
+            "github.com/o/widget",
+            "Release_Ops",
+            "PASS",
+            &["check", "custom"][..],
+        ),
+        (
+            "github.com/o/widget",
+            "Release_Ops",
+            "ERROR",
+            &["custom"][..],
+        ),
+        ("github.com/o/build", "CI", "FAIL", &["pre-push"][..]),
+        (
+            "github.com/o/widget-tools",
+            "Third_Ops",
+            "PASS",
+            &["custom"][..],
+        ),
+        (
+            "github.com/o/widget-tools",
             "Release_Ops",
             "FAIL",
             &["custom", "pre-push"][..],
         ),
-        ("widget", "Release_Ops", "PASS", &["check"][..]),
-        ("unrelated", "Release_Ops", "PASS", &["custom"][..]),
-        ("widget", "ReleaseOps", "PASS", &["custom"][..]),
+        ("github.com/o/widget", "Release_Ops", "PASS", &["check"][..]),
+        (
+            "github.com/o/unrelated",
+            "Release_Ops",
+            "PASS",
+            &["custom"][..],
+        ),
+        ("github.com/o/widget", "ReleaseOps", "PASS", &["custom"][..]),
     ] {
         let mut report = envelope(repository, points, COMMIT, &[]);
         report["sender"] = json!(sender);
@@ -1640,14 +1672,18 @@ async fn history_filters_apply_across_pages() {
     let first = history_ids(address, query).await;
     assert_eq!(first, [ids[4].as_str(), ids[2].as_str()]);
 
-    let mut report = envelope("widget", &["custom"], COMMIT, &[]);
+    let mut report = envelope("github.com/o/widget", &["custom"], COMMIT, &[]);
     report["sender"] = json!("Release_Ops");
     let arrival = ingest(address, report).await;
 
     let next = history_ids(address, &format!("{query}&before={}", first[1])).await;
     assert_eq!(next, [ids[0].as_str()]);
     assert_eq!(
-        history_ids(address, &format!("{query}&repository=widget")).await,
+        history_ids(
+            address,
+            &format!("{query}&repository=github.com%2Fo%2Fwidget")
+        )
+        .await,
         [arrival.as_str(), ids[0].as_str()]
     );
     assert_eq!(
@@ -1711,7 +1747,7 @@ async fn history_filters_reject_invalid_values() {
 #[tokio::test(flavor = "multi_thread")]
 async fn attestation_reads_return_the_reported_commit_and_agent() {
     let postgres = postgres().await;
-    let address = start_service(migrated_pool(&postgres).await).await;
+    let address = start_open_service(migrated_pool(&postgres).await).await;
     let repository = "github.com/owner/project";
     let old = ingest(address, envelope(repository, &["check"], COMMIT, &[])).await;
     let mut reported = pre_commit_report(repository);
@@ -1889,7 +1925,7 @@ async fn context_is_ignored_by_evidence_and_overview() {
 #[tokio::test]
 async fn linked_commits_resolve_by_run_repository_and_sender() {
     let postgres = postgres().await;
-    let address = start_service(migrated_pool(&postgres).await).await;
+    let address = start_open_service(migrated_pool(&postgres).await).await;
     let repository = "github.com/owner/project";
     let run_id = "0192f0a0-0000-7000-8000-000000000001";
     let first = commit('1');
