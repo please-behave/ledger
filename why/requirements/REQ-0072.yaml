@@ -6,8 +6,13 @@ description: >-
   actor ID, actor display name and change time. A repository with no stored
   setting must report full monitoring with null metadata. The monitoring
   setting must not affect membership in the overview or status derivation.
+  Each entry must also state whether the viewer administers that repository,
+  by the rule that admits monitoring writes (REQ-0071), so that a consumer
+  offers monitoring controls only to administrators.
 rationale: >-
   Consumers can apply monitoring policy while retaining the repository's
-  observed status.
+  observed status, and can tell a viewer who may change it from one who may
+  not.
 decisions:
   - why:DEC-0032
+  - why:DEC-0036

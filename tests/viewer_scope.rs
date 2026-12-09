@@ -725,3 +725,35 @@ async fn administrators_write_only_for_their_own_public_repository() {
         403
     );
 }
+
+// @verifies REQ-0072: an overview entry states whether the viewer administers that repository.
+#[tokio::test(flavor = "multi_thread")]
+async fn overview_reports_whether_the_viewer_administers() {
+    let (address, _postgres) = scoped_service().await;
+    for (viewer, administered) in [
+        (OWNER, vec![HIDDEN, OPEN, SHARED]),
+        (MEMBER, vec![]),
+        (FOREIGN, vec![]),
+        (PUBLIC_ADMIN, vec![OPEN]),
+    ] {
+        let (status, overview) = read_as(address, viewer, "/v1/repositories/overview".into()).await;
+        assert_eq!(status, 200);
+        let entries = overview["repositories"].as_array().expect("entries");
+        assert!(
+            entries.iter().all(|entry| entry["repository"] != STALE),
+            "stale access, viewer {viewer}"
+        );
+        let mut actual: Vec<&str> = entries
+            .iter()
+            .filter(|entry| entry["viewer_administers"] == true)
+            .filter_map(|entry| entry["repository"].as_str())
+            .collect();
+        actual.sort_unstable();
+        assert_eq!(actual, administered, "viewer {viewer}");
+        assert!(
+            entries
+                .iter()
+                .all(|entry| entry["viewer_administers"].is_boolean())
+        );
+    }
+}

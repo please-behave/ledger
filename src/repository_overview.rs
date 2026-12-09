@@ -1,5 +1,5 @@
 use crate::config::OverviewConfig;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgPool, types::Json};
 
@@ -36,6 +36,7 @@ struct RepositoryEntry {
     latest_deployment: Option<Deployment>,
     #[serde(flatten)]
     monitoring: CurrentSetting,
+    viewer_administers: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -114,6 +115,7 @@ struct RepositoryFacts {
     latest_deployment: Option<Deployment>,
     #[serde(flatten)]
     monitoring: CurrentSetting,
+    viewer_administers: bool,
 }
 
 impl RepositoryFacts {
@@ -141,6 +143,7 @@ impl RepositoryFacts {
             latest_release: self.latest_release,
             latest_deployment: self.latest_deployment,
             monitoring: self.monitoring,
+            viewer_administers: self.viewer_administers,
         }
     }
 
@@ -184,10 +187,14 @@ pub(crate) async fn read(
     config: &OverviewConfig,
     include_archived: bool,
     visible: &[String],
+    viewer: i64,
+    access_max_age: TimeDelta,
 ) -> Result<RepositoryOverview, sqlx::Error> {
     let rows: Vec<OverviewRow> = sqlx::query_as(include_str!("repository_overview.sql"))
         .bind(include_archived)
         .bind(visible)
+        .bind(viewer)
+        .bind(access_max_age.as_seconds_f64())
         .fetch_all(pool)
         .await?;
     // The statement returns its metadata even when there are no repositories.

@@ -12,7 +12,16 @@ with repositories as (
            to_jsonb(release) as latest_release, to_jsonb(deployment) as latest_deployment,
            coalesce(monitoring.mode, 'full') as monitoring, monitoring.note as monitoring_note,
            monitoring.set_by as monitoring_set_by, monitoring.set_by_name as monitoring_set_by_name,
-           monitoring.set_at as monitoring_set_at
+           monitoring.set_at as monitoring_set_at,
+           exists (
+               select 1
+               from repository_access as access
+               join repository_access_users as person using (platform, host, owner, name)
+               where (access.platform, access.host, access.owner, access.name) = (r.platform, r.host, r.owner, r.name)
+                 and person.user_id = $3
+                 and person.administrator
+                 and access.read_at >= now() - make_interval(secs => $4)
+           ) as viewer_administers
     from repositories r
     left join repository_monitoring monitoring on monitoring.repository = r.repository
     left join lateral (

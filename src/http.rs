@@ -512,13 +512,22 @@ struct OverviewQuery {
 async fn repository_overview(
     State(pool): State<PgPool>,
     Extension(config): Extension<OverviewConfig>,
+    Extension(viewer_config): Extension<ViewerConfig>,
+    Extension(Viewer(viewer)): Extension<Viewer>,
     visible: Visible,
     Query(query): Query<OverviewQuery>,
 ) -> Result<Json<RepositoryOverview>, StatusCode> {
-    repository_overview::read(&pool, &config, query.include_archived, &visible.0)
-        .await
-        .map(Json)
-        .map_err(|error| read_failure(&error))
+    repository_overview::read(
+        &pool,
+        &config,
+        query.include_archived,
+        &visible.0,
+        viewer,
+        viewer_config.access_max_age,
+    )
+    .await
+    .map(Json)
+    .map_err(|error| read_failure(&error))
 }
 
 async fn viewer_access(

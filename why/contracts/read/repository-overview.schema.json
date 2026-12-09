@@ -31,7 +31,8 @@
         "heartbeat_completed_at", "latest_check", "head", "pending_since",
         "pending_age_seconds", "overdue_step", "overdue_steps",
         "observed_heads_since_evidence", "last_evidence_at", "latest_release", "latest_deployment",
-        "monitoring", "monitoring_note", "monitoring_set_by", "monitoring_set_by_name", "monitoring_set_at"
+        "monitoring", "monitoring_note", "monitoring_set_by", "monitoring_set_by_name", "monitoring_set_at",
+        "viewer_administers"
       ],
       "properties": {
         "repository": { "type": "string" },
@@ -57,7 +58,8 @@
         "monitoring_note": { "type": ["string", "null"], "minLength": 1, "maxLength": 1000 },
         "monitoring_set_by": { "type": ["string", "null"], "minLength": 1 },
         "monitoring_set_by_name": { "type": ["string", "null"], "minLength": 1 },
-        "monitoring_set_at": { "$ref": "#/$defs/optional_timestamp" }
+        "monitoring_set_at": { "$ref": "#/$defs/optional_timestamp" },
+        "viewer_administers": { "type": "boolean" }
       },
       "if": { "properties": { "monitoring": { "const": "full" } } },
       "then": {

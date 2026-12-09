@@ -31,6 +31,13 @@ All four metadata fields are `null` for `full`. Monitoring leaves
 overview membership and the status ladder unchanged. The cockpit changes
 the setting through the [internal write contract](../ingest/repository-monitoring.md).
 
+`viewer_administers` is `true` when stored access of that repository, read no
+longer ago than the maximum age (`LEDGER_VIEWER_ACCESS_MAX_AGE_SECONDS`, see
+the [viewer access contract](viewer-access.md)), lists the viewer as an
+administrator, the rule that admits a monitoring write (why:DEC-0036). It is
+`false` otherwise. Access to another repository, including as administrator
+of a public one, does not count.
+
 ## Heartbeat and status
 
 Each entry's `heartbeat_completed_at` is the completion time of the
