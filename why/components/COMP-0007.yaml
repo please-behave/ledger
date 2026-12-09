@@ -52,6 +52,7 @@ files:
   - migrations/20261206000000_index_latest_by_context.sql
   - migrations/20261207000000_add_rule_set_member_facts.sql
   - migrations/20261208000000_create_repository_access.sql
+  - migrations/20261209000000_add_repository_public.sql
 depends_on:
   - COMP-0003
   - COMP-0004
@@ -112,3 +113,4 @@ requirements:
   - REQ-0075
   - REQ-0076
   - REQ-0080
+  - REQ-0081

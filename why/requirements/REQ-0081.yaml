@@ -1,0 +1,17 @@
+id: REQ-0081
+name: Store Repository Visibility from Platform Syncs
+area: platform
+description: >-
+  The ledger must accept an optional flag for each inventory entry of a
+  platform sync saying whether the repository is public, and reject a value
+  that is not a boolean like any other invalid sync. It must store the flag
+  with the repository, replace it with every newer sighting that carries it,
+  and leave the stored value unchanged for an entry that omits it. A
+  repository without a stored value must be treated as not public.
+rationale: >-
+  Visibility by relationship to the owner needs to know which repositories
+  are public, while a sync that does not state it cannot erase what an
+  earlier one reported and an unknown visibility never widens what a viewer
+  sees.
+decisions:
+  - why:DEC-0037

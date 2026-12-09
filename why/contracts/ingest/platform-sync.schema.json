@@ -42,7 +42,8 @@
         "archived": { "type": "boolean" },
         "fork": { "type": "boolean" },
         "last_activity_at": { "anyOf": [{ "$ref": "#/$defs/timestamp" }, { "type": "null" }] },
-        "access": { "$ref": "#/$defs/access" }
+        "access": { "$ref": "#/$defs/access" },
+        "public": { "type": "boolean" }
       }
     },
     "access": {

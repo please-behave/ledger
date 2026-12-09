@@ -1039,6 +1039,53 @@ async fn access_migration_preserves_inventory_and_legacy_writes() {
     assert_eq!(access, 0);
 }
 
+// @verifies REQ-0081: the column is additive, old writes leave it unset and new writes keep old reads intact.
+#[tokio::test]
+async fn visibility_migration_preserves_inventory_and_legacy_writes() {
+    const MIGRATIONS: Migrator = sqlx::migrate!();
+    const PRE_VISIBILITY_SCHEMA: i64 = 20_261_208_000_000;
+    let database = postgres().await;
+    let pool = ledger::database::connect(&database.url)
+        .await
+        .expect("connect");
+    MIGRATIONS
+        .run_to(PRE_VISIBILITY_SCHEMA, &pool)
+        .await
+        .expect("apply the preceding schema");
+    let insert_inventory = async |name: &str| {
+        sqlx::query(
+            "insert into repository_inventory
+                 (platform, host, owner, name, sender, default_branch,
+                  archived, fork, first_seen_at, last_seen_at)
+             values ('github', 'github.com', 'owner', $1, 'collector', 'main',
+                     false, false, now(), now())",
+        )
+        .bind(name)
+        .execute(&pool)
+        .await
+        .expect("insert inventory through the existing columns");
+    };
+    insert_inventory("before").await;
+
+    ledger::database::migrate(&pool)
+        .await
+        .expect("expand the schema");
+
+    insert_inventory("after").await;
+    let rows: Vec<(String, Option<bool>)> =
+        sqlx::query_as("select repository, public from repository_inventory order by name")
+            .fetch_all(&pool)
+            .await
+            .expect("read the inventory");
+    assert_eq!(
+        rows,
+        [
+            ("github.com/owner/after".to_string(), None),
+            ("github.com/owner/before".to_string(), None)
+        ]
+    );
+}
+
 // @verifies REQ-0070: the table stores only one valid exception with its note, actor and time.
 #[tokio::test]
 async fn repository_monitoring_requires_a_mode_and_bounded_note() {

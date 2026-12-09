@@ -572,3 +572,72 @@ async fn rolls_back_access_with_the_rest_of_the_sync() {
     assert_eq!(stored_access(&pool, "name").await, (None, vec![]));
     assert_eq!(counts(&pool).await, (0, 0, 0));
 }
+
+async fn stored_public(pool: &PgPool, name: &str) -> Option<bool> {
+    sqlx::query_scalar("select public from repository_inventory where name = $1")
+        .bind(name)
+        .fetch_one(pool)
+        .await
+        .expect("read the stored visibility")
+}
+
+fn with_public(name: &str, public: bool) -> Value {
+    let mut entry = repository(name);
+    entry["public"] = json!(public);
+    entry
+}
+
+// @verifies REQ-0081: visibility is stored, replaced by a newer report and kept when omitted.
+#[tokio::test]
+async fn stores_replaces_and_keeps_repository_visibility() {
+    let database = postgres().await;
+    let pool = migrated_pool(&database).await;
+    let address = start_service(pool.clone()).await;
+    let scope = "owner/*";
+
+    let first = sync(
+        scope,
+        FIRST,
+        &[with_public("open", true), repository("unknown")],
+        &[],
+    );
+    report(address, &first).await;
+    assert_eq!(stored_public(&pool, "open").await, Some(true));
+    assert_eq!(stored_public(&pool, "unknown").await, None);
+
+    let omitted = sync(
+        scope,
+        SECOND,
+        &[repository("open"), repository("unknown")],
+        &[],
+    );
+    report(address, &omitted).await;
+    assert_eq!(stored_public(&pool, "open").await, Some(true));
+
+    let replacement = sync(
+        scope,
+        THIRD,
+        &[with_public("open", false), with_public("unknown", true)],
+        &[],
+    );
+    report(address, &replacement).await;
+    assert_eq!(stored_public(&pool, "open").await, Some(false));
+    assert_eq!(stored_public(&pool, "unknown").await, Some(true));
+}
+
+// @verifies REQ-0081: a value that is not a boolean is rejected like any other invalid sync.
+#[tokio::test]
+async fn rejects_invalid_repository_visibility() {
+    let database = postgres().await;
+    let pool = migrated_pool(&database).await;
+    let address = start_service(pool.clone()).await;
+    let snapshot = sync("owner/name", FIRST, &[with_public("name", true)], &[]);
+    for value in [json!("true"), json!(1), json!(null)] {
+        let mut report = snapshot.clone();
+        report["inventory"][0]["public"] = value;
+        assert_eq!(submit(address, report.to_string()).await.0, 400);
+    }
+    assert_eq!(counts(&pool).await, (0, 0, 0));
+    report(address, &snapshot).await;
+    assert_eq!(stored_public(&pool, "name").await, Some(true));
+}

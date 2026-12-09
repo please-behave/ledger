@@ -54,6 +54,12 @@ platforms it preserves their case.
   users and records the read. The ledger replaces the access of a
   repository as a whole and stores its coverage and `read_at`. It ignores
   access whose `read_at` is not later than the stored one.
+- An inventory entry may carry `public`, a boolean saying whether the
+  repository is public (why:DEC-0037). Internal repositories are not public.
+  A newer sighting that carries it replaces the stored value. An entry
+  without `public` leaves the stored value unchanged, and a repository with
+  no stored value is treated as not public. A value that is not a boolean
+  is rejected.
 - `heads` lists the first or changed default-branch head observed for
   each repository during the sync. A head must name a repository in
   `inventory` and match its default branch. The commit ID is full-length

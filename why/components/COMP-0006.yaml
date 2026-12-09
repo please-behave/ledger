@@ -4,7 +4,7 @@ purpose: >-
   Records platform syncs and derives the repository overview from them and from attestations.
 scope:
   - >-
-    Validates and stores complete platform syncs atomically, keeping the inventory, heartbeats, distinct default-branch heads and the access of each repository.
+    Validates and stores complete platform syncs atomically, keeping the inventory, heartbeats, distinct default-branch heads, the access and the visibility of each repository.
   - >-
     Reads one overview entry per visible inventory repository.
   - >-
@@ -43,5 +43,6 @@ requirements:
   - REQ-0071
   - REQ-0072
   - REQ-0077
+  - REQ-0081
   - REQ-0079
   - REQ-0080

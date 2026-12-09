@@ -38,6 +38,8 @@ struct InventoryEntry {
     archived: bool,
     fork: bool,
     last_activity_at: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    public: Option<bool>,
     #[serde(skip_serializing)]
     access: Option<Access>,
 }
@@ -209,11 +211,12 @@ impl PlatformSync {
         sqlx::query(
             "insert into repository_inventory as current
                  (platform, host, owner, name, sender, default_branch, archived, fork,
-                  first_seen_at, last_seen_at, last_activity_at, gone_at, gone_sender)
+                  first_seen_at, last_seen_at, last_activity_at, gone_at, gone_sender, public)
              select $1, $2, $3, entry.name, $4, entry.default_branch, entry.archived, entry.fork,
-                    $5, $5, entry.last_activity_at, omission.completed_at, omission.sender
+                    $5, $5, entry.last_activity_at, omission.completed_at, omission.sender, entry.public
              from jsonb_to_recordset($6) as entry(name text, default_branch text,
-                 archived boolean, fork boolean, last_activity_at timestamptz)
+                 archived boolean, fork boolean, last_activity_at timestamptz,
+                 public boolean)
              left join lateral (
                  select completed_at, sender from collector_heartbeats
                  where platform = $1 and host = $2 and completed_at > $5
@@ -228,6 +231,7 @@ impl PlatformSync {
                  fork = excluded.fork,
                  last_seen_at = excluded.last_seen_at,
                  last_activity_at = excluded.last_activity_at,
+                 public = coalesce(excluded.public, current.public),
                  gone_at = case when current.gone_at > excluded.last_seen_at
                            then least(current.gone_at, excluded.gone_at) else excluded.gone_at end,
                  gone_sender = case when current.gone_at > excluded.last_seen_at
