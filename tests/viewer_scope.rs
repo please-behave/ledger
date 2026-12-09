@@ -28,8 +28,8 @@ const STALE: &str = "github.com/owner/stale";
 const UNKNOWN: &str = "github.com/owner/unlisted";
 const REPOSITORIES: [&str; 4] = [OPEN, SHARED, HIDDEN, STALE];
 
-// The member of the shared repository, the administrator of the hidden one and a viewer the
-// ledger holds no access data for.
+// The member of the shared repository, the administrator of the hidden one and a collaborator
+// of the public repository only.
 const MEMBER: i64 = 7;
 const OWNER: i64 = 8;
 const FOREIGN: i64 = 9;
@@ -76,7 +76,7 @@ fn access(coverage: &str, read_at: chrono::DateTime<chrono::Utc>, users: &[i64])
     let users: Vec<Value> = users
         .iter()
         .map(|id| {
-            let administrator = *id != MEMBER;
+            let administrator = ![MEMBER, FOREIGN].contains(id);
             let permission = if administrator { "admin" } else { "pull" };
             json!({ "id": id, "permission": permission, "administrator": administrator })
         })
@@ -90,17 +90,18 @@ async fn seed(address: SocketAddr) {
     let inventory: Vec<Value> = [
         (
             "open",
-            access("administrators", now, &[OWNER, PUBLIC_ADMIN]),
+            true,
+            access("all", now, &[OWNER, PUBLIC_ADMIN, FOREIGN]),
         ),
-        ("shared", access("all", now, &[MEMBER, OWNER])),
-        ("hidden", access("all", now, &[OWNER])),
-        ("stale", access("all", stale, &[MEMBER, OWNER])),
+        ("shared", false, access("all", now, &[MEMBER, OWNER])),
+        ("hidden", false, access("all", now, &[OWNER])),
+        ("stale", false, access("all", stale, &[MEMBER, OWNER])),
     ]
     .into_iter()
-    .map(|(name, access)| {
+    .map(|(name, public, access)| {
         json!({
             "name": name, "default_branch": "main", "archived": false, "fork": false,
-            "last_activity_at": null, "access": access
+            "last_activity_at": null, "public": public, "access": access
         })
     })
     .collect();
@@ -677,7 +678,7 @@ async fn monitoring_writes_require_a_repository_administrator() {
         for (repository, viewer, case) in [
             (SHARED, MEMBER, "collaborator without administrator rights"),
             (HIDDEN, MEMBER, "collaborator of another repository"),
-            (HIDDEN, FOREIGN, "unknown viewer"),
+            (HIDDEN, FOREIGN, "viewer of the public repository only"),
             (STALE, OWNER, "stale access of an administrator"),
         ] {
             let (status, _) =
@@ -703,7 +704,7 @@ async fn administrators_write_only_for_their_own_public_repository() {
     let open = overview["repositories"]
         .as_array()
         .and_then(|entries| entries.iter().find(|entry| entry["repository"] == OPEN))
-        .expect("the public repository is visible to every viewer");
+        .expect("the public repository is visible to its collaborators");
     assert_eq!(open["monitoring"], "lenient");
     let public_admin = PUBLIC_ADMIN.to_string();
     assert_eq!(

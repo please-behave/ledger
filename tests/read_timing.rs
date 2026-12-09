@@ -42,11 +42,14 @@ async fn read_requests_log_timing_and_omit_request_data() {
          values ('github', 'github.com', 'example', 'private-body', 'test', 'main', false, false,
                  now(), now());
          insert into repository_access (platform, host, owner, name, coverage, read_at)
-         values ('github', 'github.com', 'example', 'private-body', 'administrators', now())",
+         values ('github', 'github.com', 'example', 'private-body', 'all', now());
+         insert into repository_access_users
+             (platform, host, owner, name, user_id, permission, administrator)
+         values ('github', 'github.com', 'example', 'private-body', 1, 'pull', false)",
     )
     .execute(&pool)
     .await
-    .expect("make the repository visible to every viewer");
+    .expect("make the repository visible to viewer 1");
     let app = http::router(pool.clone());
     let logs = LogBuffer::default();
     let subscriber = tracing_subscriber::fmt()

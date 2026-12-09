@@ -4,13 +4,15 @@ area: access
 description: >-
   Every repository-based read of the Read API must cover only the
   repositories the viewer can see: those whose stored access, not older than
-  the stated maximum age, lists the viewer or covers only administrators, as
-  for a public repository. Lists, counts, status groups and paging must cover
+  the stated maximum age, lists the viewer, and public repositories of an
+  owner for whose other repositories such access lists the viewer. What the
+  stored access covers must not decide visibility. Lists, counts, status groups and paging must cover
   only those repositories. A read that names a repository the viewer cannot
   see, by filter, cursor or identifier, including the identifier of an
   attestation, must answer as for a repository the
   ledger does not know, so that the viewer cannot tell the two apart. A
-  repository without current stored access must not be visible to anyone.
+  repository that is not public and has no current stored access listing the
+  viewer must not be visible to them.
   Rule and Rule Set definitions are catalog data and stay visible to every
   viewer, but their usage must count only visible repositories: the usage
   state of a Rule Set or rule and the repositories listed as binding a Rule

@@ -158,9 +158,9 @@ async fn collaborators_and_administrators_are_eligible() {
     assert!(eligible(address, "3").await);
 }
 
-// @verifies REQ-0079: access that is read only for administrators of a public repository grants nothing else.
+// @verifies REQ-0079: a listed viewer is eligible whatever the access covers, a public repository grants nothing to others.
 #[tokio::test]
-async fn a_non_administrator_of_a_public_repository_is_not_eligible() {
+async fn only_listed_viewers_are_eligible() {
     let database = postgres().await;
     let address = start_service(migrated_pool(&database).await).await;
 
@@ -172,7 +172,8 @@ async fn a_non_administrator_of_a_public_repository_is_not_eligible() {
         &[user(5, "push", false)],
     )
     .await;
-    assert!(!eligible(address, "5").await);
+    assert!(eligible(address, "5").await);
+    assert!(!eligible(address, "6").await);
 }
 
 // @verifies REQ-0079: stale access grants nothing and refreshed access grants again.

@@ -4,8 +4,7 @@ area: access
 description: >-
   The ledger must report whether a viewer may sign in. A viewer may sign in
   when stored access that is not older than the stated maximum age lists
-  them as a collaborator of a repository whose access covers all
-  collaborators, or as an administrator of any repository. A viewer without
+  them for any repository that is not gone, whatever permission it grants. A viewer without
   such access, including one the ledger does not know, must not be eligible.
 rationale: >-
   Admission follows what the platform grants, and access that is no longer

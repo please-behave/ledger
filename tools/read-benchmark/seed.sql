@@ -18,7 +18,12 @@ select 'github', 'github.com', 'benchmark', name, 'benchmark', 'main', false, fa
 from fixture_repositories cross join fixture;
 
 insert into repository_access (platform, host, owner, name, coverage, read_at)
-select 'github', 'github.com', 'benchmark', name, 'administrators', now()
+select 'github', 'github.com', 'benchmark', name, 'all', now()
+from fixture_repositories;
+
+insert into repository_access_users
+    (platform, host, owner, name, user_id, permission, administrator)
+select 'github', 'github.com', 'benchmark', name, 1, 'pull', false
 from fixture_repositories;
 
 insert into collector_heartbeats (sender, platform, host, scope, completed_at)

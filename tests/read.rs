@@ -32,8 +32,9 @@ async fn start_service(pool: PgPool) -> SocketAddr {
     address
 }
 
-// Reads show only repositories whose stored access is fresh. Tests that ingest facts without a
-// platform sync let every repository of three parts count as public the moment a fact names it.
+// Reads show only repositories whose stored access is fresh and lists the viewer. Tests that
+// ingest facts without a platform sync list viewer 1 for every repository of three parts the
+// moment a fact names it.
 async fn start_open_service(pool: PgPool) -> SocketAddr {
     sqlx::raw_sql(
         "create function open_repository() returns trigger language plpgsql as $$
@@ -47,7 +48,11 @@ async fn start_open_service(pool: PgPool) -> SocketAddr {
                          now(), now())
                  on conflict do nothing;
                  insert into repository_access (platform, host, owner, name, coverage, read_at)
-                 values ('github', parts[1], parts[2], parts[3], 'administrators', now())
+                 values ('github', parts[1], parts[2], parts[3], 'all', now())
+                 on conflict do nothing;
+                 insert into repository_access_users
+                     (platform, host, owner, name, user_id, permission, administrator)
+                 values ('github', parts[1], parts[2], parts[3], 1, 'pull', false)
                  on conflict do nothing;
              end if;
              return new;
@@ -61,7 +66,7 @@ async fn start_open_service(pool: PgPool) -> SocketAddr {
     )
     .execute(&pool)
     .await
-    .expect("open repositories to every viewer");
+    .expect("list viewer 1 for every repository");
     start_service(pool).await
 }
 
@@ -2245,9 +2250,9 @@ async fn sync_at(
                 "name": name, "default_branch": "main", "archived": archived, "fork": false,
                 "last_activity_at": null,
                 "access": {
-                    "coverage": "administrators",
+                    "coverage": "all",
                     "read_at": completed_at.min(chrono::Utc::now()),
-                    "users": []
+                    "users": [{"id": 1, "permission": "pull", "administrator": false}]
                 }
             })
         })
