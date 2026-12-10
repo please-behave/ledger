@@ -3,17 +3,17 @@ mod support {
     pub mod http_post;
     pub mod http_response;
     pub mod migrated;
+    pub mod platform_sync;
     pub mod postgres;
 }
 
-use chrono::SubsecRound;
 use ledger::http;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::net::SocketAddr;
 use support::http_get_as::get_as;
-use support::http_post::post;
 use support::migrated::migrated_pool;
+use support::platform_sync::{access, inventory_entry, post_sync, sync_now, user};
 use support::postgres::postgres;
 use tokio::net::TcpListener;
 
@@ -44,7 +44,7 @@ fn entry(name: &'static str, public: Option<bool>, users: &[i64]) -> Entry {
 }
 
 async fn sync(address: SocketAddr, owner: &str, entries: Vec<Entry>) {
-    let now = chrono::Utc::now().trunc_subsecs(0);
+    let now = sync_now();
     let inventory: Vec<Value> = entries
         .iter()
         .map(|entry| {
@@ -56,29 +56,16 @@ async fn sync(address: SocketAddr, owner: &str, entries: Vec<Entry>) {
             let users: Vec<Value> = entry
                 .users
                 .iter()
-                .map(|id| json!({ "id": id, "permission": "pull", "administrator": false }))
+                .map(|id| user(*id, "pull", false))
                 .collect();
-            let mut value = json!({
-                "name": entry.name, "default_branch": "main", "archived": false, "fork": false,
-                "last_activity_at": null,
-                "access": { "coverage": "all", "read_at": read_at, "users": users }
-            });
+            let mut value = inventory_entry(entry.name, false, &access("all", read_at, &users));
             if let Some(public) = entry.public {
                 value["public"] = json!(public);
             }
             value
         })
         .collect();
-    let body = json!({
-        "sender": "github-collector", "platform": "github", "host": "github.com",
-        "scope": format!("{owner}/*"), "completed_at": now, "inventory": inventory, "heads": []
-    })
-    .to_string();
-    let (status, receipt) =
-        tokio::task::spawn_blocking(move || post(address, "/v1/facts/platform-syncs", &body))
-            .await
-            .expect("the request finishes");
-    assert_eq!(status, 204, "{receipt}");
+    post_sync(address, &format!("{owner}/*"), now, &inventory, &[]).await;
 }
 
 async fn visible(address: SocketAddr, viewer: i64) -> Vec<String> {

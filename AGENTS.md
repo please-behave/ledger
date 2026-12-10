@@ -23,6 +23,7 @@
 ## Tests
 
 - Integration tests use a throwaway PostgreSQL and never a shared one.
+- Build platform-sync timestamps with `sync_now` and sync requests with `post_sync` from `tests/support/platform_sync.rs`, and use `start_open_service` in `tests/read.rs` for tests that ingest facts without a sync.
 - A migration compatibility test reads and writes the old shape with plain SQL, never through the current read or write code, which changes with every later schema step.
 
 ## GitHub issues

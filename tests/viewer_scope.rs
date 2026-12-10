@@ -4,10 +4,10 @@ mod support {
     pub mod http_post;
     pub mod http_response;
     pub mod migrated;
+    pub mod platform_sync;
     pub mod postgres;
 }
 
-use chrono::SubsecRound;
 use ledger::http;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -16,6 +16,7 @@ use support::envelope::attestation_envelope as envelope;
 use support::http_get_as::get_as;
 use support::http_post::post;
 use support::migrated::migrated_pool;
+use support::platform_sync::{access as access_with, inventory_entry, post_sync, sync_now, user};
 use support::postgres::postgres;
 use tokio::net::TcpListener;
 
@@ -77,15 +78,18 @@ fn access(coverage: &str, read_at: chrono::DateTime<chrono::Utc>, users: &[i64])
         .iter()
         .map(|id| {
             let administrator = ![MEMBER, FOREIGN].contains(id);
-            let permission = if administrator { "admin" } else { "pull" };
-            json!({ "id": id, "permission": permission, "administrator": administrator })
+            user(
+                *id,
+                if administrator { "admin" } else { "pull" },
+                administrator,
+            )
         })
         .collect();
-    json!({ "coverage": coverage, "read_at": read_at, "users": users })
+    access_with(coverage, read_at, &users)
 }
 
 async fn seed(address: SocketAddr) {
-    let now = chrono::Utc::now().trunc_subsecs(0);
+    let now = sync_now();
     let stale = now - chrono::TimeDelta::days(3);
     let inventory: Vec<Value> = [
         (
@@ -99,22 +103,12 @@ async fn seed(address: SocketAddr) {
     ]
     .into_iter()
     .map(|(name, public, access)| {
-        json!({
-            "name": name, "default_branch": "main", "archived": false, "fork": false,
-            "last_activity_at": null, "public": public, "access": access
-        })
+        let mut entry = inventory_entry(name, false, &access);
+        entry["public"] = json!(public);
+        entry
     })
     .collect();
-    post_ok(
-        address,
-        "/v1/facts/platform-syncs",
-        json!({
-            "sender": "github-collector", "platform": "github", "host": "github.com",
-            "scope": "owner/*", "completed_at": now, "inventory": inventory, "heads": []
-        }),
-        204,
-    )
-    .await;
+    post_sync(address, "owner/*", now, &inventory, &[]).await;
     post_ok(
         address,
         "/v1/target-registrations",
