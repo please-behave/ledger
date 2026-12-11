@@ -2,10 +2,10 @@
 
 ## Why
 
-- `why/` is the source of truth for the ledger's behavior, responsibilities and decisions. Read `why/README.md` and the artifacts relevant to the task before implementation. Purpose, principles and direction of Please Behave are in the central Why repository (https://github.com/please-behave/why).
+- `why/` is the source of truth for the ledger's behavior, responsibilities and decisions. Purpose, principles and direction of Please Behave are in the central Why repository (https://github.com/please-behave/why).
 - Write requirements and decisions together with the code that implements them, and record only what holds in the medium term.
-- The `why` ruleset validates requirements, decisions and API contract indices against the Why specification and resolves the references between them. Declare every linked repository in `why/repository.yaml`. Update `why/README.md` when an artifact kind is added.
-- A contract field that already exists in another contract takes that contract's bounds and format. Search `why/contracts/` for the field name before defining it.
+- Update `why/README.md` when an artifact kind is added.
+- A contract field that already exists in another contract takes that contract's bounds and format. Find the field with the why MCP (`find_text`) before defining it.
 - Define the contract and acceptance criteria before changing behavior. If artifacts conflict or code differs from them, investigate before proceeding. Never silently redefine behavior.
 
 ## Database migrations
