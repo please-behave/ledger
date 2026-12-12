@@ -1385,7 +1385,7 @@ async fn verification_reflects_a_registration_that_arrives_after_ingest() {
         "digest": vectors[1]["digest"],
     });
     let variants = [
-        ("digest", "different-digest"),
+        ("digest", "v2:sha256:different"),
         ("source", "github.com/example/other"),
         ("path", ".please/checks/other"),
         ("id", "other"),
@@ -3374,5 +3374,153 @@ async fn newest_by_point_plan_uses_the_dedicated_index() {
     assert!(
         plan.contains("attestations_repository_context_recent_idx"),
         "{plan}"
+    );
+}
+
+const V1_DIGEST: &str =
+    "v1:sha256:1111111111111111111111111111111111111111111111111111111111111111";
+const V1_OTHER_DIGEST: &str =
+    "v1:sha256:2222222222222222222222222222222222222222222222222222222222222222";
+
+async fn seed_v1_check(pool: &PgPool, id: &str, version: &str) {
+    sqlx::query(
+        "insert into rule_registrations
+             (source, path, id, version, kind, digest, sender, commit_sha)
+         values ('github.com/example/rules', 'checks', $1, $2, 'check', $3, 'ci', $4)",
+    )
+    .bind(id)
+    .bind(version)
+    .bind(V1_DIGEST)
+    .bind(COMMIT)
+    .execute(pool)
+    .await
+    .expect("seed a scheme 1 registration");
+}
+
+fn check_rule(id: &str) -> Value {
+    json!({
+        "source": "github.com/example/rules",
+        "path": "checks",
+        "id": id,
+        "version": "1.0",
+    })
+}
+
+// @verifies REQ-0030: a scheme 2 version returns its definition and manifests, a scheme 1 version omits them.
+#[tokio::test(flavor = "multi_thread")]
+async fn rule_versions_expose_definition_and_file_manifest_of_scheme_2() {
+    let postgres = postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let rule = check_rule("lint");
+    seed_v1_check(&pool, "lint", "0.9").await;
+    seed_v2_check(&pool, &rule, COMMIT).await;
+    sqlx::query(
+        "update rule_registrations set definition = $1::text::json, file_manifest = $2::text::json
+         where id = 'lint' and version = '1.0'",
+    )
+    .bind(r#"{"run":"cargo clippy"}"#)
+    .bind(r#"{"files":{"lint.toml":"abc"},"shared_files":{"shared/common.toml":"def"}}"#)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let before: i64 = sqlx::query_scalar("select count(*) from rule_registrations")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let address = start_open_service(pool.clone()).await;
+
+    let query = "source=github.com%2Fexample%2Frules&path=checks&id=lint";
+    let (status, body) = read_json(address, format!("/v1/rules/detail?{query}")).await;
+    assert_eq!(status, 200);
+    let versions = body.as_array().unwrap();
+    assert_eq!(versions.len(), 2);
+    for field in ["definition", "files", "shared_files"] {
+        assert!(versions[0].get(field).is_none(), "{field}");
+    }
+    assert_eq!(versions[1]["definition"], json!({"run": "cargo clippy"}));
+    assert_eq!(versions[1]["files"], json!({"lint.toml": "abc"}));
+    assert_eq!(
+        versions[1]["shared_files"],
+        json!({"shared/common.toml": "def"})
+    );
+    let schema: Value =
+        serde_json::from_str(include_str!("../why/contracts/read/rule.schema.json")).unwrap();
+    let list_schema: Value =
+        serde_json::from_str(include_str!("../why/contracts/read/rules.schema.json")).unwrap();
+    let registry = jsonschema::Registry::new()
+        .add("https://ledger.example/rules.schema.json", list_schema)
+        .unwrap()
+        .prepare()
+        .unwrap();
+    jsonschema::draft202012::options()
+        .with_base_uri("https://ledger.example/rule.schema.json")
+        .with_registry(&registry)
+        .build(&schema)
+        .unwrap()
+        .validate(&body)
+        .unwrap();
+    let after: i64 = sqlx::query_scalar("select count(*) from rule_registrations")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(before, after);
+}
+
+// @verifies REQ-0028: verification compares digests only within the digest scheme of the registration.
+#[tokio::test(flavor = "multi_thread")]
+async fn verification_ignores_registrations_of_another_digest_scheme() {
+    let postgres = postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let v2_rule = check_rule("v2-registered");
+    let v2_digest = seed_v2_check(&pool, &v2_rule, COMMIT).await;
+    seed_v1_check(&pool, "v1-registered", "1.0").await;
+    let address = start_open_service(pool).await;
+
+    let result = |id: &str, digest: &str| {
+        let mut rule = check_rule(id);
+        rule["digest"] = json!(digest);
+        rule
+    };
+    let other_v2 = format!("v2:sha256:{}", "3".repeat(64));
+    let rules = [
+        result("v2-registered", V1_DIGEST),
+        result("v2-registered", &v2_digest),
+        result("v2-registered", &other_v2),
+        result("v1-registered", &v2_digest),
+        result("v1-registered", V1_DIGEST),
+        result("v1-registered", V1_OTHER_DIGEST),
+    ];
+    let mut report = envelope("github.com/example/consumer", &["ci"], COMMIT, &["PASS"; 6]);
+    for (result, rule) in report["attestation"]["results"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .zip(rules)
+    {
+        result["rule"] = rule;
+    }
+    let id = ingest(address, report).await;
+
+    let (status, attestation) = read_json(address, format!("/v1/attestations/{id}")).await;
+    assert_eq!(status, 200);
+    let unregistered = json!({"status": "unverified", "reason": "unregistered"});
+    let mismatch = json!({"status": "unverified", "reason": "mismatch"});
+    let verified = json!({"status": "verified"});
+    let verifications: Vec<Value> = attestation["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|result| result["verification"].clone())
+        .collect();
+    assert_eq!(
+        verifications,
+        [
+            unregistered.clone(),
+            verified.clone(),
+            mismatch.clone(),
+            unregistered,
+            verified,
+            mismatch
+        ]
     );
 }

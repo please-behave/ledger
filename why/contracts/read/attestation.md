@@ -58,8 +58,13 @@ Every result has a `verification` object. The ledger looks up the stored rule so
 | Verification object | Meaning |
 | --- | --- |
 | `{"status":"verified"}` | The registration matches the identity and version, and the digests are equal. |
-| `{"status":"unverified","reason":"mismatch"}` | The registration matches the identity and version, and the digests differ. |
-| `{"status":"unverified","reason":"unregistered"}` | The result lacks an identity, version or digest, or there is no registration for that identity and version. |
+| `{"status":"unverified","reason":"mismatch"}` | The registration matches the identity and version and has the digest scheme of the result, and the digests differ. |
+| `{"status":"unverified","reason":"unregistered"}` | The result lacks an identity, version or digest, or there is no registration for that identity and version in the digest scheme of the result. |
+
+The digest scheme is the prefix before the first colon of a digest. A
+registration whose scheme differs from that of the result's digest does not
+count: the result is `unregistered`, never `mismatch`
+([why:DEC-0042](https://github.com/please-behave/why/blob/main/why/decisions/DEC-0042.yaml)).
 
 The ledger computes verification on each read. A later registration can resolve an earlier result while the attestation and its results stay as reported.
 

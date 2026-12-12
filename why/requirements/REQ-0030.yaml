@@ -5,7 +5,9 @@ description: >-
   The ledger must return every registered version of a rule identified by
   source, path and ID in ascending numeric major, minor and patch order,
   treating A.B as A.B.0. Each version carries the complete registered content,
-  digest, registering commit, time and owner. The owner is the sender stored
+  digest, registering commit, time and owner. A version registered under digest
+  scheme 2 also carries its stored definition and file manifest, including the
+  shared files; a version registered under scheme 1 omits them. The owner is the sender stored
   for that version's first registration, as received.
   Each rule version must list the identity, version and display name of every
   registered Rule Set version that contains it, including disabled members.

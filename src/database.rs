@@ -560,6 +560,12 @@ pub(crate) struct RuleVersion {
     knowledge: Option<Json<Box<RawValue>>>,
     digest: String,
     commit: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    definition: Option<Json<Box<RawValue>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    files: Option<Json<Box<RawValue>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shared_files: Option<Json<Box<RawValue>>>,
     registered_at: String,
 }
 
@@ -927,6 +933,8 @@ pub(crate) async fn registered_rule_versions(
             r#"with selected_rules as (
                select source, path, id, version, kind, name, description, blocking, prompt, knowledge,
                       sender as owner, digest, commit_sha as commit,
+                      definition, file_manifest->'files' as files,
+                      file_manifest->'shared_files' as shared_files,
                       to_char(registered_at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as registered_at
                from rule_registrations where source = $1 and path = $2 and id = $3
                  and ($4::text is null or version in ($4, "#,
@@ -1728,7 +1736,8 @@ async fn attestation_results(
 ) -> Result<HashMap<Uuid, Vec<ResultRow>>, sqlx::Error> {
     let rows = sqlx::query_as(concat!(
         "select r.attestation_id, r.rule_id, r.kind, r.status, registration.name, registration.description, \
-                r.rule_digest = registration.digest, \
+                case when split_part(r.rule_digest, ':', 1) = split_part(registration.digest, ':', 1) \
+                     then r.rule_digest = registration.digest end, \
                 r.rule_source, r.rule_path, r.rule_local_id, r.rule_version \
          from attestation_results r \
          left join rule_registrations registration \

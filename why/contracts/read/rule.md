@@ -34,6 +34,11 @@ and display `name`, which falls back to the set ID when absent. Entries are
 ordered by source, path and ID in ascending code point order, then by numeric
 major, minor and patch version, treating an omitted patch as zero. A rule version with no matching Rule Set version
 has an empty array.
+A version registered under scheme 2 also carries its stored `definition`, its
+`files` manifest and its `shared_files` manifest, each as an object. A version
+registered under scheme 1 omits the three fields. The ledger returns the
+definition and both manifests as stored. Consumers must treat them as
+untrusted data and escape them for the display context.
 Reviews carry their effective `blocking` value and the registered prompt.
 Optional fields are omitted when absent from the registration. The ledger
 returns all texts and the knowledge document as stored. Consumers must treat
@@ -41,6 +46,6 @@ them as untrusted data and escape them for the display context.
 
 The read changes nothing.
 
-The `owner` and `rule_sets` fields are optional additions; consumers that ignore additional response fields remain compatible.
+The `owner`, `rule_sets`, `definition`, `files` and `shared_files` fields are optional additions; consumers that ignore additional response fields remain compatible.
 Consumers that ignore additional response fields can continue reading the
 same version.

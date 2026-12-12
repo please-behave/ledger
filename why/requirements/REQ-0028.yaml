@@ -4,10 +4,13 @@ area: rules
 description: >-
   The ledger must report verification for every result in an attestation detail
   read. A result with a registration for the same rule source, path, local ID
-  and version, treating A.B and A.B.0 as equivalent, is verified when the digests match and unverified with reason
-  `mismatch` when both digests are present and differ. A result with missing
-  identity, version or digest, or without a registration for that identity and
-  version, is unverified with reason `unregistered`. The ledger must compute
+  and version, treating A.B and A.B.0 as equivalent, counts as registered only
+  when the digest scheme, the prefix before the first colon, of the registration
+  equals that of the result. It is verified when the digests match and
+  unverified with reason `mismatch` when both digests are present and differ.
+  A result with missing identity, version or digest, or without a registration
+  for that identity and version in its digest scheme, is unverified with reason
+  `unregistered`. The ledger must compute
   verification on each read from the current registry without storing it or
   changing the attestation.
 rationale: >-
@@ -17,3 +20,4 @@ rationale: >-
 decisions:
   - why:DEC-0013
   - why:DEC-0039
+  - why:DEC-0042
