@@ -24,7 +24,7 @@ The ledger stores its data in PostgreSQL and is configured through environment v
 
 `ledger migrate` applies the embedded migrations and logs each applied migration's version and name. If it applies none, it logs that the schema is already up to date. Starting `ledger` never migrates. `GET /healthz` answers while the process runs, and `GET /readyz` answers only when the database is reachable and has the schema this build requires.
 
-The ledger accepts attestations with `POST /v1/attestations` and serves them with `GET /v1/attestations`, `GET /v1/attestations/latest` and `GET /v1/attestations/{id}`; the contracts are in [why/contracts](why/contracts).
+The ledger accepts attestations with `POST /v1/attestations` and serves them with `GET /v1/attestations`, `GET /v1/attestations/latest`, `GET /v1/attestations/newest-by-point` and `GET /v1/attestations/{id}`; the contracts are in [why/contracts](why/contracts).
 
 `GET /v1/commits/detail` serves the attestations that reported or were linked to a commit, with their rule results. See the [commit detail contract](why/contracts/read/commit-detail.md).
 

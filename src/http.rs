@@ -50,6 +50,7 @@ pub fn router_with_config(pool: PgPool, config: OverviewConfig, viewer: ViewerCo
     Router::new()
         .route("/v1/attestations", get(history))
         .route("/v1/attestations/latest", get(latest))
+        .route("/v1/attestations/newest-by-point", get(newest_by_point))
         .route("/v1/attestations/{id}", get(read))
         .route("/v1/commits/detail", get(commit_detail))
         .route("/v1/repositories/commit-evidence", get(commit_evidence))
@@ -419,6 +420,28 @@ async fn latest(
         .await
         .map(Json)
         .map_err(|error| read_failure(&error))
+}
+
+async fn newest_by_point(
+    State(pool): State<PgPool>,
+    visible: Visible,
+    RawQuery(query): RawQuery,
+) -> Result<Json<Vec<database::Summary>>, StatusCode> {
+    let repository = repository_parameter(query.as_deref()).ok_or(StatusCode::BAD_REQUEST)?;
+    database::newest_per_execution_point(&pool, &repository, &visible.0)
+        .await
+        .map(Json)
+        .map_err(|error| read_failure(&error))
+}
+
+fn repository_parameter(query: Option<&str>) -> Option<String> {
+    let mut pairs = form_urlencoded::parse(query?.as_bytes());
+    let (name, identity) = pairs.next()?;
+    (name == "repository"
+        && pairs.next().is_none()
+        && !identity.is_empty()
+        && !identity.contains('\0'))
+    .then(|| identity.into_owned())
 }
 
 struct HistoryPage {

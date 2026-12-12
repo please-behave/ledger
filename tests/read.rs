@@ -11,7 +11,7 @@ mod support {
     pub mod registered_rules;
 }
 
-use ledger::http;
+use ledger::{database, http};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::net::SocketAddr;
@@ -3170,5 +3170,209 @@ async fn rule_set_completeness_counts_only_members_that_apply_at_check() {
         json!([{"repository": "github.com/o/applies", "sets": [
             {"source": SET_SOURCE, "path": ".", "id": "applies", "version": "1.0", "name": "applies"}
         ]}])
+    );
+}
+
+async fn newest_by_point(address: SocketAddr, repository: &str) -> Vec<Value> {
+    let path = format!(
+        "/v1/attestations/newest-by-point?repository={}",
+        repository.replace('/', "%2F")
+    );
+    let (status, body) = read_json(address, path).await;
+    assert_eq!(status, 200);
+    body.as_array().expect("an array").clone()
+}
+
+fn without_commit(mut body: Value, context: Option<&str>) -> Value {
+    let attestation = body["attestation"].as_object_mut().expect("attestation");
+    attestation.remove("commit");
+    attestation.insert("overall".into(), json!("PASS"));
+    if let Some(context) = context {
+        attestation.insert("context".into(), json!(context));
+    }
+    body
+}
+
+fn entry_keys(entries: &[Value]) -> Vec<(Option<&str>, Option<&str>)> {
+    entries
+        .iter()
+        .map(|entry| {
+            (
+                entry.get("execution_point").and_then(Value::as_str),
+                entry.get("context").and_then(Value::as_str),
+            )
+        })
+        .collect()
+}
+
+// @verifies REQ-0085: a run without a commit is the newest of its execution point and context.
+// @verifies REQ-0085: a newer run replaces an older one of the same point and context.
+#[tokio::test(flavor = "multi_thread")]
+async fn newest_by_point_returns_runs_without_a_commit_and_the_newest_of_each() {
+    let postgres = postgres().await;
+    let address = start_open_service(migrated_pool(&postgres).await).await;
+    let repository = "github.com/o/a";
+    let older = without_commit(envelope(repository, &["pre-commit"], COMMIT, &[]), None);
+    ingest(address, older).await;
+    let newest = ingest(
+        address,
+        without_commit(envelope(repository, &["pre-commit"], COMMIT, &[]), None),
+    )
+    .await;
+    ingest(address, envelope(repository, &["ci"], &commit('1'), &[])).await;
+
+    let entries = newest_by_point(address, repository).await;
+
+    assert_eq!(
+        entry_keys(&entries),
+        [(Some("ci"), None), (Some("pre-commit"), None)]
+    );
+    assert_eq!(entries[1]["id"], newest);
+    assert!(entries[1].get("commit").is_none());
+    assert_eq!(entries[0]["commit"], commit('1'));
+    assert_eq!(entries[1]["result_count"], 0);
+}
+
+// @verifies REQ-0085: a point reported in two contexts yields two entries, the one without context first.
+#[tokio::test(flavor = "multi_thread")]
+async fn newest_by_point_separates_contexts() {
+    let postgres = postgres().await;
+    let address = start_open_service(migrated_pool(&postgres).await).await;
+    let repository = "github.com/o/a";
+    for context in [Some("linux"), Some("windows"), None, Some("linux")] {
+        ingest(
+            address,
+            without_commit(envelope(repository, &["pre-commit"], COMMIT, &[]), context),
+        )
+        .await;
+    }
+
+    let entries = newest_by_point(address, repository).await;
+
+    assert_eq!(
+        entry_keys(&entries),
+        [
+            (Some("pre-commit"), None),
+            (Some("pre-commit"), Some("linux")),
+            (Some("pre-commit"), Some("windows")),
+        ]
+    );
+}
+
+// @verifies REQ-0085: an attestation with two execution points appears under both.
+// @verifies REQ-0085: runs without an execution point form their own group, listed first.
+#[tokio::test(flavor = "multi_thread")]
+async fn newest_by_point_counts_an_attestation_for_each_point_and_groups_runs_without_one() {
+    let postgres = postgres().await;
+    let address = start_open_service(migrated_pool(&postgres).await).await;
+    let repository = "github.com/o/a";
+    let both = ingest(
+        address,
+        envelope(repository, &["pre-push", "ci"], &commit('1'), &[]),
+    )
+    .await;
+    let none = ingest(address, envelope(repository, &[], &commit('2'), &[])).await;
+
+    let entries = newest_by_point(address, repository).await;
+
+    assert_eq!(
+        entry_keys(&entries),
+        [(None, None), (Some("ci"), None), (Some("pre-push"), None)]
+    );
+    assert_eq!(entries[0]["id"], none);
+    assert_eq!(entries[1]["id"], both);
+    assert_eq!(entries[2]["id"], both);
+    assert_eq!(entries[2]["execution_points"], json!(["pre-push", "ci"]));
+}
+
+// @verifies REQ-0085: only the named repository is read.
+// @verifies REQ-0080: a repository the viewer cannot see reads as one without attestations.
+#[tokio::test(flavor = "multi_thread")]
+async fn newest_by_point_covers_the_named_visible_repository() {
+    let postgres = postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let hidden = start_service(pool.clone()).await;
+    ingest(
+        hidden,
+        envelope("github.com/o/c", &["ci"], &commit('3'), &[]),
+    )
+    .await;
+    let address = start_open_service(pool).await;
+    ingest(
+        address,
+        envelope("github.com/o/a", &["ci"], &commit('1'), &[]),
+    )
+    .await;
+    ingest(
+        address,
+        envelope("github.com/o/b", &["ci"], &commit('2'), &[]),
+    )
+    .await;
+
+    assert_eq!(newest_by_point(address, "github.com/o/a").await.len(), 1);
+    assert_eq!(
+        newest_by_point(address, "github.com/o/unknown").await,
+        Vec::<Value>::new()
+    );
+    assert_eq!(
+        newest_by_point(address, "github.com/o/c").await,
+        Vec::<Value>::new()
+    );
+}
+
+// @verifies REQ-0085: the repository parameter is required and nothing else is accepted.
+#[tokio::test(flavor = "multi_thread")]
+async fn newest_by_point_rejects_invalid_queries() {
+    let postgres = postgres().await;
+    let address = start_open_service(migrated_pool(&postgres).await).await;
+    let base = "/v1/attestations/newest-by-point";
+
+    for query in [
+        "",
+        "?repository=",
+        "?repository=a%00b",
+        "?repository=a&repository=b",
+        "?repository=a&limit=1",
+        "?other=a",
+    ] {
+        assert_eq!(read_json(address, format!("{base}{query}")).await.0, 400);
+    }
+}
+
+// @verifies REQ-0085: the read is served by the index created for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn newest_by_point_plan_uses_the_dedicated_index() {
+    let postgres = postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    sqlx::raw_sql(
+        "insert into attestations
+             (id, repository, sender, execution_points, context, overall, schema_version, document, received_at)
+         select gen_random_uuid(), 'github.com/o/' || (n % 3), 'ci', array['pre-commit'],
+                (n % 3)::text, 'PASS', 1, '{}', now() - make_interval(secs => n)
+         from generate_series(1, 60000) n;
+         ",
+    )
+    .execute(&pool)
+    .await
+    .expect("seed attestations");
+
+    sqlx::raw_sql("vacuum analyze attestations")
+        .execute(&pool)
+        .await
+        .expect("vacuum");
+    let plan: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "explain {}",
+        database::NEWEST_BY_POINT_WINNERS
+    )))
+    .bind("github.com/o/1")
+    .bind(vec!["github.com/o/1".to_owned()])
+    .fetch_all(&pool)
+    .await
+    .expect("explain");
+
+    let plan = plan.join("\n");
+    assert!(
+        plan.contains("attestations_repository_context_recent_idx"),
+        "{plan}"
     );
 }

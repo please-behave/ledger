@@ -16,6 +16,7 @@ pub async fn cases(router: &Router, attestation: &Attestation) -> Result<Vec<Str
     let set = [("source", RULES), ("path", "sets"), ("id", "set-0")];
     let mut reads = vec![
         "/v1/attestations/latest".to_owned(),
+        uri("/v1/attestations/newest-by-point", scope),
         format!("/v1/attestations/{}", attestation.id),
         "/v1/repositories/overview".to_owned(),
         uri("/v1/repositories/commit-evidence", commit),

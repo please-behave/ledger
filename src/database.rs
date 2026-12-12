@@ -1454,6 +1454,9 @@ pub struct Summary {
     #[sqlx(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     context: Option<String>,
+    #[sqlx(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    execution_point: Option<String>,
     execution_points: Vec<String>,
     overall: String,
     warn_count: i64,
@@ -1551,6 +1554,41 @@ pub async fn latest_attestations(
          order by a.repository, a.execution_points, a.context nulls first",
         ", a.context"
     ))
+    .bind(visible)
+    .fetch_all(pool)
+    .await
+}
+
+macro_rules! newest_by_point_winners {
+    () => {
+        "select distinct on (a.context, p.point) a.id, p.point \
+         from attestations a \
+         cross join lateral unnest(case when cardinality(a.execution_points) = 0 \
+             then array[null::text] else a.execution_points end) as p(point) \
+         where a.repository = $1 and a.repository = any($2) \
+         order by a.context nulls first, p.point nulls first, a.received_at desc, a.id desc"
+    };
+}
+
+/// The identifier of the newest attestation per context and execution point, selected from the
+/// columns of the index alone, so that only the winners are read from the table.
+pub const NEWEST_BY_POINT_WINNERS: &str = newest_by_point_winners!();
+
+pub async fn newest_per_execution_point(
+    pool: &PgPool,
+    repository: &str,
+    visible: &[String],
+) -> Result<Vec<Summary>, sqlx::Error> {
+    sqlx::query_as(summary_query!(
+        concat!(
+            "(select b.*, w.point as execution_point from (",
+            newest_by_point_winners!(),
+            ") w join attestations b on b.id = w.id) a \
+             order by a.execution_point nulls first, a.context nulls first"
+        ),
+        ", a.agent, a.context, a.execution_point"
+    ))
+    .bind(repository)
     .bind(visible)
     .fetch_all(pool)
     .await

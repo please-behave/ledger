@@ -1,0 +1,18 @@
+id: REQ-0085
+name: Newest Attestation per Execution Point and Context
+area: attestations
+description: >-
+  `GET /v1/attestations/newest-by-point` must summarize, for the repository
+  named by the required `repository` parameter, the newest attestation of
+  each combination of execution point and context, whether or not the
+  attestation has a commit. An attestation with several execution points
+  counts for each of them, an attestation without an execution point forms
+  its own group and an attestation without a context forms its own
+  combination. Summaries are ordered by execution point and context, the
+  group and the combination without one first. The read must cover only
+  repositories the viewer can see. Adding it must not raise the compatibility
+  version of the Read API.
+rationale: >-
+  The cockpit shows when each execution point last reported in each context,
+  including pre-commit runs that report no commit, without paging the
+  repository's history.

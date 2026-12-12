@@ -196,3 +196,14 @@ contracts:
       - REQ-0078
       - REQ-0079
       - REQ-0080
+  - id: CON-0030
+    name: Newest Attestations by Execution Point
+    document: newest-by-point.md
+    schema: newest-by-point.schema.json
+    requirements:
+      - REQ-0019
+      - REQ-0063
+      - REQ-0074
+      - REQ-0078
+      - REQ-0080
+      - REQ-0085

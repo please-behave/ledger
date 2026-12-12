@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Newest attestations by execution point and context",
+  "description": "The newest attestation of every combination of execution point and context of one repository, as summaries.",
+  "type": "array",
+  "items": {
+    "$ref": "attestation.schema.json#/$defs/summary",
+    "properties": {
+      "execution_point": {
+        "type": "string",
+        "description": "The execution point of the combination; absent for attestations without an execution point."
+      }
+    }
+  }
+}

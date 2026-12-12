@@ -43,6 +43,7 @@ files:
   - migrations/20261126000000_create_deployment_targets.sql
   - migrations/20261126000001_create_deployment_events.sql
   - migrations/20261126000002_index_current_deployment.sql
+  - migrations/20261212000004_index_newest_by_execution_point_and_context.sql
   - migrations/20261126000003_create_platform_facts.sql
   - migrations/20261203000000_allow_attestations_without_commit.sql
   - migrations/20261204000000_add_run_identifiers_and_commit_links.sql
@@ -118,3 +119,4 @@ requirements:
   - REQ-0076
   - REQ-0080
   - REQ-0081
+  - REQ-0085
