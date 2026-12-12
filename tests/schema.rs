@@ -408,6 +408,87 @@ async fn registration_version_migrations_preserve_legacy_reads_and_writes() {
 }
 
 #[tokio::test]
+async fn rule_manifest_migration_preserves_legacy_reads_and_writes() {
+    const MIGRATIONS: Migrator = sqlx::migrate!();
+    const PRE_MANIFEST_SCHEMA: i64 = 20_261_212_000_001;
+    const MANIFEST_SCHEMA: i64 = 20_261_212_000_002;
+    const V1_DIGEST: &str =
+        "v1:sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    const V2_DIGEST: &str =
+        "v2:sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    let database = postgres().await;
+    let pool = PgPool::connect(&database.url).await.expect("connect");
+    let insert_legacy = async |version: &str| {
+        sqlx::query(
+            "insert into rule_registrations
+                 (source, path, id, version, kind, name, digest, sender, commit_sha)
+             values ('github.com/owner/name', '.', 'format', $1, 'check', 'Format', $2, 'ci', $3)",
+        )
+        .bind(version)
+        .bind(V1_DIGEST)
+        .bind(COMMIT)
+        .execute(&pool)
+        .await
+        .expect("write a registration through the legacy columns");
+    };
+
+    MIGRATIONS
+        .run_to(PRE_MANIFEST_SCHEMA, &pool)
+        .await
+        .expect("apply the preceding schema");
+    insert_legacy("1.0").await;
+
+    MIGRATIONS
+        .run_to(MANIFEST_SCHEMA, &pool)
+        .await
+        .expect("add the definition and file manifest columns");
+    insert_legacy("1.1").await;
+
+    let legacy: Vec<(String, String, String)> =
+        sqlx::query_as("select version, name, digest from rule_registrations order by version")
+            .fetch_all(&pool)
+            .await
+            .expect("read both registrations through the legacy columns");
+    assert_eq!(
+        legacy,
+        [
+            ("1.0".into(), "Format".into(), V1_DIGEST.into()),
+            ("1.1".into(), "Format".into(), V1_DIGEST.into()),
+        ]
+    );
+    let missing: i64 = sqlx::query_scalar(
+        "select count(*) from rule_registrations where definition is null and file_manifest is null",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("read the new columns of legacy registrations");
+    assert_eq!(missing, 2);
+
+    let definition = serde_json::json!({"timeout_seconds": 30, "check": {"command": "./check.sh"}});
+    let hash = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let manifest = serde_json::json!({
+        "files": {"check.sh": hash},
+        "shared_files": {"shared/helpers.sh": hash}
+    });
+    let stored: (serde_json::Value, serde_json::Value) = sqlx::query_as(
+        "insert into rule_registrations
+             (source, path, id, version, kind, digest, sender, commit_sha, definition, file_manifest)
+         values ('github.com/owner/name', '.', 'format', '2.0', 'check', $1, 'ci', $2, $3, $4)
+         returning definition, file_manifest",
+    )
+    .bind(V2_DIGEST)
+    .bind(COMMIT)
+    .bind(&definition)
+    .bind(&manifest)
+    .fetch_one(&pool)
+    .await
+    .expect("store a definition and a file manifest");
+    assert_eq!(stored, (definition, manifest));
+}
+
+#[tokio::test]
 async fn rule_set_binding_migration_preserves_attestations_and_legacy_inserts() {
     const MIGRATIONS: Migrator = sqlx::migrate!();
     const PRE_BINDING_SCHEMA: i64 = 20_261_125_000_000;

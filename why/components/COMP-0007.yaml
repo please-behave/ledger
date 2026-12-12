@@ -55,6 +55,7 @@ files:
   - migrations/20261209000000_add_repository_public.sql
   - migrations/20261212000000_expand_registration_versions.sql
   - migrations/20261212000001_validate_registration_versions.sql
+  - migrations/20261212000002_add_rule_registration_manifest.sql
 depends_on:
   - COMP-0003
   - COMP-0004
