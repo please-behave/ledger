@@ -1,0 +1,14 @@
+id: REQ-0083
+name: Write Request Timing
+area: operations
+description: >-
+  For each completed request of the Ingest API that is not a GET or HEAD
+  request, the ledger must log one record with the message write request,
+  the matched route pattern, the HTTP response status and the elapsed server
+  time in milliseconds. The record must omit query parameters, concrete path
+  identifiers, headers and bodies. The health probes write no such record.
+rationale: >-
+  Operators see the outcome and duration of every delivery to the ledger
+  without exposing the delivered data.
+decisions:
+  - why:DEC-0038

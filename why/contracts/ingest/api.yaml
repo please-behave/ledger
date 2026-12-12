@@ -83,3 +83,8 @@ contracts:
     requirements:
       - REQ-0070
       - REQ-0071
+  - id: CON-0029
+    name: Request Correlation
+    document: request-correlation.md
+    requirements:
+      - REQ-0082

@@ -7,6 +7,8 @@ scope:
     Reads the database URL and the listen address from environment variables.
   - >-
     Reads and validates the thresholds that govern the derived repository status.
+  - >-
+    Reads and validates the log filter.
 out_of_scope:
   - description: Deriving a repository's status from those thresholds.
     owner: COMP-0006
@@ -22,3 +24,4 @@ files:
 depends_on: []
 requirements:
   - REQ-0060
+  - REQ-0084

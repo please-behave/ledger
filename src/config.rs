@@ -1,6 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use chrono::TimeDelta;
 use std::net::SocketAddr;
+use tracing_subscriber::EnvFilter;
 
 const DATABASE_URL: &str = "LEDGER_DATABASE_URL";
 const LISTEN_ADDRESS: &str = "LEDGER_LISTEN_ADDRESS";
@@ -9,6 +10,8 @@ const HEARTBEAT_STALE_SECONDS: &str = "LEDGER_OVERVIEW_HEARTBEAT_STALE_SECONDS";
 const GRACE_SECONDS: &str = "LEDGER_OVERVIEW_GRACE_SECONDS";
 const OVERDUE_STEP_SECONDS: &str = "LEDGER_OVERVIEW_OVERDUE_STEP_SECONDS";
 const ACCESS_MAX_AGE_SECONDS: &str = "LEDGER_VIEWER_ACCESS_MAX_AGE_SECONDS";
+const LOG: &str = "LEDGER_LOG";
+const DEFAULT_LOG: &str = "info";
 
 pub fn database_url() -> Result<String> {
     std::env::var(DATABASE_URL).with_context(|| format!("{DATABASE_URL} must be set"))
@@ -19,6 +22,13 @@ pub fn listen_address() -> Result<SocketAddr> {
     value.parse().with_context(|| {
         format!("{LISTEN_ADDRESS} must be an address such as {DEFAULT_LISTEN_ADDRESS}")
     })
+}
+
+pub fn log_filter() -> Result<EnvFilter> {
+    let value = optional_env(LOG)?.unwrap_or_else(|| DEFAULT_LOG.into());
+    EnvFilter::builder()
+        .parse(&value)
+        .with_context(|| format!("{LOG} must be a tracing filter directive such as {DEFAULT_LOG}"))
 }
 
 #[derive(Clone)]

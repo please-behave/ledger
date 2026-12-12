@@ -6,6 +6,8 @@ Producer: the ledger. Consumer: the cockpit. All paths of this API start with `/
 
 Every read of this API, including this one, names its viewer in the request header `X-Viewer-Id`. The value is the immutable platform user ID of the signed-in person as a decimal integer without sign, spaces or leading zeros, from 1 up to 9223372036854775807. The consumer supplies it from its authenticated session and never from client input (why:DEC-0036, why:DEC-0007). The ledger answers `400` to a read without the header, with more than one such header or with an invalid value, before any other check. The viewer is not a query parameter, so it never appears in a URL or a log line. The health probes do not carry a viewer.
 
+A read may also carry the request ID defined by the [request correlation contract](../ingest/request-correlation.md).
+
 ## Read
 
 `GET /v1/viewer/access` answers with `200` and `{"eligible": true}` when the viewer may sign in, and `{"eligible": false}` otherwise.

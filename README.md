@@ -19,6 +19,7 @@ The ledger stores its data in PostgreSQL and is configured through environment v
 | `LEDGER_OVERVIEW_HEARTBEAT_STALE_SECONDS` | Maximum age of a completed sync in positive whole seconds. Defaults to `3600`. |
 | `LEDGER_OVERVIEW_GRACE_SECONDS` | Grace period for a head without evidence in whole seconds, including zero. Defaults to `3600`. |
 | `LEDGER_VIEWER_ACCESS_MAX_AGE_SECONDS` | Maximum age of stored repository access in positive whole seconds before it stops granting sign-in. Defaults to `86400`. |
+| `LEDGER_LOG` | Log filter directive in the `tracing` filter syntax, such as `info` or `ledger=debug`. Defaults to `info`. An invalid value fails the start. |
 | `LEDGER_OVERVIEW_OVERDUE_STEP_SECONDS` | Comma-separated step starts in whole seconds after the grace period, beginning at zero and strictly increasing. Defaults to `0,86400,259200,604800` (immediately, then at 1, 3 and 7 days overdue). |
 
 `ledger migrate` applies the embedded migrations and logs each applied migration's version and name. If it applies none, it logs that the schema is already up to date. Starting `ledger` never migrates. `GET /healthz` answers while the process runs, and `GET /readyz` answers only when the database is reachable and has the schema this build requires.
@@ -36,7 +37,7 @@ Every read names its viewer in the `X-Viewer-Id` header and is rejected with `40
 
 Only administrators of a repository can set or clear its monitoring, which the cockpit does through the ledger's [internal monitoring endpoints](why/contracts/ingest/repository-monitoring.md).
 
-Each completed Read API request emits one JSON log line at `INFO` with the message `read request`. The `route` field contains the route pattern (for example, `/v1/attestations/{id}`), `status` contains the HTTP response code, and `duration_ms` measures server time through response creation in milliseconds. This includes error responses. The line omits query parameters, path identifiers, headers and bodies.
+The ledger and `ledger migrate` log one JSON object per line on standard error, with the fields of each event at the top level next to `timestamp`, `level`, `message` and `target`. Each completed Read API request emits one line with the message `read request`, and each completed Ingest API request that is not a `GET` or `HEAD` one line with the message `write request`. The `route` field contains the route pattern (for example, `/v1/attestations/{id}`), `status` contains the HTTP response code, and `duration_ms` measures server time through response creation in milliseconds. These lines are `INFO` below status 500 and `ERROR` from 500 up, and they include error responses. They omit query parameters, path identifiers, headers and bodies. Every line written while a request is handled carries its request ID as `span.request_id`: the value of the `X-Request-Id` header when the request carries exactly one valid one, otherwise a generated UUID (see the [request correlation contract](why/contracts/ingest/request-correlation.md)). The health probes write no request line.
 
 It is released as the container image `ghcr.io/please-behave/ledger`. Each release also carries the Read API schemas as `ledger-read-schemas.tar.gz`; see [the Read API schemas](why/contracts/read/README.md). The purpose and principles of Please Behave are in the [Why repository](https://github.com/please-behave/why).
 

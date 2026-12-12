@@ -31,26 +31,43 @@ async fn status(address: SocketAddr, path: &'static str) -> u16 {
         .expect("the request finishes")
 }
 
-fn ledger(url: Option<&str>, arguments: &[&str]) -> std::process::Output {
+fn ledger_command(url: Option<&str>, arguments: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ledger"));
-    command.args(arguments).env_remove("LEDGER_DATABASE_URL");
+    command
+        .args(arguments)
+        .env_remove("LEDGER_DATABASE_URL")
+        .env_remove("LEDGER_LOG");
     if let Some(url) = url {
         command.env("LEDGER_DATABASE_URL", url);
     }
-    command.output().expect("run the ledger")
+    command
+}
+
+fn ledger(url: Option<&str>, arguments: &[&str]) -> std::process::Output {
+    ledger_command(url, arguments)
+        .output()
+        .expect("run the ledger")
 }
 
 fn migration_logs(output: &std::process::Output) -> Vec<Value> {
-    String::from_utf8_lossy(&output.stdout)
+    String::from_utf8_lossy(&output.stderr)
         .lines()
+        .filter(|line| line.starts_with('{'))
         .map(|line| serde_json::from_str::<Value>(line).expect("a JSON log line"))
         .filter(|line| line["target"] == "ledger")
-        .map(|mut line| line["fields"].take())
+        .map(|mut line| {
+            let event = line.as_object_mut().expect("a JSON object");
+            for metadata in ["timestamp", "level", "target"] {
+                event.remove(metadata);
+            }
+            line
+        })
         .collect()
 }
 
 fn assert_migration_logs(output: &std::process::Output, applied: &[&Migration]) {
     assert!(output.status.success(), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
     let mut expected: Vec<_> = applied
         .iter()
         .map(|migration| {
@@ -199,4 +216,35 @@ fn the_migrate_subcommand_requires_a_database_url() {
 
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("LEDGER_DATABASE_URL"));
+}
+
+// @verifies REQ-0084: a filter that cannot be parsed fails the start and names its variable.
+#[test]
+fn an_invalid_log_filter_fails_the_start() {
+    let output = ledger_command(None, &["migrate"])
+        .env("LEDGER_LOG", "ledger=verbose")
+        .output()
+        .expect("run the ledger");
+
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("LEDGER_LOG"), "{stderr}");
+    assert!(!stderr.contains("LEDGER_DATABASE_URL"), "{stderr}");
+}
+
+// @verifies REQ-0084: the log filter is read from LEDGER_LOG.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_debug_log_filter_is_accepted() {
+    let postgres = postgres().await;
+
+    let output = ledger_command(Some(&postgres.url), &["migrate"])
+        .env("LEDGER_LOG", "debug")
+        .output()
+        .expect("run the ledger");
+
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("\"level\":\"DEBUG\""),
+        "{output:?}"
+    );
 }

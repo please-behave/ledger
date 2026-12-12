@@ -1,0 +1,18 @@
+id: REQ-0082
+name: Correlate Requests by Request ID
+area: operations
+description: >-
+  Every request of the Ingest API and the Read API must be handled under a
+  request ID. When the request carries exactly one X-Request-Id header whose
+  value is a UUID in hyphenated hexadecimal form of any version, the ledger
+  must use that value, and otherwise it must generate a UUID version 7.
+  Every log line written while the request is handled must carry the ID as
+  the field request_id of the span that covers the request. The header must
+  never change a status, a body or any other behavior, and the ledger must
+  not return it. The health probes are not covered.
+rationale: >-
+  The callers of the ledger generate request IDs, so a log system can follow
+  a request across them into the ledger without the header ever turning a
+  valid request into a rejected one.
+decisions:
+  - why:DEC-0038

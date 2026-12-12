@@ -31,6 +31,7 @@ impl Write for LogBuffer {
 }
 
 // @verifies REQ-0062: each completed read logs its outcome and timing without request data.
+// @verifies REQ-0084: a read answered with 500 is logged at error.
 #[tokio::test]
 async fn read_requests_log_timing_and_omit_request_data() {
     let postgres = postgres().await;
@@ -116,8 +117,12 @@ async fn read_requests_log_timing_and_omit_request_data() {
         .filter(|(_, entry)| entry["fields"]["message"] == "read request")
         .collect();
     assert_eq!(timing_lines.len(), 3);
-    for ((line, entry), status) in timing_lines.iter().zip([200, 400, 500]) {
-        assert_eq!(entry["level"], "INFO");
+    for ((line, entry), (status, level)) in
+        timing_lines
+            .iter()
+            .zip([(200, "INFO"), (400, "INFO"), (500, "ERROR")])
+    {
+        assert_eq!(entry["level"], level);
         let fields = &entry["fields"];
         assert_eq!(fields["route"], "/v1/attestations/{id}");
         assert_eq!(fields["status"], status);

@@ -16,7 +16,9 @@ scope:
   - >-
     Passes the repositories the viewer can see to every repository-based read.
   - >-
-    Logs the duration and outcome of Read API requests.
+    Logs the duration and outcome of Read API and Ingest API write requests under the request ID of each request.
+  - >-
+    Sets up the log format and the log filter for the server and the migration run.
 out_of_scope:
   - description: Validating the content of an ingested document.
     owner: COMP-0003
@@ -87,3 +89,6 @@ requirements:
   - REQ-0078
   - REQ-0079
   - REQ-0080
+  - REQ-0082
+  - REQ-0083
+  - REQ-0084

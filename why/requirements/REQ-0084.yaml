@@ -1,0 +1,16 @@
+id: REQ-0084
+name: Log Format and Level
+area: operations
+description: >-
+  The ledger and its migrate subcommand must write their logs as one JSON
+  object per line on standard error, with the fields of an event at the top
+  level and the current span as span. They must read a filter directive of
+  the tracing filter syntax from LEDGER_LOG, with the default info, and fail
+  the start with a message that names LEDGER_LOG when the value cannot be
+  parsed. The read request and write request records must be logged at info
+  below status 500 and at error from status 500 up.
+rationale: >-
+  One format, stream and level rule for all components let an operator
+  collect, join and alert on their logs in one place.
+decisions:
+  - why:DEC-0038

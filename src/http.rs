@@ -16,7 +16,7 @@ use axum::extract::{
     DefaultBodyLimit, FromRequestParts, MatchedPath, Path, Query, RawQuery, Request, State,
 };
 use axum::http::request::Parts;
-use axum::http::{Method, StatusCode};
+use axum::http::{HeaderMap, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::Response;
 use axum::routing::{get, post};
@@ -27,9 +27,12 @@ use sqlx::PgPool;
 use std::time::Instant;
 use tokio::net::TcpListener;
 use tokio::signal;
+use tracing::Instrument;
 use uuid::Uuid;
 
 const VIEWER_HEADER: &str = "x-viewer-id";
+const REQUEST_ID_HEADER: &str = "x-request-id";
+const HYPHENATED_UUID_LENGTH: usize = 36;
 const DEFAULT_PAGE_SIZE: i64 = 100;
 const MAX_PAGE_SIZE: i64 = 200;
 const MAX_INGEST_BODY_BYTES: usize = 2 * 1024 * 1024;
@@ -69,9 +72,6 @@ pub fn router_with_config(pool: PgPool, config: OverviewConfig, viewer: ViewerCo
             get(completed_rule_sets),
         )
         .route_layer(middleware::from_fn(require_viewer))
-        .route_layer(middleware::from_fn(log_read_request))
-        .route("/healthz", get(healthz))
-        .route("/readyz", get(readyz))
         .route("/v1/attestations", post(ingest))
         .route(
             "/v1/commit-links",
@@ -109,6 +109,9 @@ pub fn router_with_config(pool: PgPool, config: OverviewConfig, viewer: ViewerCo
             "/v1/repositories/monitoring/clear",
             post(clear_repository_monitoring),
         )
+        .route_layer(middleware::from_fn(log_request))
+        .route("/healthz", get(healthz))
+        .route("/readyz", get(readyz))
         .with_state(pool)
         .layer(Extension(viewer))
 }
@@ -161,20 +164,46 @@ impl FromRequestParts<PgPool> for Visible {
     }
 }
 
-async fn log_read_request(path: MatchedPath, request: Request, next: Next) -> Response {
-    if !matches!(*request.method(), Method::GET | Method::HEAD) {
-        return next.run(request).await;
-    }
+fn request_id(headers: &HeaderMap) -> String {
+    let mut values = headers.get_all(REQUEST_ID_HEADER).iter();
+    let supplied = match (values.next(), values.next()) {
+        (Some(value), None) => value
+            .to_str()
+            .ok()
+            .filter(|value| is_hyphenated_uuid(value)),
+        _ => None,
+    };
+    supplied.map_or_else(|| Uuid::now_v7().to_string(), str::to_owned)
+}
 
-    let start = Instant::now();
-    let response = next.run(request).await;
-    tracing::info!(
-        route = path.as_str(),
-        status = response.status().as_u16(),
-        duration_ms = start.elapsed().as_secs_f64() * 1_000.0,
+fn is_hyphenated_uuid(value: &str) -> bool {
+    value.len() == HYPHENATED_UUID_LENGTH && Uuid::try_parse(value).is_ok()
+}
+
+async fn log_request(path: MatchedPath, request: Request, next: Next) -> Response {
+    // An error-level span stays enabled when LEDGER_LOG drops info, so the error lines of a
+    // request keep its request ID.
+    let span = tracing::error_span!("request", request_id = request_id(request.headers()));
+    let message = if matches!(*request.method(), Method::GET | Method::HEAD) {
         "read request"
-    );
-    response
+    } else {
+        "write request"
+    };
+    async move {
+        let start = Instant::now();
+        let response = next.run(request).await;
+        let route = path.as_str();
+        let status = response.status().as_u16();
+        let duration_ms = start.elapsed().as_secs_f64() * 1_000.0;
+        if response.status().is_server_error() {
+            tracing::error!(route, status, duration_ms, "{message}");
+        } else {
+            tracing::info!(route, status, duration_ms, "{message}");
+        }
+        response
+    }
+    .instrument(span)
+    .await
 }
 
 pub async fn run(listener: TcpListener, pool: PgPool) -> std::io::Result<()> {

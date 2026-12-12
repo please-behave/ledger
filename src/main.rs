@@ -18,8 +18,16 @@ enum Command {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    tracing_subscriber::fmt().json().init();
-    match Cli::parse().command {
+    let cli = Cli::parse();
+    tracing_subscriber::fmt()
+        .json()
+        .flatten_event(true)
+        .with_current_span(true)
+        .with_span_list(false)
+        .with_env_filter(config::log_filter()?)
+        .with_writer(std::io::stderr)
+        .init();
+    match cli.command {
         Some(Command::Migrate) => migrate().await,
         None => serve().await,
     }
