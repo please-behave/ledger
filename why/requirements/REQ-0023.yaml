@@ -4,10 +4,12 @@ area: rules
 description: >-
   The ledger must compute the same rule digest for canonically equivalent
   inputs and a different digest when any covered field changes its canonical
-  value.
+  value. Scheme 2 covers the complete parsed rule definition, the rule's
+  tracked file hashes and its declared shared file hashes in addition to the
+  fields of scheme 1.
 rationale: >-
   Registration and result verification depend on independently computed
-  digests agreeing on the displayed details of a rule version.
+  digests agreeing on the registered definition and files of a rule version.
 decisions:
-  - why:DEC-0012
-  - why:DEC-0013
+  - why:DEC-0040
+  - why:DEC-0042

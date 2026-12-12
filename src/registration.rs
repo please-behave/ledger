@@ -1,5 +1,6 @@
 use crate::attestation::{valid_rule_identity, valid_version};
-use crate::rule_digest::{RuleDigestInput, RuleKind, rule_digest};
+use crate::contract::{Contract, is_valid, parse_schema, validator};
+use crate::rule_digest::{RuleDigestInput, RuleDigestV2Input, RuleKind, rule_digest_v2};
 use anyhow::{Context, Result, bail, ensure};
 use serde::de::value::MapAccessDeserializer;
 use serde::de::{MapAccess, SeqAccess, Visitor};
@@ -8,15 +9,19 @@ use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 use std::fmt;
 use std::marker::PhantomData;
+use std::sync::LazyLock;
 
-const MAX_RULES: usize = 100;
+static VALIDATOR: Contract = LazyLock::new(|| {
+    validator(&parse_schema(include_str!(
+        "../why/contracts/ingest/rule-registration.schema.json"
+    ))?)
+});
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RegistrationRequest {
     pub sender: String,
     pub commit: String,
-    #[serde(deserialize_with = "rule_objects")]
     pub rules: Vec<Rule>,
 }
 
@@ -28,16 +33,15 @@ pub(crate) struct Rule {
     pub id: String,
     pub version: String,
     pub kind: Kind,
-    #[serde(default, deserialize_with = "present")]
     pub name: Option<String>,
-    #[serde(default, deserialize_with = "present")]
     pub description: Option<String>,
-    #[serde(default, deserialize_with = "present")]
     pub blocking: Option<bool>,
-    #[serde(default, deserialize_with = "present")]
     pub prompt: Option<String>,
-    #[serde(default, deserialize_with = "present")]
     pub knowledge: Option<Box<RawValue>>,
+    pub definition: Map<String, Value>,
+    pub files: Map<String, Value>,
+    #[serde(default)]
+    pub shared_files: Map<String, Value>,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -70,17 +74,6 @@ pub(crate) enum OutcomeKind {
     Conflict,
 }
 
-fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
-    deserializer: D,
-) -> Result<Option<T>, D::Error> {
-    T::deserialize(deserializer).map(Some)
-}
-
-fn rule_objects<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Rule>, D::Error> {
-    Vec::<JsonObject<Rule>>::deserialize(deserializer)
-        .map(|objects| objects.into_iter().map(|object| object.0).collect())
-}
-
 // Serde's derived struct visitors also accept positional arrays.
 pub(crate) struct JsonObject<T>(pub T);
 
@@ -106,20 +99,12 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for JsonObject<T> {
 
 impl RegistrationRequest {
     pub fn parse(body: &[u8]) -> Result<(Self, Vec<String>)> {
-        let JsonObject(request) = serde_json::from_slice::<JsonObject<Self>>(body)?;
+        let UniqueJson(document) = serde_json::from_slice::<UniqueJson<true>>(body)?;
         ensure!(
-            !request.sender.is_empty() && !request.sender.contains('\0'),
-            "invalid sender"
+            is_valid(&VALIDATOR, &document)?,
+            "invalid rule registration"
         );
-        ensure!(
-            matches!(request.commit.len(), 40 | 64)
-                && request.commit.bytes().all(|byte| byte.is_ascii_hexdigit()),
-            "invalid registering commit"
-        );
-        ensure!(
-            (1..=MAX_RULES).contains(&request.rules.len()),
-            "invalid number of rules"
-        );
+        let request: Self = serde_json::from_slice(body)?;
         let digests = request
             .rules
             .iter()
@@ -135,13 +120,6 @@ impl Rule {
             valid_rule_identity(&self.source, &self.path, &self.id) && valid_version(&self.version),
             "invalid rule identity or version"
         );
-        ensure!(
-            [&self.name, &self.description, &self.prompt]
-                .into_iter()
-                .flatten()
-                .all(|value| !value.contains('\0')),
-            "invalid rule text"
-        );
         let kind = match (self.kind, self.blocking, self.prompt.as_deref()) {
             (Kind::Check, None, None) => RuleKind::Check,
             (Kind::Review, Some(blocking), Some(prompt)) => RuleKind::Review { blocking, prompt },
@@ -156,15 +134,20 @@ impl Rule {
             .as_ref()
             .map(|value| value.0.as_object().context("knowledge must be an object"))
             .transpose()?;
-        rule_digest(&RuleDigestInput {
-            source: &self.source,
-            path: &self.path,
-            id: &self.id,
-            version,
-            kind,
-            name: self.name.as_deref(),
-            description: self.description.as_deref(),
-            knowledge,
+        rule_digest_v2(&RuleDigestV2Input {
+            metadata: RuleDigestInput {
+                source: &self.source,
+                path: &self.path,
+                id: &self.id,
+                version,
+                kind,
+                name: self.name.as_deref(),
+                description: self.description.as_deref(),
+                knowledge,
+            },
+            definition: &self.definition,
+            files: &self.files,
+            shared_files: &self.shared_files,
         })
     }
 }
@@ -174,42 +157,68 @@ pub(crate) struct RegistrationJson(pub Value);
 
 impl<'de> Deserialize<'de> for RegistrationJson {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer.deserialize_any(RegistrationJsonVisitor)
+        UniqueJson::<false>::deserialize(deserializer).map(|value| Self(value.0))
     }
 }
 
-struct RegistrationJsonVisitor;
+struct UniqueJson<const INTEGERS: bool>(Value);
 
-impl<'de> Visitor<'de> for RegistrationJsonVisitor {
-    type Value = RegistrationJson;
+impl<'de, const INTEGERS: bool> Deserialize<'de> for UniqueJson<INTEGERS> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(RegistrationJsonVisitor::<INTEGERS>)
+    }
+}
+
+struct RegistrationJsonVisitor<const INTEGERS: bool>;
+
+impl<'de, const INTEGERS: bool> Visitor<'de> for RegistrationJsonVisitor<INTEGERS> {
+    type Value = UniqueJson<INTEGERS>;
 
     fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("a string, boolean, array or object")
+        if INTEGERS {
+            formatter.write_str("a string, boolean, signed 64-bit integer, array or object")
+        } else {
+            formatter.write_str("a string, boolean, array or object")
+        }
     }
 
     fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
-        Ok(RegistrationJson(Value::String(value.to_owned())))
+        Ok(UniqueJson(Value::String(value.to_owned())))
     }
 
     fn visit_bool<E: serde::de::Error>(self, value: bool) -> Result<Self::Value, E> {
-        Ok(RegistrationJson(Value::Bool(value)))
+        Ok(UniqueJson(Value::Bool(value)))
+    }
+
+    fn visit_i64<E: serde::de::Error>(self, value: i64) -> Result<Self::Value, E> {
+        if INTEGERS {
+            Ok(UniqueJson(Value::Number(value.into())))
+        } else {
+            Err(E::invalid_type(serde::de::Unexpected::Signed(value), &self))
+        }
+    }
+
+    fn visit_u64<E: serde::de::Error>(self, value: u64) -> Result<Self::Value, E> {
+        let integer = i64::try_from(value)
+            .map_err(|_| E::invalid_value(serde::de::Unexpected::Unsigned(value), &self))?;
+        self.visit_i64(integer)
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut sequence: A) -> Result<Self::Value, A::Error> {
         let mut items = Vec::new();
-        while let Some(RegistrationJson(value)) = sequence.next_element()? {
+        while let Some(UniqueJson::<INTEGERS>(value)) = sequence.next_element()? {
             items.push(value);
         }
-        Ok(RegistrationJson(Value::Array(items)))
+        Ok(UniqueJson(Value::Array(items)))
     }
 
     fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
         let mut members = Map::new();
-        while let Some((key, RegistrationJson(value))) = map.next_entry()? {
+        while let Some((key, UniqueJson::<INTEGERS>(value))) = map.next_entry()? {
             if members.insert(key, value).is_some() {
-                return Err(serde::de::Error::custom("duplicate knowledge member"));
+                return Err(serde::de::Error::custom("duplicate JSON member"));
             }
         }
-        Ok(RegistrationJson(Value::Object(members)))
+        Ok(UniqueJson(Value::Object(members)))
     }
 }

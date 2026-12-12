@@ -23,6 +23,15 @@ pub struct RuleDigestInput<'a> {
 }
 
 #[derive(Serialize)]
+pub struct RuleDigestV2Input<'a> {
+    #[serde(flatten)]
+    pub metadata: RuleDigestInput<'a>,
+    pub definition: &'a Map<String, Value>,
+    pub files: &'a Map<String, Value>,
+    pub shared_files: &'a Map<String, Value>,
+}
+
+#[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum RuleKind<'a> {
     Check,
@@ -32,28 +41,39 @@ pub enum RuleKind<'a> {
 /// Calculate the version 1 rule digest. Reject unsupported knowledge values
 /// and object keys that collide after line ending normalization.
 pub fn rule_digest(input: &RuleDigestInput<'_>) -> Result<String> {
-    let canonical = canonicalize(serde_json::to_value(input)?)?;
+    let canonical = canonicalize(serde_json::to_value(input)?, false)?;
     let bytes = serde_json::to_vec(&canonical)?;
     Ok(sha256_digest(&bytes))
+}
+
+/// Calculate the version 2 digest over the metadata, definition and file maps.
+pub fn rule_digest_v2(input: &RuleDigestV2Input<'_>) -> Result<String> {
+    let canonical = canonicalize(serde_json::to_value(input)?, true)?;
+    let bytes = serde_json::to_vec(&canonical)?;
+    Ok(format!("v2:sha256:{:x}", Sha256::digest(bytes)))
 }
 
 pub(crate) fn sha256_digest(bytes: &[u8]) -> String {
     format!("v1:sha256:{:x}", Sha256::digest(bytes))
 }
 
-fn canonicalize(value: Value) -> Result<Value> {
+fn canonicalize(value: Value, integers: bool) -> Result<Value> {
     match value {
         Value::String(string) => Ok(Value::String(normalize_line_endings(&string))),
         Value::Bool(_) => Ok(value),
+        Value::Number(ref number) if integers && number.is_i64() => Ok(value),
         Value::Array(items) => Ok(Value::Array(
-            items.into_iter().map(canonicalize).collect::<Result<_>>()?,
+            items
+                .into_iter()
+                .map(|item| canonicalize(item, integers))
+                .collect::<Result<_>>()?,
         )),
         Value::Object(members) => {
             // Order normalized keys even if serde_json's preserve_order feature is enabled.
             let mut sorted = BTreeMap::new();
             for (key, value) in members {
                 let key = normalize_line_endings(&key);
-                let previous = sorted.insert(key, canonicalize(value)?);
+                let previous = sorted.insert(key, canonicalize(value, integers)?);
                 ensure!(
                     previous.is_none(),
                     "duplicate rule digest key after line ending normalization"
@@ -61,7 +81,7 @@ fn canonicalize(value: Value) -> Result<Value> {
             }
             Ok(Value::Object(sorted.into_iter().collect()))
         }
-        Value::Null | Value::Number(_) => bail!("rule digest input cannot contain null or numbers"),
+        Value::Null | Value::Number(_) => bail!("unsupported rule digest value"),
     }
 }
 

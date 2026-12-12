@@ -1,6 +1,8 @@
 // @verifies REQ-0023
 use anyhow::Result;
-use ledger::rule_digest::{RuleDigestInput, RuleKind, rule_digest};
+use ledger::rule_digest::{
+    RuleDigestInput, RuleDigestV2Input, RuleKind, rule_digest, rule_digest_v2,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -15,6 +17,10 @@ fn vectors() -> Vec<Vector> {
     serde_json::from_str(include_str!("../why/contracts/rule-digest/vectors.json")).unwrap()
 }
 
+fn vectors_v2() -> Vec<Vector> {
+    serde_json::from_str(include_str!("../why/contracts/rule-digest/vectors-v2.json")).unwrap()
+}
+
 fn digest(input: &Value) -> Result<String> {
     let kind = match input["kind"].as_str().unwrap() {
         "check" => RuleKind::Check,
@@ -25,7 +31,7 @@ fn digest(input: &Value) -> Result<String> {
         kind => panic!("unknown fixture kind {kind}"),
     };
 
-    rule_digest(&RuleDigestInput {
+    let metadata = RuleDigestInput {
         source: input["source"].as_str().unwrap(),
         path: input["path"].as_str().unwrap(),
         id: input["id"].as_str().unwrap(),
@@ -36,12 +42,22 @@ fn digest(input: &Value) -> Result<String> {
         knowledge: input
             .get("knowledge")
             .map(|value| value.as_object().unwrap()),
-    })
+    };
+    if let Some(definition) = input.get("definition") {
+        rule_digest_v2(&RuleDigestV2Input {
+            metadata,
+            definition: definition.as_object().unwrap(),
+            files: input["files"].as_object().unwrap(),
+            shared_files: input["shared_files"].as_object().unwrap(),
+        })
+    } else {
+        rule_digest(&metadata)
+    }
 }
 
 #[test]
 fn matches_the_normative_vectors() {
-    for vector in vectors() {
+    for vector in vectors().into_iter().chain(vectors_v2()) {
         assert_eq!(
             digest(&vector.input).unwrap(),
             vector.digest,
@@ -121,6 +137,20 @@ fn rejects_nulls_numbers_and_normalized_key_collisions() {
         json!({"nested": {"\r\n": true, "\n": false}}),
     ] {
         input["knowledge"] = invalid;
+        assert!(digest(&input).is_err());
+    }
+}
+
+#[test]
+fn v2_rejects_non_integer_numbers_nulls_and_normalized_key_collisions() {
+    let mut input = vectors_v2().remove(0).input;
+    for invalid in [
+        json!({"nested": [null]}),
+        json!({"nested": {"count": 1.0}}),
+        json!({"nested": {"count": 9_223_372_036_854_775_808_u64}}),
+        json!({"nested": {"\r\n": true, "\n": false}}),
+    ] {
+        input["definition"] = invalid;
         assert!(digest(&input).is_err());
     }
 }

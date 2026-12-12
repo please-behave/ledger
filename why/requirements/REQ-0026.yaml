@@ -7,10 +7,13 @@ description: >-
   A.B and A.B.0 as the same version and preserving the first spelling. It must report
   unchanged for a matching digest and conflict for a different digest without
   changing the stored registration or preventing other rules from registering.
+  It must store the complete definition and file manifest with each scheme 2
+  registration. An existing scheme 1 registration conflicts with a scheme 2
+  submission of the same version.
 rationale: >-
   A rule version must retain the metadata and provenance that first identified it.
 decisions:
   - DEC-0004
-  - why:DEC-0012
-  - why:DEC-0013
   - why:DEC-0039
+  - why:DEC-0040
+  - why:DEC-0042

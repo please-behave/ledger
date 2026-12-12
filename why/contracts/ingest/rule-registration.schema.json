@@ -14,7 +14,7 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["source", "path", "id", "version", "kind"],
+        "required": ["source", "path", "id", "version", "kind", "definition", "files"],
         "properties": {
           "source": { "$ref": "#/$defs/text", "minLength": 1, "maxLength": 256 },
           "path": { "$ref": "#/$defs/text", "minLength": 1, "maxLength": 256 },
@@ -29,6 +29,9 @@
           "description": { "$ref": "#/$defs/text" },
           "blocking": { "type": "boolean" },
           "prompt": { "$ref": "#/$defs/text" },
+          "definition": { "$ref": "#/$defs/definitionObject" },
+          "files": { "$ref": "#/$defs/fileMap" },
+          "shared_files": { "$ref": "#/$defs/fileMap", "default": {} },
           "knowledge": {
             "type": "object",
             "additionalProperties": { "$ref": "#/$defs/knowledgeValue" }
@@ -42,6 +45,31 @@
   },
   "$defs": {
     "text": { "type": "string", "not": { "pattern": "\\u0000" } },
+    "fileMap": {
+      "type": "object",
+      "maxProperties": 4096,
+      "propertyNames": {
+        "minLength": 1,
+        "maxLength": 256,
+        "pattern": "^(?!(?:\\.|\\.\\.)(?:/|(?![\\s\\S])))[^/\\\\\\u0000]+(?:/(?!(?:\\.|\\.\\.)(?:/|(?![\\s\\S])))[^/\\\\\\u0000]+)*(?![\\s\\S])"
+      },
+      "additionalProperties": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])" }
+    },
+    "definitionObject": {
+      "type": "object",
+      "maxProperties": 256,
+      "propertyNames": { "maxLength": 256 },
+      "additionalProperties": { "$ref": "#/$defs/definitionValue" }
+    },
+    "definitionValue": {
+      "anyOf": [
+        { "type": "string", "maxLength": 65536 },
+        { "type": "boolean" },
+        { "type": "integer", "minimum": -9223372036854775808, "maximum": 9223372036854775807 },
+        { "type": "array", "maxItems": 1024, "items": { "$ref": "#/$defs/definitionValue" } },
+        { "$ref": "#/$defs/definitionObject" }
+      ]
+    },
     "knowledgeValue": {
       "oneOf": [
         { "type": ["string", "boolean"] },

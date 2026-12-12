@@ -18,8 +18,8 @@ stored version spelling.
 | `400` | An identity field is missing or invalid, a supplied version is invalid, or a query parameter is repeated or unknown. |
 | `404` | No registered version matches the query. |
 
-Each entry contains the registered rule fields, its canonical digest, the
-original registering commit, the time the ledger first stored it and
+Each entry contains the registered rule fields, its stored canonical digest
+(scheme 1 or 2), the original registering commit, the time the ledger first stored it and
 the `owner`. The timestamp follows
 [why:DEC-0027](https://github.com/please-behave/why/blob/main/why/decisions/DEC-0027.yaml).
 The owner is the authenticated sender stored from the first

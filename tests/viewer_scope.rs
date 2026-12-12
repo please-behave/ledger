@@ -3,6 +3,7 @@ mod support {
     pub mod http_get_as;
     pub mod http_post;
     pub mod http_response;
+    pub mod legacy_rules;
     pub mod migrated;
     pub mod platform_sync;
     pub mod postgres;
@@ -15,6 +16,7 @@ use std::net::SocketAddr;
 use support::envelope::attestation_envelope as envelope;
 use support::http_get_as::get_as;
 use support::http_post::post;
+use support::legacy_rules::seed_v1_check;
 use support::migrated::migrated_pool;
 use support::platform_sync::{access as access_with, inventory_entry, post_sync, sync_now, user};
 use support::postgres::postgres;
@@ -125,24 +127,14 @@ fn rule() -> Value {
     })
 }
 
-async fn register_set(address: SocketAddr) {
-    let (status, receipt) = tokio::task::spawn_blocking(move || {
-        post(
-            address,
-            "/v1/rule-registrations",
-            &json!({"sender": "ci", "commit": COMMIT, "rules": [rule()]}).to_string(),
-        )
-    })
-    .await
-    .expect("the request finishes");
-    assert_eq!(status, 200, "{receipt}");
-    let receipt: Value = serde_json::from_str(&receipt).expect("a JSON receipt");
+async fn register_set(address: SocketAddr, pool: &PgPool) {
+    let digest = seed_v1_check(pool, &rule(), COMMIT).await;
     let sets = ["baseline", "private"].map(|id| {
         json!({
             "source": SET_SOURCE, "path": ".", "id": id, "version": "1.0",
             "members": [{
                 "source": rule()["source"], "path": rule()["path"], "id": "member",
-                "version": "1.0", "digest": receipt["outcomes"][0]["digest"], "enabled": true
+                "version": "1.0", "digest": digest, "enabled": true
             }]
         })
     });
@@ -202,9 +194,10 @@ async fn bind_private_set(address: SocketAddr) {
 
 async fn scoped_service() -> (SocketAddr, impl Sized) {
     let postgres = postgres().await;
-    let address = start_service(migrated_pool(&postgres).await).await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_service(pool.clone()).await;
     seed(address).await;
-    register_set(address).await;
+    register_set(address, &pool).await;
     for repository in REPOSITORIES.into_iter().chain([UNKNOWN]) {
         facts(address, repository).await;
     }

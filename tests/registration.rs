@@ -3,6 +3,7 @@ mod support {
     pub mod http_get_as;
     pub mod http_post;
     pub mod http_response;
+    pub mod legacy_rules;
     pub mod migrated;
     pub mod postgres;
 }
@@ -16,6 +17,7 @@ use std::fmt::Write;
 use std::net::SocketAddr;
 use support::http_get::get;
 use support::http_post::post;
+use support::legacy_rules::seed_v1_check;
 use support::migrated::migrated_pool;
 use support::postgres::postgres;
 use tokio::net::TcpListener;
@@ -32,7 +34,13 @@ struct Vector {
 }
 
 fn vectors() -> Vec<Vector> {
-    serde_json::from_str(include_str!("../why/contracts/rule-digest/vectors.json")).unwrap()
+    serde_json::from_str(include_str!("../why/contracts/rule-digest/vectors-v2.json")).unwrap()
+}
+
+fn legacy_vector() -> Vector {
+    serde_json::from_str::<Vec<Vector>>(include_str!("../why/contracts/rule-digest/vectors.json"))
+        .unwrap()
+        .remove(0)
 }
 
 async fn start_service(pool: PgPool) -> SocketAddr {
@@ -116,6 +124,7 @@ async fn registry_pages_summaries_and_reads_all_versions() {
     let review = json!({
         "source": source, "path": path, "id": id, "version": huge_version,
         "kind": "review", "name": "<b>Summary</b>", "description": "  One & two\n",
+        "definition": {}, "files": {},
         "blocking": false, "prompt": " Keep <script> & \"quotes\".\r\n",
         "knowledge": {"extra": ["<img src=x>", {"kept": true}], "text": "  line\r\n"},
     });
@@ -124,6 +133,7 @@ async fn registry_pages_summaries_and_reads_all_versions() {
         .map(|version| {
             json!({
                 "source": source, "path": path, "id": id, "version": version, "kind": "check",
+                "definition": {}, "files": {},
             })
         })
         .collect();
@@ -131,9 +141,12 @@ async fn registry_pages_summaries_and_reads_all_versions() {
         address,
         json!({"sender": greatest_owner, "commit": COMMIT, "rules": [
             review,
-            {"source": source, "path": path, "id": "other", "version": "1.0", "kind": "check"},
-            {"source": source, "path": "checks/other", "id": id, "version": "1.0", "kind": "check"},
-            {"source": "a.test/team/rules", "path": path, "id": id, "version": "1.0", "kind": "check"},
+            {"source": source, "path": path, "id": "other", "version": "1.0", "kind": "check",
+             "definition": {}, "files": {}},
+            {"source": source, "path": "checks/other", "id": id, "version": "1.0", "kind": "check",
+             "definition": {}, "files": {}},
+            {"source": "a.test/team/rules", "path": path, "id": id, "version": "1.0", "kind": "check",
+             "definition": {}, "files": {}},
         ]}).to_string(),
     )
     .await;
@@ -186,8 +199,14 @@ async fn registry_pages_summaries_and_reads_all_versions() {
     assert_eq!(status, 200);
     let versions: Vec<Value> = serde_json::from_str(&body).unwrap();
     assert_eq!(versions.len(), 4);
+    let read_fields = |mut rule: Value| {
+        let fields = rule.as_object_mut().unwrap();
+        fields.remove("definition");
+        fields.remove("files");
+        rule
+    };
     for (version, index) in versions.iter().zip([2, 0, 1]) {
-        let mut expected = older[index].clone();
+        let mut expected = read_fields(older[index].clone());
         expected["owner"] = json!(older_owner);
         expected["rule_sets"] = json!([]);
         expected["digest"] = older_receipt[index]["digest"].clone();
@@ -196,7 +215,7 @@ async fn registry_pages_summaries_and_reads_all_versions() {
         assert_eq!(*version, expected);
         assert!(version["registered_at"].as_str().unwrap().ends_with('Z'));
     }
-    let mut expected_review = review;
+    let mut expected_review = read_fields(review);
     expected_review["owner"] = json!(greatest_owner);
     expected_review["rule_sets"] = json!([]);
     expected_review["digest"] = greatest_receipt[0]["digest"].clone();
@@ -249,7 +268,7 @@ async fn registry_orders_names_across_pages_even_after_new_registrations() {
         .rev()
         .map(|(source, path, id, name)| {
             let mut rule = json!({"source": source, "path": path, "id": id,
-                "version": "1.0", "kind": "check"});
+                "version": "1.0", "kind": "check", "definition": {}, "files": {}});
             if let Some(name) = name {
                 rule["name"] = json!(name);
             }
@@ -268,9 +287,9 @@ async fn registry_orders_names_across_pages_even_after_new_registrations() {
         address,
         json!({"sender": "ci", "commit": COMMIT, "rules": [
             {"source": "a.test", "path": "checks", "id": "second",
-                "version": "2.0", "kind": "check", "name": "鼐"},
+                "version": "2.0", "kind": "check", "name": "鼐", "definition": {}, "files": {}},
             {"source": "b.test", "path": "checks", "id": "new",
-                "version": "1.0", "kind": "check", "name": "Z"},
+                "version": "1.0", "kind": "check", "name": "Z", "definition": {}, "files": {}},
         ]})
         .to_string(),
     )
@@ -422,6 +441,7 @@ async fn registrations_match_vectors_and_preserve_the_original() {
             {"outcome": "created", "digest": vectors[0].digest},
             {"outcome": "created", "digest": vectors[1].digest},
             {"outcome": "unchanged", "digest": vectors[2].digest},
+            {"outcome": "conflict", "digest": vectors[3].digest},
         ])
     );
 
@@ -436,6 +456,20 @@ async fn registrations_match_vectors_and_preserve_the_original() {
     assert_eq!(original["digest"], vectors[1].digest);
     assert_eq!(original["knowledge"], review.knowledge.get());
     assert!(original["registered_at"].is_string());
+    let check: Value = serde_json::from_str(vectors[0].input.get()).unwrap();
+    let stored: (Value, Value) = sqlx::query_as(
+        "select definition, file_manifest from rule_registrations where id = 'format'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("store the definition and both file maps");
+    assert_eq!(
+        stored,
+        (
+            check["definition"].clone(),
+            json!({"files": check["files"], "shared_files": check["shared_files"]}),
+        )
+    );
 
     let retry = outcomes(address, batch("another-ci", RETRY_COMMIT, &rules)).await;
     assert_eq!(
@@ -444,6 +478,7 @@ async fn registrations_match_vectors_and_preserve_the_original() {
             {"outcome": "unchanged", "digest": vectors[0].digest},
             {"outcome": "unchanged", "digest": vectors[1].digest},
             {"outcome": "unchanged", "digest": vectors[2].digest},
+            {"outcome": "conflict", "digest": vectors[3].digest},
         ])
     );
 
@@ -465,7 +500,7 @@ async fn registrations_match_vectors_and_preserve_the_original() {
         mixed[0]["digest"]
             .as_str()
             .unwrap()
-            .starts_with("v1:sha256:")
+            .starts_with("v2:sha256:")
     );
     assert_ne!(mixed[0]["digest"], vectors[1].digest);
     assert_eq!(mixed[1]["outcome"], "created");
@@ -595,13 +630,137 @@ async fn invalid_batches_leave_the_registry_empty() {
     assert_eq!(rows, 0);
 }
 
+// @verifies REQ-0027
+#[tokio::test(flavor = "multi_thread")]
+async fn registration_enforces_definition_and_file_manifest_bounds() {
+    let database = postgres().await;
+    let address = start_service(migrated_pool(&database).await).await;
+    let vectors = vectors();
+    let check: Value = serde_json::from_str(vectors[0].input.get()).unwrap();
+    let hash = &check["files"]["check.sh"];
+    let files = (0..4096)
+        .map(|index| (format!("checks/{index}"), hash.clone()))
+        .collect::<serde_json::Map<_, _>>();
+    let definition = (0..256)
+        .map(|index| (format!("key{index}"), json!(index)))
+        .collect::<serde_json::Map<_, _>>();
+    let mut excess_files = files.clone();
+    excess_files.insert("extra".into(), hash.clone());
+    let mut excess_properties = definition.clone();
+    excess_properties.insert("extra".into(), json!(true));
+
+    for (field, invalid) in [
+        ("definition", json!([])),
+        ("definition", json!({"value": 1.0})),
+        (
+            "definition",
+            json!({"value": 9_223_372_036_854_775_808_u64}),
+        ),
+        ("definition", json!({"value": null})),
+        ("definition", json!({"\r": true, "\n": false})),
+        ("definition", json!(excess_properties)),
+        ("definition", json!({("x".repeat(257)): true})),
+        ("definition", json!({"values": vec![0; 1025]})),
+        ("definition", json!({"value": "x".repeat(65537)})),
+        ("files", json!(excess_files)),
+        ("files", json!({("x".repeat(257)): hash})),
+        ("files", json!({"": hash})),
+        ("files", json!({"/absolute": hash})),
+        ("files", json!({"dir/../relative": hash})),
+        ("files", json!({"dir\\file": hash})),
+        ("files", json!({"file": "sha256:abc"})),
+        (
+            "shared_files",
+            json!({"file": format!("sha256:{}", "A".repeat(64))}),
+        ),
+    ] {
+        let mut rule = check.clone();
+        rule[field] = invalid;
+        assert_eq!(
+            submit(address, batch("ci", COMMIT, &rule.to_string()))
+                .await
+                .0,
+            400,
+            "{field}"
+        );
+    }
+
+    let duplicate = vectors[0].input.get().replace(
+        "\"timeout_seconds\": 30",
+        r#""timeout_seconds": 30, "timeout_seconds": 31"#,
+    );
+    assert_eq!(
+        submit(address, batch("ci", COMMIT, &duplicate)).await.0,
+        400
+    );
+    for field in ["definition", "files"] {
+        let mut rule = check.clone();
+        rule.as_object_mut().unwrap().remove(field);
+        assert_eq!(
+            submit(address, batch("ci", COMMIT, &rule.to_string()))
+                .await
+                .0,
+            400,
+            "{field}"
+        );
+    }
+
+    let mut bounded = check;
+    bounded["definition"] = json!(definition);
+    bounded["files"] = json!(files);
+    bounded.as_object_mut().unwrap().remove("shared_files");
+    let receipt = outcomes(address, batch("ci", COMMIT, &bounded.to_string())).await;
+    assert_eq!(receipt[0]["outcome"], "created");
+    bounded["shared_files"] = json!({});
+    let retry = outcomes(address, batch("ci", COMMIT, &bounded.to_string())).await;
+    assert_eq!(retry[0]["outcome"], "unchanged");
+    assert_eq!(retry[0]["digest"], receipt[0]["digest"]);
+}
+
 fn set_member() -> Value {
-    let vector = &vectors()[0];
+    let vector = legacy_vector();
     let mut rule: Value = serde_json::from_str(vector.input.get()).unwrap();
     rule.as_object_mut().unwrap().remove("kind");
     rule["digest"] = json!(vector.digest);
     rule["enabled"] = json!(false);
     rule
+}
+
+async fn seed_legacy_member(pool: &PgPool) {
+    seed_v1_check(pool, &set_member(), COMMIT).await;
+}
+
+// @verifies REQ-0026, REQ-0027
+#[tokio::test(flavor = "multi_thread")]
+async fn v1_requests_are_invalid_and_v2_cannot_replace_stored_v1_registrations() {
+    let database = postgres().await;
+    let pool = migrated_pool(&database).await;
+    let address = start_service(pool.clone()).await;
+    let legacy = legacy_vector();
+    seed_legacy_member(&pool).await;
+    assert_eq!(
+        submit(address, batch("ci", COMMIT, legacy.input.get()))
+            .await
+            .0,
+        400
+    );
+
+    let v2 = &vectors()[0];
+    let retry = outcomes(address, batch("ci", COMMIT, v2.input.get())).await;
+    assert_eq!(retry, json!([{"outcome": "conflict", "digest": v2.digest}]));
+    let stored: (String, bool) = sqlx::query_as(
+        "select digest, definition is null and file_manifest is null from rule_registrations",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("read the original registration");
+    assert_eq!(stored, (legacy.digest.clone(), true));
+    let versions = rules_page(
+        address,
+        "/v1/rules/detail?source=github.com%2Fexample%2Fcatalog&path=.please%2Fchecks%2Fformat&id=format",
+    )
+    .await;
+    assert_eq!(versions[0]["digest"], legacy.digest);
 }
 
 fn rule_set(members: &Value) -> Value {
@@ -626,12 +785,13 @@ async fn set_outcomes(address: SocketAddr, batch: Value) -> Value {
 #[tokio::test(flavor = "multi_thread")]
 async fn registrations_and_reads_use_numeric_versions_and_preserve_the_first_spelling() {
     let database = postgres().await;
-    let address = start_service(migrated_pool(&database).await).await;
+    let pool = migrated_pool(&database).await;
+    let address = start_service(pool.clone()).await;
     let descending = ["2.0", "1.10.3", "1.10", "1.9.5", "1.2"];
     let rules = descending.map(|version| {
         json!({
             "source": "github.com/example/rules", "path": ".", "id": "format",
-            "version": version, "kind": "check"
+            "version": version, "kind": "check", "definition": {}, "files": {}
         })
     });
     let created = outcomes(
@@ -662,12 +822,13 @@ async fn registrations_and_reads_use_numeric_versions_and_preserve_the_first_spe
     );
     assert_eq!(retries[1]["outcome"], "conflict");
 
-    let members = json!([
-        {"source": alias["source"], "path": ".", "id": "format", "version": "1.2.0",
-         "digest": created[4]["digest"], "enabled": true},
-        {"source": alias["source"], "path": ".", "id": "format", "version": "1.9.5",
-         "digest": created[3]["digest"], "enabled": false}
-    ]);
+    let mut legacy_rule = rules[4].clone();
+    legacy_rule["id"] = json!("legacy");
+    let digest = seed_v1_check(&pool, &legacy_rule, COMMIT).await;
+    let members = json!([{
+        "source": alias["source"], "path": ".", "id": "legacy", "version": "1.2.0",
+        "digest": digest, "enabled": true
+    }]);
     let sets = descending.map(|version| {
         let mut set = rule_set(&members);
         set["version"] = json!(version);
@@ -713,14 +874,18 @@ async fn registrations_and_reads_use_numeric_versions_and_preserve_the_first_spe
             400
         );
     }
-    let history = rules_page(address, rule_history).await;
+    let history = rules_page(
+        address,
+        "/v1/rules/detail?source=github.com%2Fexample%2Frules&path=.&id=legacy",
+    )
+    .await;
     assert_eq!(
         versions(history[0]["rule_sets"].as_array().unwrap().clone()),
         ascending
     );
     assert_eq!(
         versions(rules_page(address, "/v1/rules?include_archived=true").await),
-        ["2.0"]
+        ["2.0", "1.2"]
     );
     assert_eq!(
         versions(rules_page(address, "/v1/rule-sets?include_archived=true").await),
@@ -732,27 +897,24 @@ async fn registrations_and_reads_use_numeric_versions_and_preserve_the_first_spe
 #[tokio::test(flavor = "multi_thread")]
 async fn rule_reads_include_memberships_for_the_exact_registered_version() {
     let database = postgres().await;
-    let address = start_service(migrated_pool(&database).await).await;
-    let template: Value = serde_json::from_str(vectors()[0].input.get()).unwrap();
+    let pool = migrated_pool(&database).await;
+    let address = start_service(pool.clone()).await;
+    let template: Value = serde_json::from_str(legacy_vector().input.get()).unwrap();
     let mut latest_rule = template.clone();
     latest_rule["version"] = json!("1.10");
     let mut other_source = latest_rule.clone();
     other_source["source"] = json!("github.com/example/local");
     let mut other_path = latest_rule.clone();
     other_path["path"] = json!(".please/checks/other");
-    let receipt = outcomes(
-        address,
-        json!({"sender": "ci", "commit": COMMIT, "rules": [
-            template, latest_rule, other_source, other_path
-        ]})
-        .to_string(),
-    )
-    .await;
+    for rule in [&template, &other_source, &other_path] {
+        seed_v1_check(&pool, rule, COMMIT).await;
+    }
+    let latest_digest = seed_v1_check(&pool, &latest_rule, COMMIT).await;
 
     let older_member = set_member();
     let mut latest_member = older_member.clone();
     latest_member["version"] = latest_rule["version"].clone();
-    latest_member["digest"] = receipt[1]["digest"].clone();
+    latest_member["digest"] = json!(latest_digest);
 
     let mut older = rule_set(&json!([older_member]));
     older["version"] = json!("2.2");
@@ -866,10 +1028,7 @@ async fn set_registrations_preserve_the_original_and_store_new_versions() {
     let database = postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
-    assert_eq!(
-        outcomes(address, batch("ci", COMMIT, vectors()[0].input.get())).await[0]["outcome"],
-        "created"
-    );
+    seed_legacy_member(&pool).await;
 
     let members = json!([set_member()]);
     let mut set = rule_set(&members);
@@ -933,8 +1092,8 @@ async fn member_facts_are_stored_read_back_and_kept_outside_the_digest() {
         "/v1/rule-sets/detail?source=github.com%2Fexample%2Fsets&path=.&id=baseline";
     let database = postgres().await;
     let pool = migrated_pool(&database).await;
-    let address = start_service(pool).await;
-    outcomes(address, batch("ci", COMMIT, vectors()[0].input.get())).await;
+    let address = start_service(pool.clone()).await;
+    seed_legacy_member(&pool).await;
 
     let plain = json!([set_member()]);
     let mut with_facts = set_member();
@@ -1018,9 +1177,9 @@ async fn reads_paged_rule_sets_and_full_version_histories() {
         "/v1/rule-sets/detail?source=github.com%2Fexample%2Fsets&path=quality%2Fone%20%26%20two%2B";
     let database = postgres().await;
     let pool = migrated_pool(&database).await;
-    let address = start_service(pool).await;
+    let address = start_service(pool.clone()).await;
     assert_eq!(rules_page(address, LIST).await, Vec::<Value>::new());
-    outcomes(address, batch("ci", COMMIT, vectors()[0].input.get())).await;
+    seed_legacy_member(&pool).await;
 
     let mut latest = rule_set(&json!([set_member()]));
     latest["path"] = json!("quality/one & two+");
@@ -1138,7 +1297,7 @@ async fn reports_all_invalid_members_without_inserting_the_failed_sets() {
     let database = postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
-    outcomes(address, batch("ci", COMMIT, vectors()[0].input.get())).await;
+    seed_legacy_member(&pool).await;
 
     let matching = set_member();
     let mut missing = matching.clone();

@@ -4,6 +4,7 @@ mod support {
     pub mod http_get_as;
     pub mod http_post;
     pub mod http_response;
+    pub mod legacy_rules;
     pub mod migrated;
     pub mod open_repositories;
     pub mod platform_sync;
@@ -17,6 +18,7 @@ use std::net::SocketAddr;
 use support::envelope::attestation_envelope as envelope;
 use support::http_get::get;
 use support::http_post::post;
+use support::legacy_rules::seed_v1_check;
 use support::migrated::migrated_pool;
 use support::open_repositories::open_repositories;
 use support::platform_sync::{access, inventory_entry, post_sync, sync_now, user};
@@ -193,7 +195,15 @@ fn compliance_evidence(
     report
 }
 
-async fn register_compliance_rules(address: SocketAddr) -> Vec<Value> {
+async fn seed_v1_checks(pool: &PgPool, rules: &[Value]) -> Vec<String> {
+    let mut digests = Vec::with_capacity(rules.len());
+    for rule in rules {
+        digests.push(seed_v1_check(pool, rule, COMMIT).await);
+    }
+    digests
+}
+
+async fn register_compliance_rules(address: SocketAddr, pool: &PgPool) -> Vec<Value> {
     let rules: Vec<Value> = (0..5)
         .map(|index| {
             json!({
@@ -202,18 +212,17 @@ async fn register_compliance_rules(address: SocketAddr) -> Vec<Value> {
             })
         })
         .collect();
-    let outcomes = register_for_compliance(
-        address,
-        "/v1/rule-registrations",
-        json!({"sender": "ci", "commit": COMMIT, "rules": rules}),
-    )
-    .await;
-    let members: Vec<Value> = rules.iter().enumerate().map(|(index, rule)| {
-        json!({
-            "source": rule["source"], "path": rule["path"], "id": rule["id"],
-            "version": rule["version"], "digest": outcomes[index]["digest"], "enabled": index != 2
+    let digests = seed_v1_checks(pool, &rules).await;
+    let members: Vec<Value> = rules
+        .iter()
+        .enumerate()
+        .map(|(index, rule)| {
+            json!({
+                "source": rule["source"], "path": rule["path"], "id": rule["id"],
+                "version": rule["version"], "digest": digests[index], "enabled": index != 2
+            })
         })
-    }).collect();
+        .collect();
     let mut registered_sets = Vec::new();
     for (id, version, name, members) in [
         ("baseline", "1.0", Some("Baseline"), &members[..]),
@@ -297,8 +306,9 @@ async fn releases_and_deployments_carry_commit_evidence(address: SocketAddr) {
 #[tokio::test(flavor = "multi_thread")]
 async fn rule_set_compliance_uses_only_the_newest_check_evidence() {
     let postgres = postgres().await;
-    let address = start_open_service(migrated_pool(&postgres).await).await;
-    let rules = register_compliance_rules(address).await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_open_service(pool.clone()).await;
+    let rules = register_compliance_rules(address, &pool).await;
     let baseline = set_binding("baseline", "1.0", &["check"]);
     let secondary = set_binding("secondary", "1.0", &["check"]);
     let unregistered = set_binding("baseline", "9.0", &["check"]);
@@ -449,24 +459,18 @@ async fn rule_set_compliance_uses_only_the_newest_check_evidence() {
 #[tokio::test(flavor = "multi_thread")]
 async fn version_aliases_resolve_in_evidence_and_compliance_orders_versions_numerically() {
     let postgres = postgres().await;
-    let address = start_open_service(migrated_pool(&postgres).await).await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_open_service(pool.clone()).await;
     let rules = ["1.2.1", "1.2"].map(|version| {
         json!({
             "source": "github.com/example/rules", "path": ".", "id": "format",
             "version": version, "kind": "check"
         })
     });
-    let receipts = register_for_compliance(
-        address,
-        "/v1/rule-registrations",
-        json!({
-            "sender": "ci", "commit": COMMIT, "rules": rules
-        }),
-    )
-    .await;
+    let digests = seed_v1_checks(&pool, &rules).await;
     let alias = json!({
         "source": rules[1]["source"], "path": ".", "id": "format", "version": "1.2.0",
-        "digest": receipts[1]["digest"]
+        "digest": digests[1]
     });
     let mut member = alias.clone();
     member["enabled"] = json!(true);
@@ -1369,7 +1373,7 @@ async fn verification_reflects_a_registration_that_arrives_after_ingest() {
     let postgres = postgres().await;
     let address = start_open_service(migrated_pool(&postgres).await).await;
     let vectors: Value =
-        serde_json::from_str(include_str!("../why/contracts/rule-digest/vectors.json")).unwrap();
+        serde_json::from_str(include_str!("../why/contracts/rule-digest/vectors-v2.json")).unwrap();
     let unnamed = &vectors[0]["input"];
     let named = &vectors[1]["input"];
     let matching = json!({
@@ -2357,7 +2361,7 @@ async fn attestations_without_a_commit_leave_latest_and_evidence_reads_unchanged
         &[observed("project", COMMIT, recorded)],
     )
     .await;
-    let rules = register_compliance_rules(address).await;
+    let rules = register_compliance_rules(address, &pool).await;
     let baseline = set_binding("baseline", "1.0", &["check"]);
     ingest(
         address,
@@ -2882,7 +2886,7 @@ async fn repository_monitoring_validates_the_request_and_exact_repository_key() 
     assert_eq!(overview_entry(&response, repository), entry);
 }
 
-async fn register_retired_rules(address: SocketAddr) {
+async fn register_retired_rules(address: SocketAddr, pool: &PgPool) {
     let rules = json!([
         {"source": "github.com/example/rules", "path": ".please/checks", "id": "old-rule",
          "version": "1.0", "kind": "check", "name": "Retired zebra check"},
@@ -2891,17 +2895,12 @@ async fn register_retired_rules(address: SocketAddr) {
         {"source": "github.com/example/rules", "path": ".please/checks", "id": "local",
          "version": "1.0", "kind": "check"}
     ]);
-    let outcomes = register_for_compliance(
-        address,
-        "/v1/rule-registrations",
-        json!({"sender": "ci", "commit": COMMIT, "rules": rules}),
-    )
-    .await;
+    let digests = seed_v1_checks(pool, rules.as_array().unwrap()).await;
     let retired = json!({
         "source": SET_SOURCE, "path": ".", "id": "retired", "version": "1.0",
         "members": [{
             "source": rules[0]["source"], "path": rules[0]["path"], "id": "old-rule",
-            "version": "1.0", "digest": outcomes[0]["digest"], "enabled": true
+            "version": "1.0", "digest": digests[0], "enabled": true
         }]
     });
     register_for_compliance(
@@ -2931,9 +2930,10 @@ async fn registry_ids(address: SocketAddr, path: &str) -> Vec<(String, bool)> {
 #[tokio::test(flavor = "multi_thread")]
 async fn registry_reads_derive_archived_sets_and_rules() {
     let postgres = postgres().await;
-    let address = start_open_service(migrated_pool(&postgres).await).await;
-    let rules = register_compliance_rules(address).await;
-    register_retired_rules(address).await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_open_service(pool.clone()).await;
+    let rules = register_compliance_rules(address, &pool).await;
+    register_retired_rules(address, &pool).await;
     ingest(
         address,
         compliance_evidence(
@@ -2993,8 +2993,9 @@ async fn registry_reads_derive_archived_sets_and_rules() {
 #[tokio::test(flavor = "multi_thread")]
 async fn rule_search_finds_old_versions_and_names_the_matching_one() {
     let postgres = postgres().await;
-    let address = start_service(migrated_pool(&postgres).await).await;
-    register_retired_rules(address).await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_service(pool.clone()).await;
+    register_retired_rules(address, &pool).await;
     let search = |query: &str| format!("/v1/rules?include_archived=true&q={query}");
 
     let (_, found) = read_json(address, search("ZEBRA")).await;
@@ -3042,24 +3043,24 @@ async fn rule_search_finds_old_versions_and_names_the_matching_one() {
 #[tokio::test(flavor = "multi_thread")]
 async fn rule_set_completeness_counts_only_members_that_apply_at_check() {
     let postgres = postgres().await;
-    let address = start_open_service(migrated_pool(&postgres).await).await;
-    let rules = register_compliance_rules(address).await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_open_service(pool.clone()).await;
+    let rules = register_compliance_rules(address, &pool).await;
     let rules = &rules[..4];
-    let outcomes = register_for_compliance(
-        address,
-        "/v1/rule-registrations",
-        json!({"sender": "ci", "commit": COMMIT, "rules": rules.iter().map(|rule| {
+    let checks: Vec<_> = rules
+        .iter()
+        .map(|rule| {
             let mut rule = rule.clone();
             rule["id"] = json!(format!("applies-{}", rule["id"].as_str().unwrap()));
             rule
-        }).collect::<Vec<_>>()}),
-    )
-    .await;
+        })
+        .collect();
+    let digests = seed_v1_checks(&pool, &checks).await;
     let member = |index: usize, facts: Value| {
         let mut member = json!({
             "source": rules[index]["source"], "path": rules[index]["path"],
             "id": format!("applies-{}", rules[index]["id"].as_str().unwrap()),
-            "version": "1.0", "digest": outcomes[index]["digest"], "enabled": true
+            "version": "1.0", "digest": digests[index], "enabled": true
         });
         member
             .as_object_mut()

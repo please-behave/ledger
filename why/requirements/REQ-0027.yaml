@@ -4,6 +4,11 @@ area: rules
 description: >-
   The ledger must reject a registration request before storing any rule if the
   request exceeds the contract bounds or contains an invalid rule or envelope.
+  Every rule must include its parsed definition and rule-directory file map
+  for scheme 2.
 rationale: >-
   The ledger can then bound the work of a request and process only batches whose
   rule digests it can compute.
+decisions:
+  - why:DEC-0040
+  - why:DEC-0042

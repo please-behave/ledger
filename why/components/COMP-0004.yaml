@@ -6,7 +6,7 @@ scope:
   - >-
     Computes the canonical rule digest from the covered fields of a rule.
   - >-
-    Validates bounded batches of rule registrations and derives each rule's digest.
+    Validates bounded batches of rule registrations against the bundled schema and derives each rule's digest.
   - >-
     Validates bounded batches of Rule Set registrations against the bundled schema.
 out_of_scope:
@@ -23,6 +23,7 @@ files:
   - src/registration.rs
   - src/rule_digest.rs
   - src/rule_set_registration.rs
+  - why/contracts/ingest/rule-registration.schema.json
   - why/contracts/ingest/rule-set-registration.schema.json
 depends_on:
   - COMP-0003

@@ -378,8 +378,8 @@ pub(crate) async fn register_rule(
     let inserted = sqlx::query(concat!(
         "insert into rule_registrations \
          (source, path, id, version, kind, name, description, blocking, prompt, knowledge, \
-          digest, sender, commit_sha) \
-         select $1, $2, $3, $4, $5, $6, $7, $8, $9, $10::text::json, $11, $12, $13 \
+          digest, sender, commit_sha, definition, file_manifest) \
+         select $1, $2, $3, $4, $5, $6, $7, $8, $9, $10::text::json, $11, $12, $13, $14, $15 \
          where not exists (select from rule_registrations \
              where (source, path, id) = ($1, $2, $3) and version in ($4, ",
         alternate_version!("$4"),
@@ -403,6 +403,8 @@ pub(crate) async fn register_rule(
     .bind(&digest)
     .bind(sender)
     .bind(commit)
+    .bind(sqlx::types::Json(&rule.definition))
+    .bind(serde_json::json!({"files": rule.files, "shared_files": rule.shared_files}))
     .execute(&mut *transaction)
     .await?;
     if inserted.rows_affected() == 1 {

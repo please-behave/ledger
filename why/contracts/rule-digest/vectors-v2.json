@@ -1,0 +1,162 @@
+[
+  {
+    "name": "check with a definition and separate rule and shared file paths",
+    "input": {
+      "source": "github.com/example/catalog",
+      "path": ".please/checks/format",
+      "id": "format",
+      "version": "1.0",
+      "kind": "check",
+      "definition": {
+        "command": "./check.sh",
+        "timeout_seconds": 30,
+        "shared_paths": [
+          "helpers"
+        ]
+      },
+      "files": {
+        "check.sh": "sha256:28d3b9e880a77975493dc7e359144c0295a4f694cfe0af4f928c22307bc5c320",
+        "helpers/common.sh": "sha256:e088fae2e507972f4322a83a6228720474c328f5a8e5d9a6cf4613deeb5e83a6"
+      },
+      "shared_files": {
+        "helpers/common.sh": "sha256:cf99975aa7995fad86fae7f3b0905143f30a52501944dff26002afc99c3b8419"
+      }
+    },
+    "digest": "v2:sha256:5fd3c25340ca5e14bbc5713c6909013fa2d02ef0fe655f5aa8ae97a8f77aa59b"
+  },
+  {
+    "name": "review with nested definition tables, signed integers and an empty file map",
+    "input": {
+      "source": "github.com/example/catalog",
+      "path": ".please/reviews/summary",
+      "id": "summary",
+      "version": "2.10",
+      "kind": "review",
+      "name": "Résumé 📝",
+      "description": "Read the summary.\nCheck the examples.",
+      "blocking": false,
+      "prompt": "Read \"README.md\" under docs/ and check C:\\notes.\nKeep feedback brief.\n",
+      "knowledge": {
+        "purpose": "Make summaries clear.",
+        "problem": "Readers miss important outcomes.",
+        "value": "Readers can find decisions.",
+        "conditions": [
+          {
+            "statement": "Explain the decision.\nName the owner.",
+            "rationale": "Readers know who can act."
+          },
+          {
+            "statement": "Mention the result.",
+            "rationale": "Readers can follow up."
+          }
+        ],
+        "placement": "Every repository publishes summaries.",
+        "extension": {
+          "é": [
+            "\b\t\n\f\u0000\u001f ",
+            true
+          ],
+          "\r\n": "key normalized to LF",
+          "\u000b": false
+        }
+      },
+      "definition": {
+        "review": {
+          "adapter": "example",
+          "parameters": {
+            "retries": 2,
+            "offsets": [
+              -9223372036854775808,
+              0,
+              9223372036854775807
+            ]
+          },
+          "context": "First line\nSecond line\n"
+        }
+      },
+      "files": {},
+      "shared_files": {}
+    },
+    "digest": "v2:sha256:4708e4d5abdd0020fb2db2c99736f14d27c62214922f96b1315a2c8619c7ce67"
+  },
+  {
+    "name": "equivalent review with reordered keys and mixed definition line endings",
+    "input": {
+      "knowledge": {
+        "extension": {
+          "é": [
+            "\b\t\n\f\u0000\u001f ",
+            true
+          ],
+          "\u000b": false,
+          "\n": "key normalized to LF"
+        },
+        "placement": "Every repository publishes summaries.",
+        "conditions": [
+          {
+            "rationale": "Readers know who can act.",
+            "statement": "Explain the decision.\r\nName the owner."
+          },
+          {
+            "statement": "Mention the result.",
+            "rationale": "Readers can follow up."
+          }
+        ],
+        "value": "Readers can find decisions.",
+        "problem": "Readers miss important outcomes.",
+        "purpose": "Make summaries clear."
+      },
+      "prompt": "Read \"README.md\" under docs/ and check C:\\notes.\r\nKeep feedback brief.\r\n",
+      "blocking": false,
+      "description": "Read the summary.\rCheck the examples.",
+      "name": "Résumé 📝",
+      "kind": "review",
+      "version": "2.10",
+      "id": "summary",
+      "path": ".please/reviews/summary",
+      "source": "github.com/example/catalog",
+      "definition": {
+        "review": {
+          "adapter": "example",
+          "parameters": {
+            "retries": 2,
+            "offsets": [
+              -9223372036854775808,
+              0,
+              9223372036854775807
+            ]
+          },
+          "context": "First line\r\nSecond line\r"
+        }
+      },
+      "files": {},
+      "shared_files": {}
+    },
+    "digest": "v2:sha256:4708e4d5abdd0020fb2db2c99736f14d27c62214922f96b1315a2c8619c7ce67"
+  },
+  {
+    "name": "check with only one file hash changed",
+    "input": {
+      "source": "github.com/example/catalog",
+      "path": ".please/checks/format",
+      "id": "format",
+      "version": "1.0",
+      "kind": "check",
+      "definition": {
+        "command": "./check.sh",
+        "timeout_seconds": 30,
+        "shared_paths": [
+          "helpers"
+        ]
+      },
+      "files": {
+        "check.sh": "sha256:0c6868c2c44f053619cef1cc383e1d530743b574ca192ace9168a9ccf46a86e3",
+        "helpers/common.sh": "sha256:e088fae2e507972f4322a83a6228720474c328f5a8e5d9a6cf4613deeb5e83a6"
+      },
+      "shared_files": {
+        "helpers/common.sh": "sha256:cf99975aa7995fad86fae7f3b0905143f30a52501944dff26002afc99c3b8419"
+      }
+    },
+    "digest": "v2:sha256:fa12fdf8b96568d089974b272bd73f3d1a19de5559edbdcad2bc8dc17d42929e"
+  }
+]
