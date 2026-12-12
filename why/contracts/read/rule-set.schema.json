@@ -15,10 +15,31 @@
       "name": { "$ref": "../ingest/rule-set-registration.schema.json#/$defs/set/properties/name" },
       "description": { "$ref": "../ingest/rule-set-registration.schema.json#/$defs/set/properties/description" },
       "knowledge": { "$ref": "../ingest/rule-set-registration.schema.json#/$defs/knowledge" },
-      "members": { "$ref": "../ingest/rule-set-registration.schema.json#/$defs/set/properties/members" },
+      "members": {
+        "type": "array",
+        "maxItems": 256,
+        "items": { "$ref": "#/$defs/member" }
+      },
       "digest": { "$ref": "rule.schema.json#/items/properties/digest" },
       "commit": { "$ref": "rule.schema.json#/items/properties/commit" },
       "registered_at": { "$ref": "rule.schema.json#/items/properties/registered_at" }
+    }
+  },
+  "$defs": {
+    "member": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "path", "id", "version", "digest", "enabled"],
+      "properties": {
+        "source": { "$ref": "../ingest/rule-set-registration.schema.json#/$defs/member/properties/source" },
+        "path": { "$ref": "../ingest/rule-set-registration.schema.json#/$defs/member/properties/path" },
+        "id": { "$ref": "../ingest/rule-set-registration.schema.json#/$defs/member/properties/id" },
+        "version": { "$ref": "../ingest/rule-set-registration.schema.json#/$defs/member/properties/version" },
+        "digest": { "$ref": "rule.schema.json#/items/properties/digest" },
+        "enabled": { "$ref": "../ingest/rule-set-registration.schema.json#/$defs/member/properties/enabled" },
+        "execution_points": { "$ref": "../ingest/rule-set-registration.schema.json#/$defs/member/properties/execution_points" },
+        "file_change_triggers": { "$ref": "../ingest/rule-set-registration.schema.json#/$defs/member/properties/file_change_triggers" }
+      }
     }
   }
 }

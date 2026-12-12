@@ -1514,3 +1514,64 @@ async fn v1_shaped_set_requests_fail_and_v1_registrations_stay_readable() {
     let retry = set_outcomes(address, set_batch(&[rule_set(&json!([]))])).await;
     assert_eq!(retry[0]["outcome"], "conflict");
 }
+
+// @verifies REQ-0034
+#[tokio::test(flavor = "multi_thread")]
+async fn rule_set_reads_with_scheme_1_member_digests_satisfy_the_response_schema() {
+    const DETAIL: &str =
+        "/v1/rule-sets/detail?source=github.com%2Fexample%2Fsets&path=.&id=baseline";
+    let database = postgres().await;
+    let pool = migrated_pool(&database).await;
+    let address = start_service(pool.clone()).await;
+
+    let member = legacy_member();
+    let members = json!([{
+        "source": member["source"], "path": member["path"], "id": member["id"],
+        "version": member["version"], "digest": member["digest"], "enabled": false
+    }]);
+    sqlx::query(
+        "insert into rule_set_registrations
+             (source, path, id, version, members, digest, sender, commit_sha)
+         values ('github.com/example/sets', '.', 'baseline', '1.0', $1::text::json, $2, 'ci', $3)",
+    )
+    .bind(members.to_string())
+    .bind(format!("v1:sha256:{}", "1".repeat(64)))
+    .bind(COMMIT)
+    .execute(&pool)
+    .await
+    .expect("seed a set version with scheme 1 member digests");
+
+    let (status, body) = read_registry(address, DETAIL).await;
+    assert_eq!(status, 200);
+    let versions: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(versions[0]["members"], members);
+
+    let schema = |path: &str| -> Value {
+        serde_json::from_str(&std::fs::read_to_string(format!("why/contracts/{path}")).unwrap())
+            .unwrap()
+    };
+    let registry = jsonschema::Registry::new()
+        .add(
+            "https://ledger.example/ingest/rule-set-registration.schema.json",
+            schema("ingest/rule-set-registration.schema.json"),
+        )
+        .unwrap()
+        .add(
+            "https://ledger.example/read/rules.schema.json",
+            schema("read/rules.schema.json"),
+        )
+        .unwrap()
+        .add(
+            "https://ledger.example/read/rule.schema.json",
+            schema("read/rule.schema.json"),
+        )
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let detail = jsonschema::draft202012::options()
+        .with_base_uri("https://ledger.example/read/rule-set.schema.json")
+        .with_registry(&registry)
+        .build(&schema("read/rule-set.schema.json"))
+        .unwrap();
+    detail.validate(&versions).unwrap();
+}
