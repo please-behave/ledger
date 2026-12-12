@@ -152,6 +152,12 @@ impl Rule {
     }
 }
 
+pub(crate) fn parse_unique_integer_json(body: &[u8]) -> Result<Value> {
+    serde_json::from_slice::<UniqueJson<true>>(body)
+        .map(|UniqueJson(value)| value)
+        .map_err(Into::into)
+}
+
 // Parse objects before insertion into a JSON map would discard duplicate keys.
 pub(crate) struct RegistrationJson(pub Value);
 

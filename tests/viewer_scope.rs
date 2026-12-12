@@ -3,10 +3,10 @@ mod support {
     pub mod http_get_as;
     pub mod http_post;
     pub mod http_response;
-    pub mod legacy_rules;
     pub mod migrated;
     pub mod platform_sync;
     pub mod postgres;
+    pub mod registered_rules;
 }
 
 use ledger::http;
@@ -16,10 +16,10 @@ use std::net::SocketAddr;
 use support::envelope::attestation_envelope as envelope;
 use support::http_get_as::get_as;
 use support::http_post::post;
-use support::legacy_rules::seed_v1_check;
 use support::migrated::migrated_pool;
 use support::platform_sync::{access as access_with, inventory_entry, post_sync, sync_now, user};
 use support::postgres::postgres;
+use support::registered_rules::seed_v2_check;
 use tokio::net::TcpListener;
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -128,11 +128,11 @@ fn rule() -> Value {
 }
 
 async fn register_set(address: SocketAddr, pool: &PgPool) {
-    let digest = seed_v1_check(pool, &rule(), COMMIT).await;
+    let digest = seed_v2_check(pool, &rule(), COMMIT).await;
     let sets = ["baseline", "private"].map(|id| {
         json!({
             "source": SET_SOURCE, "path": ".", "id": id, "version": "1.0",
-            "members": [{
+            "definition": {}, "members": [{
                 "source": rule()["source"], "path": rule()["path"], "id": "member",
                 "version": "1.0", "digest": digest, "enabled": true
             }]

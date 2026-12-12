@@ -1,7 +1,8 @@
 // @verifies REQ-0023
 use anyhow::Result;
 use ledger::rule_digest::{
-    RuleDigestInput, RuleDigestV2Input, RuleKind, rule_digest, rule_digest_v2,
+    MemberDigestInput, RuleDigestInput, RuleDigestV2Input, RuleKind, RuleSetDigestInput,
+    rule_digest, rule_digest_v2, rule_set_digest,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -152,5 +153,63 @@ fn v2_rejects_non_integer_numbers_nulls_and_normalized_key_collisions() {
     ] {
         input["definition"] = invalid;
         assert!(digest(&input).is_err());
+    }
+}
+
+fn set_vectors() -> Vec<Vector> {
+    serde_json::from_str(include_str!(
+        "../why/contracts/rule-digest/set-vectors-v2.json"
+    ))
+    .unwrap()
+}
+
+fn set_digest(input: &Value) -> Result<String> {
+    let text = |value: &Value| value.as_str().unwrap().to_owned();
+    let members: Vec<_> = input["members"].as_array().unwrap().iter().collect();
+    let execution_points: Vec<Option<Vec<String>>> = members
+        .iter()
+        .map(|member| {
+            member
+                .get("execution_points")
+                .map(|points| points.as_array().unwrap().iter().map(text).collect())
+        })
+        .collect();
+    rule_set_digest(&RuleSetDigestInput {
+        name: input.get("name").map(|value| value.as_str().unwrap()),
+        description: input
+            .get("description")
+            .map(|value| value.as_str().unwrap()),
+        knowledge: input
+            .get("knowledge")
+            .map(|value| value.as_object().unwrap()),
+        definition: input["definition"].as_object().unwrap(),
+        members: members
+            .iter()
+            .zip(&execution_points)
+            .map(|(member, points)| MemberDigestInput {
+                source: member["source"].as_str().unwrap(),
+                path: member["path"].as_str().unwrap(),
+                id: member["id"].as_str().unwrap(),
+                version: member["version"].as_str().unwrap(),
+                digest: member["digest"].as_str().unwrap(),
+                enabled: member["enabled"].as_bool().unwrap(),
+                execution_points: points.as_deref(),
+                file_change_triggers: member
+                    .get("file_change_triggers")
+                    .map(|value| value.as_bool().unwrap()),
+            })
+            .collect(),
+    })
+}
+
+#[test]
+fn matches_the_normative_rule_set_vectors() {
+    for vector in set_vectors() {
+        assert_eq!(
+            set_digest(&vector.input).unwrap(),
+            vector.digest,
+            "{}",
+            vector.name
+        );
     }
 }

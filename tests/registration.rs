@@ -6,6 +6,7 @@ mod support {
     pub mod legacy_rules;
     pub mod migrated;
     pub mod postgres;
+    pub mod registered_rules;
 }
 
 use ledger::http;
@@ -20,6 +21,7 @@ use support::http_post::post;
 use support::legacy_rules::seed_v1_check;
 use support::migrated::migrated_pool;
 use support::postgres::postgres;
+use support::registered_rules::{check_digest, seed_v2_check};
 use tokio::net::TcpListener;
 
 const ROUTE: &str = "/v1/rule-registrations";
@@ -717,7 +719,7 @@ async fn registration_enforces_definition_and_file_manifest_bounds() {
     assert_eq!(retry[0]["digest"], receipt[0]["digest"]);
 }
 
-fn set_member() -> Value {
+fn legacy_member() -> Value {
     let vector = legacy_vector();
     let mut rule: Value = serde_json::from_str(vector.input.get()).unwrap();
     rule.as_object_mut().unwrap().remove("kind");
@@ -727,7 +729,26 @@ fn set_member() -> Value {
 }
 
 async fn seed_legacy_member(pool: &PgPool) {
-    seed_v1_check(pool, &set_member(), COMMIT).await;
+    seed_v1_check(pool, &legacy_member(), COMMIT).await;
+}
+
+fn member_rule() -> Value {
+    json!({
+        "source": "github.com/example/catalog", "path": ".please/checks/format",
+        "id": "format", "version": "1.0", "kind": "check"
+    })
+}
+
+fn set_member() -> Value {
+    let rule = member_rule();
+    json!({
+        "source": rule["source"], "path": rule["path"], "id": rule["id"],
+        "version": rule["version"], "digest": check_digest(&rule), "enabled": false
+    })
+}
+
+async fn seed_member(pool: &PgPool) {
+    seed_v2_check(pool, &member_rule(), COMMIT).await;
 }
 
 // @verifies REQ-0026, REQ-0027
@@ -769,6 +790,7 @@ fn rule_set(members: &Value) -> Value {
         "path": ".",
         "id": "baseline",
         "version": "1.0",
+        "definition": {},
         "members": members
     })
 }
@@ -824,7 +846,7 @@ async fn registrations_and_reads_use_numeric_versions_and_preserve_the_first_spe
 
     let mut legacy_rule = rules[4].clone();
     legacy_rule["id"] = json!("legacy");
-    let digest = seed_v1_check(&pool, &legacy_rule, COMMIT).await;
+    let digest = seed_v2_check(&pool, &legacy_rule, COMMIT).await;
     let members = json!([{
         "source": alias["source"], "path": ".", "id": "legacy", "version": "1.2.0",
         "digest": digest, "enabled": true
@@ -899,7 +921,7 @@ async fn rule_reads_include_memberships_for_the_exact_registered_version() {
     let database = postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
-    let template: Value = serde_json::from_str(legacy_vector().input.get()).unwrap();
+    let template = member_rule();
     let mut latest_rule = template.clone();
     latest_rule["version"] = json!("1.10");
     let mut other_source = latest_rule.clone();
@@ -907,9 +929,9 @@ async fn rule_reads_include_memberships_for_the_exact_registered_version() {
     let mut other_path = latest_rule.clone();
     other_path["path"] = json!(".please/checks/other");
     for rule in [&template, &other_source, &other_path] {
-        seed_v1_check(&pool, rule, COMMIT).await;
+        seed_v2_check(&pool, rule, COMMIT).await;
     }
-    let latest_digest = seed_v1_check(&pool, &latest_rule, COMMIT).await;
+    let latest_digest = seed_v2_check(&pool, &latest_rule, COMMIT).await;
 
     let older_member = set_member();
     let mut latest_member = older_member.clone();
@@ -1011,7 +1033,7 @@ async fn stored_set(pool: &PgPool) -> Value {
     sqlx::query_scalar(
         "select json_build_object( \
             'name', name, 'description', description, 'knowledge', knowledge::text, \
-            'members', members, 'digest', digest, 'sender', sender, \
+            'members', members, 'definition', definition, 'digest', digest, 'sender', sender, \
             'commit', commit_sha, 'registered_at', registered_at) \
          from rule_set_registrations where id = 'baseline' and version = '1.0'",
     )
@@ -1024,15 +1046,16 @@ async fn stored_set(pool: &PgPool) -> Value {
 #[tokio::test(flavor = "multi_thread")]
 async fn set_registrations_preserve_the_original_and_store_new_versions() {
     const SET_DIGEST: &str =
-        "v1:sha256:0410200f292e7a2b66890e50c7cf4092904b378cae53fcd512d79e453bbd7ab7";
+        "v2:sha256:e142c3b569012f6cc52673c13e0622966398f792d43a07223bd4c3cfe60c9d1f";
     let database = postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
-    seed_legacy_member(&pool).await;
+    seed_member(&pool).await;
 
     let members = json!([set_member()]);
     let mut set = rule_set(&members);
     set["name"] = json!("Original 📝");
+    set["definition"] = json!({});
     set["description"] = json!("  <data>.\r\nSecond line.");
     set["knowledge"] = json!({
         "purpose": "Text & markup.\r\nSecond line.",
@@ -1052,18 +1075,19 @@ async fn set_registrations_preserve_the_original_and_store_new_versions() {
     assert_eq!(original["description"], set["description"]);
     assert_eq!(original["knowledge"], set["knowledge"].to_string());
     assert_eq!(original["members"], members);
+    assert_eq!(original["definition"], set["definition"]);
     assert_eq!(original["sender"], "ci");
     assert_eq!(original["commit"], COMMIT);
     assert_eq!(original["digest"], SET_DIGEST);
     assert!(original["registered_at"].is_string());
 
-    let mut retry = rule_set(&members);
-    retry["name"] = json!("Different display name");
-    let mut changed = retry.clone();
+    let mut renamed = set.clone();
+    renamed["name"] = json!("Different display name");
+    let mut changed = set.clone();
     changed["members"][0]["enabled"] = json!(true);
     let mut next = changed.clone();
     next["version"] = json!("1.1");
-    let mut request = set_batch(&[retry, changed, next]);
+    let mut request = set_batch(&[set.clone(), renamed, changed, next]);
     request["commit"] = json!(RETRY_COMMIT);
     request["sender"] = json!("another-ci");
     let receipts = set_outcomes(address, request).await;
@@ -1072,9 +1096,11 @@ async fn set_registrations_preserve_the_original_and_store_new_versions() {
         json!({"outcome":"unchanged","digest":SET_DIGEST})
     );
     assert_eq!(receipts[1]["outcome"], "conflict");
-    assert_eq!(receipts[2]["outcome"], "created");
-    assert_eq!(receipts[1]["digest"], receipts[2]["digest"]);
+    assert_eq!(receipts[2]["outcome"], "conflict");
+    assert_eq!(receipts[3]["outcome"], "created");
+    assert_eq!(receipts[2]["digest"], receipts[3]["digest"]);
     assert_ne!(receipts[1]["digest"], SET_DIGEST);
+    assert_ne!(receipts[2]["digest"], SET_DIGEST);
     assert_eq!(stored_set(&pool).await, original);
 
     let new_digest: String =
@@ -1082,18 +1108,18 @@ async fn set_registrations_preserve_the_original_and_store_new_versions() {
             .fetch_one(&pool)
             .await
             .expect("the second version exists");
-    assert_eq!(receipts[2]["digest"], new_digest);
+    assert_eq!(receipts[3]["digest"], new_digest);
 }
 
 // @verifies REQ-0076
 #[tokio::test(flavor = "multi_thread")]
-async fn member_facts_are_stored_read_back_and_kept_outside_the_digest() {
+async fn member_facts_are_stored_read_back_and_enter_the_digest() {
     const DETAIL: &str =
         "/v1/rule-sets/detail?source=github.com%2Fexample%2Fsets&path=.&id=baseline";
     let database = postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
-    seed_legacy_member(&pool).await;
+    seed_member(&pool).await;
 
     let plain = json!([set_member()]);
     let mut with_facts = set_member();
@@ -1118,23 +1144,17 @@ async fn member_facts_are_stored_read_back_and_kept_outside_the_digest() {
     );
 
     let same_members = rule_set(&json!([with_facts.clone()]));
-    let mut digest_probe = rule_set(&plain);
-    digest_probe["version"] = json!("3.0");
     let mut facts_probe = rule_set(&json!([with_facts]));
     facts_probe["version"] = json!("4.0");
-    let probes = set_outcomes(
-        address,
-        set_batch(&[digest_probe, facts_probe, same_members]),
-    )
-    .await;
-    assert_eq!(probes[0]["digest"], created[0]["digest"]);
-    assert_eq!(probes[1]["digest"], created[0]["digest"]);
-    assert_eq!(probes[2]["outcome"], "unchanged");
+    let probes = set_outcomes(address, set_batch(&[facts_probe, same_members])).await;
+    assert_ne!(probes[0]["digest"], created[0]["digest"]);
+    assert_eq!(probes[0]["outcome"], "created");
+    assert_eq!(probes[1]["outcome"], "conflict");
 
     let mut retry = rule_set(&plain);
     retry["members"][0]["execution_points"] = json!(["commit-msg"]);
     let retried = set_outcomes(address, set_batch(&[retry])).await;
-    assert_eq!(retried[0]["outcome"], "unchanged");
+    assert_eq!(retried[0]["outcome"], "conflict");
     let (_, body) = read_registry(address, DETAIL).await;
     let after: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(after[0]["members"], plain);
@@ -1179,7 +1199,7 @@ async fn reads_paged_rule_sets_and_full_version_histories() {
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     assert_eq!(rules_page(address, LIST).await, Vec::<Value>::new());
-    seed_legacy_member(&pool).await;
+    seed_member(&pool).await;
 
     let mut latest = rule_set(&json!([set_member()]));
     latest["path"] = json!("quality/one & two+");
@@ -1244,6 +1264,7 @@ async fn reads_paged_rule_sets_and_full_version_histories() {
         .map(|(mut set, index)| {
             set["digest"] = receipts[index]["digest"].clone();
             set["commit"] = json!(COMMIT);
+            set.as_object_mut().unwrap().remove("definition");
             set
         })
         .collect::<Vec<_>>();
@@ -1297,13 +1318,13 @@ async fn reports_all_invalid_members_without_inserting_the_failed_sets() {
     let database = postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
-    seed_legacy_member(&pool).await;
+    seed_member(&pool).await;
 
     let matching = set_member();
     let mut missing = matching.clone();
     missing["version"] = json!("1.1");
     let mut mismatch = matching.clone();
-    mismatch["digest"] = json!(format!("v1:sha256:{}", "0".repeat(64)));
+    mismatch["digest"] = json!(format!("v2:sha256:{}", "0".repeat(64)));
     let invalid = rule_set(&json!([missing, matching, mismatch]));
     let mut valid = rule_set(&json!([]));
     valid["id"] = json!("empty");
@@ -1375,4 +1396,122 @@ async fn rejects_malformed_rule_set_batches_before_any_writes() {
         .await
         .expect("count registrations");
     assert_eq!(count, 0);
+}
+
+// @verifies REQ-0034, REQ-0076
+#[tokio::test(flavor = "multi_thread")]
+async fn every_covered_set_field_changes_the_digest() {
+    let database = postgres().await;
+    let pool = migrated_pool(&database).await;
+    let address = start_service(pool.clone()).await;
+    seed_member(&pool).await;
+
+    let mut base = rule_set(&json!([set_member()]));
+    base["name"] = json!("Baseline");
+    base["description"] = json!("Checks.");
+    base["knowledge"] = json!({
+        "purpose": "Keep changes releasable.", "audience": "Maintainers",
+        "commonality": "Fast checks.", "rules": [{"rule": "format", "role": "Formatting"}],
+        "admission": ["Runs offline."], "execution_points": "pre-commit"
+    });
+    base["definition"] = json!({"run_at": ["pre-push"], "retries": 3});
+    base["members"][0]["execution_points"] = json!(["pre-push"]);
+    base["members"][0]["file_change_triggers"] = json!(false);
+
+    let mut variants = vec![base.clone()];
+    for (field, value) in [
+        ("name", json!("Renamed")),
+        ("description", json!("Other checks.")),
+        (
+            "knowledge",
+            json!({
+                "purpose": "Keep changes shippable.", "audience": "Maintainers",
+                "commonality": "Fast checks.", "rules": [{"rule": "format", "role": "Formatting"}],
+                "admission": ["Runs offline."], "execution_points": "pre-commit"
+            }),
+        ),
+        ("definition", json!({"run_at": ["ci"], "retries": 3})),
+        ("definition", json!({"run_at": ["pre-push"], "retries": 4})),
+    ] {
+        let mut variant = base.clone();
+        variant[field] = value;
+        variants.push(variant);
+    }
+    for (field, value) in [
+        ("enabled", json!(true)),
+        ("execution_points", json!(["ci"])),
+        ("file_change_triggers", json!(true)),
+    ] {
+        let mut variant = base.clone();
+        variant["members"][0][field] = value;
+        variants.push(variant);
+    }
+    for (index, variant) in variants.iter_mut().enumerate() {
+        variant["version"] = json!(format!("1.{index}"));
+    }
+
+    let receipts = set_outcomes(address, set_batch(&variants)).await;
+    let digests: std::collections::HashSet<&str> = receipts
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|receipt| {
+            assert_eq!(receipt["outcome"], "created", "{receipt}");
+            receipt["digest"].as_str().unwrap()
+        })
+        .collect();
+    assert_eq!(digests.len(), variants.len());
+}
+
+// @verifies REQ-0033, REQ-0034, REQ-0035
+#[tokio::test(flavor = "multi_thread")]
+async fn v1_shaped_set_requests_fail_and_v1_registrations_stay_readable() {
+    const DETAIL: &str =
+        "/v1/rule-sets/detail?source=github.com%2Fexample%2Fsets&path=.&id=baseline";
+    let database = postgres().await;
+    let pool = migrated_pool(&database).await;
+    let address = start_service(pool.clone()).await;
+    seed_legacy_member(&pool).await;
+
+    let mut without_definition = rule_set(&json!([]));
+    without_definition
+        .as_object_mut()
+        .unwrap()
+        .remove("definition");
+    let mut versioned = rule_set(&json!([]));
+    versioned["definition"] = json!({"version": "1.0"});
+    let v1_digest = rule_set(&json!([legacy_member()]));
+    for invalid in [without_definition, versioned, v1_digest] {
+        let body = set_batch(&[invalid]).to_string();
+        assert_eq!(submit_to(address, RULE_SET_ROUTE, body).await.0, 400);
+    }
+
+    let mut legacy_only = legacy_member();
+    legacy_only["digest"] = json!(format!("v2:sha256:{}", "0".repeat(64)));
+    let receipts = set_outcomes(address, set_batch(&[rule_set(&json!([legacy_only]))])).await;
+    assert_eq!(
+        receipts,
+        json!([{"outcome": "invalid_members", "failures": [
+            {"member_index": 0, "reason": "unregistered"}
+        ]}])
+    );
+
+    let legacy_digest = format!("v1:sha256:{}", "1".repeat(64));
+    sqlx::query(
+        "insert into rule_set_registrations
+             (source, path, id, version, members, digest, sender, commit_sha)
+         values ('github.com/example/sets', '.', 'baseline', '1.0', '[]', $1, 'ci', $2)",
+    )
+    .bind(&legacy_digest)
+    .bind(COMMIT)
+    .execute(&pool)
+    .await
+    .expect("seed a v1 set registration");
+    let (status, body) = read_registry(address, DETAIL).await;
+    assert_eq!(status, 200);
+    let versions: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(versions[0]["digest"], legacy_digest);
+    assert_eq!(versions[0]["members"], json!([]));
+    let retry = set_outcomes(address, set_batch(&[rule_set(&json!([]))])).await;
+    assert_eq!(retry[0]["outcome"], "conflict");
 }

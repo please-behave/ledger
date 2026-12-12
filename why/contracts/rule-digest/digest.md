@@ -71,3 +71,6 @@ version and the hash algorithm.
 
 [Scheme 1 vectors](vectors.json) and [scheme 2 vectors](vectors-v2.json)
 contain named cases with `input` objects and their expected `digest` strings.
+The [Rule Set vectors](set-vectors-v2.json) do the same for the digest of a
+Rule Set, which the [Rule Set registration](../ingest/rule-set-registration.md)
+defines over this canonical form.

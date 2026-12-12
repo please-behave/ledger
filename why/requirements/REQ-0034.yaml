@@ -5,13 +5,19 @@ description: >-
   For each Rule Set with valid members, the ledger must keep the first
   registration for a source, path, ID and version, treating A.B and A.B.0
   as the same version and preserving the first spelling, together with its members,
-  member-list digest, untrusted metadata, and provenance. It must report
-  created for a new key, unchanged for an equal digest and conflict for a
-  different digest, returning the submitted member-list digest in each case.
+  complete definition, digest, untrusted metadata, and provenance. The digest
+  must cover the parsed set definition without its version, the display name,
+  description and knowledge, and every member with its identity, version,
+  digest, enabled state, execution points and trigger flag, so that a change to
+  any of them changes it. It must report created for a new key, unchanged for an
+  equal digest and conflict for a different digest, returning the computed
+  digest in each case. A stored scheme 1 registration conflicts with a scheme 2
+  submission of the same version.
 rationale: >-
   A registered Rule Set version is a stable record of the membership the owner
   published.
 decisions:
   - why:DEC-0016
-  - why:DEC-0017
+  - why:DEC-0041
+  - why:DEC-0042
   - why:DEC-0039

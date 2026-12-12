@@ -383,10 +383,10 @@ async fn register_sets(
     State(pool): State<PgPool>,
     body: Bytes,
 ) -> Result<Json<RegistrationReceipt<SetOutcome>>, StatusCode> {
-    let request = RuleSetRequest::parse(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let (request, digests) = RuleSetRequest::parse(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
     let mut outcomes = Vec::with_capacity(request.sets.len());
-    for set in &request.sets {
-        let outcome = database::register_set(&pool, &request.sender, &request.commit, set)
+    for (set, digest) in request.sets.iter().zip(digests) {
+        let outcome = database::register_set(&pool, &request.sender, &request.commit, set, digest)
             .await
             .map_err(|error| {
                 tracing::error!(%error, "cannot store the Rule Set registration");

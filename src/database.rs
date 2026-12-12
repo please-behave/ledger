@@ -3,7 +3,6 @@ use crate::commit_link::CommitLink;
 use crate::deployment_fact::{DeploymentFact, DeploymentOutcome};
 use crate::registration::{Outcome, OutcomeKind, Rule};
 use crate::release_fact::ReleaseFact;
-use crate::rule_digest::sha256_digest;
 use crate::rule_set_registration::{MemberFailure, RuleSet, SetOutcome};
 use crate::target_registration::{TargetOutcome, TargetOutcomeKind, TargetRequest};
 use anyhow::{Context, Result};
@@ -454,6 +453,7 @@ pub(crate) async fn register_set(
     sender: &str,
     commit: &str,
     set: &RuleSet,
+    digest: String,
 ) -> Result<SetOutcome, sqlx::Error> {
     let members =
         serde_json::to_string(&set.members).map_err(|error| sqlx::Error::Encode(error.into()))?;
@@ -462,7 +462,7 @@ pub(crate) async fn register_set(
         .map_err(|error| sqlx::Error::Encode(error.into()))?;
     let failures = sqlx::query_as::<_, MemberFailure>(concat!(
         "select position - 1 as member_index, \
-                case when rule.digest is null then 'unregistered' \
+                case when rule.digest is null or rule.digest not like 'v2:%' then 'unregistered' \
                      else 'digest_mismatch' end as reason \
          from json_array_elements($1::text::json) with ordinality as member(item, position) \
          left join rule_registrations rule \
@@ -481,13 +481,12 @@ pub(crate) async fn register_set(
     }
 
     // Verified rule versions are append-only, so they stay valid through insertion.
-    let digest = sha256_digest(members.as_bytes());
     let mut transaction =
         lock_registration(pool, "set", &set.source, &set.path, &set.id, &set.version).await?;
     let inserted = sqlx::query(concat!(
         "insert into rule_set_registrations \
-         (source, path, id, version, name, description, knowledge, members, digest, sender, commit_sha, member_facts) \
-         select $1, $2, $3, $4, $5, $6, $7::text::json, $8::text::json, $9, $10, $11, $12::text::json \
+         (source, path, id, version, name, description, knowledge, members, digest, sender, commit_sha, member_facts, definition) \
+         select $1, $2, $3, $4, $5, $6, $7::text::json, $8::text::json, $9, $10, $11, $12::text::json, $13 \
          where not exists (select from rule_set_registrations \
              where (source, path, id) = ($1, $2, $3) and version in ($4, ",
         alternate_version!("$4"), ")) \
@@ -505,6 +504,7 @@ pub(crate) async fn register_set(
     .bind(sender)
     .bind(commit)
     .bind(member_facts)
+    .bind(sqlx::types::Json(&set.definition))
     .execute(&mut *transaction)
     .await?;
     let outcome = if inserted.rows_affected() == 1 {

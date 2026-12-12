@@ -1,0 +1,131 @@
+[
+  {
+    "name": "empty set with only a definition",
+    "input": {
+      "definition": {},
+      "members": []
+    },
+    "digest": "v2:sha256:8f98ac7c90db4804807b2a1b6d23116177e35cf4478a709046ccb0efc5b5414a"
+  },
+  {
+    "name": "set with a definition and members in submitted order",
+    "input": {
+      "definition": {
+        "execution_points": [
+          "pre-push"
+        ],
+        "retries": 3,
+        "strict": true
+      },
+      "members": [
+        {
+          "source": "github.com/example/catalog",
+          "path": ".please/checks/format",
+          "id": "format",
+          "version": "1.0",
+          "digest": "v2:sha256:e904c9ccfa425ff0b055d2c533462314d35a529b055e8abe41d49bb46d827427",
+          "enabled": true
+        },
+        {
+          "source": "github.com/example/other",
+          "path": "reviews/summary",
+          "id": "summary",
+          "version": "2.10.1",
+          "digest": "v2:sha256:761b7ad8ad439b2855fcbb611331c646ef0870b0631247bba3f3025cb6df5a53",
+          "enabled": false,
+          "execution_points": [
+            "pre-push",
+            "ci"
+          ],
+          "file_change_triggers": true
+        }
+      ]
+    },
+    "digest": "v2:sha256:5d9739d7830554894ef804c54d3fc00dd8456265e17cfda19d401adb9450c565"
+  },
+  {
+    "name": "complete set with name, description, knowledge, member facts and normalized line endings",
+    "input": {
+      "name": "Résumé 📝",
+      "description": "Keep it short.\nCheck twice.",
+      "knowledge": {
+        "purpose": "Keep changes releasable.",
+        "audience": "Maintainers",
+        "commonality": "Fast checks.",
+        "rules": [
+          {
+            "rule": "format",
+            "role": "Formatting"
+          }
+        ],
+        "admission": [
+          "Runs offline."
+        ],
+        "execution_points": "pre-commit"
+      },
+      "definition": {
+        "name": "Résumé 📝",
+        "description": "Keep it short.\r\nCheck twice.",
+        "run_at": [
+          "pre-commit",
+          "ci"
+        ],
+        "timeout": -5
+      },
+      "members": [
+        {
+          "source": "github.com/example/other",
+          "path": "reviews/summary",
+          "id": "summary",
+          "version": "2.10.1",
+          "digest": "v2:sha256:761b7ad8ad439b2855fcbb611331c646ef0870b0631247bba3f3025cb6df5a53",
+          "enabled": false,
+          "execution_points": [
+            "pre-push",
+            "ci"
+          ],
+          "file_change_triggers": true
+        },
+        {
+          "source": "github.com/example/catalog",
+          "path": ".please/checks/format",
+          "id": "format",
+          "version": "1.0",
+          "digest": "v2:sha256:e904c9ccfa425ff0b055d2c533462314d35a529b055e8abe41d49bb46d827427",
+          "enabled": true
+        }
+      ]
+    },
+    "digest": "v2:sha256:c32212fc6bf6fdfdfedfc33c6d9718ad85c2a2ca4e172d22f4cba3ad55a9d8a0"
+  },
+  {
+    "name": "member order changes the digest",
+    "input": {
+      "definition": {},
+      "members": [
+        {
+          "source": "github.com/example/other",
+          "path": "reviews/summary",
+          "id": "summary",
+          "version": "2.10.1",
+          "digest": "v2:sha256:761b7ad8ad439b2855fcbb611331c646ef0870b0631247bba3f3025cb6df5a53",
+          "enabled": false,
+          "execution_points": [
+            "pre-push",
+            "ci"
+          ],
+          "file_change_triggers": true
+        },
+        {
+          "source": "github.com/example/catalog",
+          "path": ".please/checks/format",
+          "id": "format",
+          "version": "1.0",
+          "digest": "v2:sha256:e904c9ccfa425ff0b055d2c533462314d35a529b055e8abe41d49bb46d827427",
+          "enabled": true
+        }
+      ]
+    },
+    "digest": "v2:sha256:fd696d3b84499ca59226feb5abef9e2c13f55076d9e5d471d11494c5d552b45b"
+  }
+]

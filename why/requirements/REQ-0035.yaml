@@ -3,13 +3,15 @@ name: Verify Every Rule Set Member Before Registration
 area: rule-sets
 description: >-
   The ledger must reject a Rule Set version if any member rule version is
-  unregistered or has a different registered digest. The lookup treats A.B
-  and A.B.0 as equivalent. It must report every
+  unregistered or has a different registered digest. A member version that
+  is registered only with a scheme 1 digest counts as unregistered. The lookup
+  treats A.B and A.B.0 as equivalent. It must report every
   failing member and its reason in the outcome for that set and store nothing
   for the rejected set.
 rationale: >-
   A Rule Set version can only refer to registered member versions with the
   same evidence of their contents.
 decisions:
-  - why:DEC-0017
+  - why:DEC-0041
+  - why:DEC-0042
   - why:DEC-0039

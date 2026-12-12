@@ -7,10 +7,11 @@ description: >-
   file-change triggers, store them with the membership of the first
   registration and return them with the member wherever the members of a
   registered Rule Set version are read, omitting a field that was not
-  registered. The fields must not enter the member-list digest, and a
-  registration without them must be accepted and behave as before.
+  registered. The fields enter the Rule Set digest, and a registration
+  without them must be accepted.
 rationale: >-
   Consumers can later tell a member that does not apply at an execution point
   from a missing result without changing any digest or stored registration.
 decisions:
-  - DEC-0006
+  - DEC-0007
+  - why:DEC-0041

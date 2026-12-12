@@ -3,10 +3,12 @@ name: Validate Bounded Rule Set Registration Batches
 area: rule-sets
 description: >-
   The ledger must validate the complete Rule Set registration request against
-  the ingest contract before storing any registration.
+  the ingest contract before storing any registration. Every set must carry its
+  parsed definition, and every member digest must have the scheme 2 form.
 rationale: >-
   A malformed or oversized request must not cause partial writes or unbounded
   verification work.
 decisions:
   - why:DEC-0016
-  - why:DEC-0017
+  - why:DEC-0041
+  - why:DEC-0042

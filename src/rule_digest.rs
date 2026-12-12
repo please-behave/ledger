@@ -31,6 +31,33 @@ pub struct RuleDigestV2Input<'a> {
     pub shared_files: &'a Map<String, Value>,
 }
 
+/// Project a validated Rule Set definition into the digest contract of CON-0009.
+#[derive(Serialize)]
+pub struct RuleSetDigestInput<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub knowledge: Option<&'a Map<String, Value>>,
+    pub definition: &'a Map<String, Value>,
+    pub members: Vec<MemberDigestInput<'a>>,
+}
+
+#[derive(Serialize)]
+pub struct MemberDigestInput<'a> {
+    pub source: &'a str,
+    pub path: &'a str,
+    pub id: &'a str,
+    pub version: &'a str,
+    pub digest: &'a str,
+    pub enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub execution_points: Option<&'a [String]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_change_triggers: Option<bool>,
+}
+
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum RuleKind<'a> {
@@ -48,12 +75,21 @@ pub fn rule_digest(input: &RuleDigestInput<'_>) -> Result<String> {
 
 /// Calculate the version 2 digest over the metadata, definition and file maps.
 pub fn rule_digest_v2(input: &RuleDigestV2Input<'_>) -> Result<String> {
+    digest_v2(input)
+}
+
+/// Calculate the version 2 digest of a Rule Set over its definition, knowledge and members.
+pub fn rule_set_digest(input: &RuleSetDigestInput<'_>) -> Result<String> {
+    digest_v2(input)
+}
+
+fn digest_v2(input: &impl Serialize) -> Result<String> {
     let canonical = canonicalize(serde_json::to_value(input)?, true)?;
     let bytes = serde_json::to_vec(&canonical)?;
     Ok(format!("v2:sha256:{:x}", Sha256::digest(bytes)))
 }
 
-pub(crate) fn sha256_digest(bytes: &[u8]) -> String {
+fn sha256_digest(bytes: &[u8]) -> String {
     format!("v1:sha256:{:x}", Sha256::digest(bytes))
 }
 

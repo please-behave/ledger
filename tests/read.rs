@@ -4,11 +4,11 @@ mod support {
     pub mod http_get_as;
     pub mod http_post;
     pub mod http_response;
-    pub mod legacy_rules;
     pub mod migrated;
     pub mod open_repositories;
     pub mod platform_sync;
     pub mod postgres;
+    pub mod registered_rules;
 }
 
 use ledger::http;
@@ -18,11 +18,11 @@ use std::net::SocketAddr;
 use support::envelope::attestation_envelope as envelope;
 use support::http_get::get;
 use support::http_post::post;
-use support::legacy_rules::seed_v1_check;
 use support::migrated::migrated_pool;
 use support::open_repositories::open_repositories;
 use support::platform_sync::{access, inventory_entry, post_sync, sync_now, user};
 use support::postgres::postgres;
+use support::registered_rules::seed_v2_check;
 use tokio::net::TcpListener;
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -195,10 +195,10 @@ fn compliance_evidence(
     report
 }
 
-async fn seed_v1_checks(pool: &PgPool, rules: &[Value]) -> Vec<String> {
+async fn seed_checks(pool: &PgPool, rules: &[Value]) -> Vec<String> {
     let mut digests = Vec::with_capacity(rules.len());
     for rule in rules {
-        digests.push(seed_v1_check(pool, rule, COMMIT).await);
+        digests.push(seed_v2_check(pool, rule, COMMIT).await);
     }
     digests
 }
@@ -212,7 +212,7 @@ async fn register_compliance_rules(address: SocketAddr, pool: &PgPool) -> Vec<Va
             })
         })
         .collect();
-    let digests = seed_v1_checks(pool, &rules).await;
+    let digests = seed_checks(pool, &rules).await;
     let members: Vec<Value> = rules
         .iter()
         .enumerate()
@@ -230,7 +230,8 @@ async fn register_compliance_rules(address: SocketAddr, pool: &PgPool) -> Vec<Va
         ("secondary", "1.0", None, &members[..1]),
     ] {
         let mut set = json!({
-            "source": SET_SOURCE, "path": ".", "id": id, "version": version, "members": members
+            "source": SET_SOURCE, "path": ".", "id": id, "version": version,
+            "definition": {}, "members": members
         });
         if let Some(name) = name {
             set["name"] = json!(name);
@@ -467,7 +468,7 @@ async fn version_aliases_resolve_in_evidence_and_compliance_orders_versions_nume
             "version": version, "kind": "check"
         })
     });
-    let digests = seed_v1_checks(&pool, &rules).await;
+    let digests = seed_checks(&pool, &rules).await;
     let alias = json!({
         "source": rules[1]["source"], "path": ".", "id": "format", "version": "1.2.0",
         "digest": digests[1]
@@ -477,7 +478,7 @@ async fn version_aliases_resolve_in_evidence_and_compliance_orders_versions_nume
     let sets = ["2.0", "1.10.3", "1.10", "1.9.5"].map(|version| {
         json!({
             "source": SET_SOURCE, "path": ".", "id": "baseline", "version": version,
-            "description": "Registered description", "members": [member]
+            "description": "Registered description", "definition": {}, "members": [member]
         })
     });
     register_for_compliance(
@@ -1305,8 +1306,8 @@ async fn attestation_detail_returns_the_stored_rule_set_bindings() {
         address,
         "/v1/rule-set-registrations",
         json!({"sender": "ci", "commit": COMMIT, "sets": [
-            {"source": SET_SOURCE, "path": ".", "id": "baseline", "version": "1.0", "members": []},
-            {"source": SET_SOURCE, "path": ".", "id": "baseline", "version": "2.0", "members": [],
+            {"source": SET_SOURCE, "path": ".", "id": "baseline", "version": "1.0", "definition": {}, "members": []},
+            {"source": SET_SOURCE, "path": ".", "id": "baseline", "version": "2.0", "definition": {}, "members": [],
              "description": description}
         ]}),
     )
@@ -2895,10 +2896,10 @@ async fn register_retired_rules(address: SocketAddr, pool: &PgPool) {
         {"source": "github.com/example/rules", "path": ".please/checks", "id": "local",
          "version": "1.0", "kind": "check"}
     ]);
-    let digests = seed_v1_checks(pool, rules.as_array().unwrap()).await;
+    let digests = seed_checks(pool, rules.as_array().unwrap()).await;
     let retired = json!({
         "source": SET_SOURCE, "path": ".", "id": "retired", "version": "1.0",
-        "members": [{
+        "definition": {}, "members": [{
             "source": rules[0]["source"], "path": rules[0]["path"], "id": "old-rule",
             "version": "1.0", "digest": digests[0], "enabled": true
         }]
@@ -3055,7 +3056,7 @@ async fn rule_set_completeness_counts_only_members_that_apply_at_check() {
             rule
         })
         .collect();
-    let digests = seed_v1_checks(&pool, &checks).await;
+    let digests = seed_checks(&pool, &checks).await;
     let member = |index: usize, facts: Value| {
         let mut member = json!({
             "source": rules[index]["source"], "path": rules[index]["path"],
@@ -3088,7 +3089,7 @@ async fn rule_set_completeness_counts_only_members_that_apply_at_check() {
         .collect();
     let sets: Vec<Value> = [("applies", &members[..]), ("fail-fast", &members[..]), ("legacy", &legacy[..])]
         .iter()
-        .map(|(id, members)| json!({"source": SET_SOURCE, "path": ".", "id": id, "version": "1.0", "members": members}))
+        .map(|(id, members)| json!({"source": SET_SOURCE, "path": ".", "id": id, "version": "1.0", "definition": {}, "members": members}))
         .collect();
     register_for_compliance(
         address,

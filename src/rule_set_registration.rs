@@ -1,9 +1,11 @@
 use crate::contract::{Contract, is_valid, parse_schema, validator};
-use crate::registration::{Outcome, RegistrationJson};
-use anyhow::{Result, ensure};
+use crate::registration::{Outcome, RegistrationJson, parse_unique_integer_json};
+use crate::rule_digest::{MemberDigestInput, RuleSetDigestInput, rule_set_digest};
+use anyhow::{Context, Result, ensure};
 use axum::http::uri::Authority;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
+use serde_json::{Map, Value};
 use std::sync::LazyLock;
 
 static VALIDATOR: Contract = LazyLock::new(|| {
@@ -28,10 +30,11 @@ pub(crate) struct RuleSet {
     pub name: Option<String>,
     pub description: Option<String>,
     pub knowledge: Option<Box<RawValue>>,
+    pub definition: Map<String, Value>,
     pub members: Vec<Member>,
 }
 
-// Field order defines the member-list digest (CON-0009). The member facts stay outside it (DEC-0006).
+// Field order defines the stored membership. The member facts are stored beside it.
 #[derive(Deserialize, Serialize)]
 pub(crate) struct Member {
     source: String,
@@ -79,6 +82,38 @@ enum FailureReason {
 }
 
 impl RuleSet {
+    pub fn digest(&self) -> Result<String> {
+        let knowledge = self
+            .knowledge
+            .as_deref()
+            .map(|raw| serde_json::from_str::<RegistrationJson>(raw.get()))
+            .transpose()?;
+        let knowledge = knowledge
+            .as_ref()
+            .map(|value| value.0.as_object().context("knowledge must be an object"))
+            .transpose()?;
+        rule_set_digest(&RuleSetDigestInput {
+            name: self.name.as_deref(),
+            description: self.description.as_deref(),
+            knowledge,
+            definition: &self.definition,
+            members: self
+                .members
+                .iter()
+                .map(|member| MemberDigestInput {
+                    source: &member.source,
+                    path: &member.path,
+                    id: &member.id,
+                    version: &member.version,
+                    digest: &member.digest,
+                    enabled: member.enabled,
+                    execution_points: member.execution_points.as_deref(),
+                    file_change_triggers: member.file_change_triggers,
+                })
+                .collect(),
+        })
+    }
+
     // One entry per member in list order, or none when no member carries a fact.
     pub fn member_facts(&self) -> Result<Option<String>, serde_json::Error> {
         let carries_facts = self.members.iter().any(|member| {
@@ -100,8 +135,8 @@ impl RuleSet {
 }
 
 impl RuleSetRequest {
-    pub fn parse(body: &[u8]) -> Result<Self> {
-        let RegistrationJson(document) = serde_json::from_slice(body)?;
+    pub fn parse(body: &[u8]) -> Result<(Self, Vec<String>)> {
+        let document = parse_unique_integer_json(body)?;
         ensure!(
             is_valid(&VALIDATOR, &document)?,
             "invalid Rule Set registration"
@@ -118,7 +153,12 @@ impl RuleSetRequest {
             }),
             "invalid Git source"
         );
-        Ok(request)
+        let digests = request
+            .sets
+            .iter()
+            .map(RuleSet::digest)
+            .collect::<Result<_>>()?;
+        Ok((request, digests))
     }
 }
 

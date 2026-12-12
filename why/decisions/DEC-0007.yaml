@@ -1,0 +1,20 @@
+id: DEC-0007
+name: Member Facts Enter the Rule Set Digest
+context: >-
+  DEC-0006 kept the effective execution points and the trigger flag of a
+  member outside the digest of a Rule Set version so that existing digests
+  stayed comparable. why:DEC-0041 introduces a digest over the complete set
+  definition and the members with these two facts. why:DEC-0042 gives it a new
+  scheme, so no earlier digest has to stay comparable.
+decision: >-
+  The two optional member fields enter the Rule Set digest under why:DEC-0041.
+  They are still stored with the membership of the first registration and
+  returned where members are read, and a version registered without them stays
+  without them. A repetition of a registered version that carries different
+  facts is a conflict, never an update. The bounds of the fields do not change.
+rationale: >-
+  The facts describe when a member runs, so a version that reports other facts
+  is another version. Covering them keeps a set version a stable record of
+  what the owner published.
+supersedes:
+  - DEC-0006
