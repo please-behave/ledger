@@ -45,7 +45,7 @@ identity), `path` (repository-relative rule directory) and `id` (rule ID
 within that source). The schema limits their lengths.
 
 An object with versioned metadata carries both `version` and `digest`.
-The version follows the owner-assigned format in why:DEC-0011 and the length
+The version uses the owner-assigned A.B or A.B.C format in why:DEC-0039 and the length
 limit in the CLI's [rule definition](https://github.com/please-behave/cli/blob/main/why/contracts/configuration/rule.md).
 The digest is a bounded, non-empty string. An identity alone omits both keys.
 

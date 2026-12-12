@@ -8,7 +8,7 @@ defines the entries.
 ordered by repository. Each repository has a `sets` list containing its
 completed Rule Sets under the [compliance contract](rule-set-compliance.md),
 which also defines which members count,
-ordered by source, path, ID and version text. Each set carries its bound
+ordered by source, path, ID and numeric major, minor and patch (an omitted patch is zero). Each set carries its bound
 identity, version and display name from that version's registration, with the
 set ID as the fallback name. Repositories with no completed set are omitted,
 and so are repositories the viewer cannot see

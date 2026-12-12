@@ -8,7 +8,9 @@ with a Git host without a port. The ledger rejects duplicate JSON keys at every
 level and validates the entire batch before storing any registrations.
 
 A Rule Set version is keyed by source, directory path, ID and version
-(why:DEC-0016). The ledger verifies every member, including disabled members,
+(why:DEC-0016). Rule Set and member versions use A.B or A.B.C under
+why:DEC-0039. The ledger treats A.B and A.B.0 as the same version and keeps
+the first registered spelling. It verifies every member, including disabled members,
 using its source, directory path, ID and version to find the registered rule
 digest. Members can come from any source. The ledger stores the original
 membership, the optional name, description and knowledge document, and the

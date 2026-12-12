@@ -13,7 +13,7 @@ use serde_json::value::RawValue;
 use sqlx::migrate::{Migrate, Migration, Migrator};
 use sqlx::postgres::PgPoolOptions;
 use sqlx::types::Json;
-use sqlx::{AssertSqlSafe, FromRow, PgPool, Row};
+use sqlx::{AssertSqlSafe, FromRow, PgPool, Postgres, Row, Transaction};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 use uuid::Uuid;
@@ -305,20 +305,87 @@ pub(crate) async fn register_targets(
         .collect())
 }
 
+macro_rules! version_key {
+    ($version:literal) => {
+        concat!(
+            "array[split_part(",
+            $version,
+            ", '.', 1)::numeric, split_part(",
+            $version,
+            ", '.', 2)::numeric, coalesce(nullif(split_part(",
+            $version,
+            ", '.', 3), '')::numeric, 0)]"
+        )
+    };
+}
+
+macro_rules! alternate_version {
+    ($version:literal) => {
+        concat!(
+            "case split_part(",
+            $version,
+            ", '.', 3) when '' then (",
+            $version,
+            ") || '.0' when '0' then left(",
+            $version,
+            ", -2) end"
+        )
+    };
+}
+
+// The primary key preserves the original spelling, so equivalent spellings share a transaction lock.
+async fn lock_registration(
+    pool: &PgPool,
+    registry: &str,
+    source: &str,
+    path: &str,
+    id: &str,
+    version: &str,
+) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+    sqlx::query(concat!(
+        "select pg_advisory_xact_lock(hashtextextended(
+             jsonb_build_array($1::text, $2::text, $3::text, $4::text, ",
+        version_key!("$5::text"),
+        ")::text, 0))"
+    ))
+    .bind(registry)
+    .bind(source)
+    .bind(path)
+    .bind(id)
+    .bind(version)
+    .execute(&mut *transaction)
+    .await?;
+    Ok(transaction)
+}
+
 pub(crate) async fn register_rule(
     pool: &PgPool,
     sender: &str,
     commit: &str,
     rule: &Rule,
-    digest: &str,
-) -> Result<OutcomeKind, sqlx::Error> {
-    let inserted = sqlx::query(
+    digest: String,
+) -> Result<Outcome, sqlx::Error> {
+    let mut transaction = lock_registration(
+        pool,
+        "rule",
+        &rule.source,
+        &rule.path,
+        &rule.id,
+        &rule.version,
+    )
+    .await?;
+    let inserted = sqlx::query(concat!(
         "insert into rule_registrations \
          (source, path, id, version, kind, name, description, blocking, prompt, knowledge, \
           digest, sender, commit_sha) \
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::text::json, $11, $12, $13) \
+         select $1, $2, $3, $4, $5, $6, $7, $8, $9, $10::text::json, $11, $12, $13 \
+         where not exists (select from rule_registrations \
+             where (source, path, id) = ($1, $2, $3) and version in ($4, ",
+        alternate_version!("$4"),
+        ")) \
          on conflict (source, path, id, version) do nothing",
-    )
+    ))
     .bind(&rule.source)
     .bind(&rule.path)
     .bind(&rule.id)
@@ -333,31 +400,50 @@ pub(crate) async fn register_rule(
             .as_deref()
             .map(serde_json::value::RawValue::get),
     )
-    .bind(digest)
+    .bind(&digest)
     .bind(sender)
     .bind(commit)
-    .execute(pool)
+    .execute(&mut *transaction)
     .await?;
     if inserted.rows_affected() == 1 {
-        return Ok(OutcomeKind::Created);
+        transaction.commit().await?;
+        return Ok(Outcome {
+            outcome: OutcomeKind::Created,
+            digest,
+        });
     }
 
-    // The insert may have waited for a concurrent writer. A new statement
-    // can see the committed row that won the key, without updating it.
-    let stored_digest: String = sqlx::query_scalar(
-        "select digest from rule_registrations \
-         where source = $1 and path = $2 and id = $3 and version = $4",
-    )
+    let (version, stored_digest): (String, String) = sqlx::query_as(concat!(
+        "select version, digest from rule_registrations \
+         where (source, path, id) = ($1, $2, $3) and version in ($4, ",
+        alternate_version!("$4"),
+        ")",
+    ))
     .bind(&rule.source)
     .bind(&rule.path)
     .bind(&rule.id)
     .bind(&rule.version)
-    .fetch_one(pool)
+    .fetch_one(&mut *transaction)
     .await?;
-    Ok(if stored_digest == digest {
-        OutcomeKind::Unchanged
+    transaction.commit().await?;
+    let matches = if version == rule.version {
+        stored_digest == digest
     } else {
-        OutcomeKind::Conflict
+        stored_digest
+            == rule
+                .digest(&version)
+                .map_err(|error| sqlx::Error::Encode(error.into()))?
+    };
+    Ok(if matches {
+        Outcome {
+            outcome: OutcomeKind::Unchanged,
+            digest: stored_digest,
+        }
+    } else {
+        Outcome {
+            outcome: OutcomeKind::Conflict,
+            digest,
+        }
     })
 }
 
@@ -372,17 +458,19 @@ pub(crate) async fn register_set(
     let member_facts = set
         .member_facts()
         .map_err(|error| sqlx::Error::Encode(error.into()))?;
-    let failures = sqlx::query_as::<_, MemberFailure>(
+    let failures = sqlx::query_as::<_, MemberFailure>(concat!(
         "select position - 1 as member_index, \
                 case when rule.digest is null then 'unregistered' \
                      else 'digest_mismatch' end as reason \
          from json_array_elements($1::text::json) with ordinality as member(item, position) \
          left join rule_registrations rule \
            on rule.source = item->>'source' and rule.path = item->>'path' \
-          and rule.id = item->>'id' and rule.version = item->>'version' \
+          and rule.id = item->>'id' and rule.version in (item->>'version', ",
+        alternate_version!("item->>'version'"),
+        ") \
          where rule.digest is distinct from item->>'digest' \
          order by position",
-    )
+    ))
     .bind(&members)
     .fetch_all(pool)
     .await?;
@@ -392,12 +480,17 @@ pub(crate) async fn register_set(
 
     // Verified rule versions are append-only, so they stay valid through insertion.
     let digest = sha256_digest(members.as_bytes());
-    let inserted = sqlx::query(
+    let mut transaction =
+        lock_registration(pool, "set", &set.source, &set.path, &set.id, &set.version).await?;
+    let inserted = sqlx::query(concat!(
         "insert into rule_set_registrations \
          (source, path, id, version, name, description, knowledge, members, digest, sender, commit_sha, member_facts) \
-         values ($1, $2, $3, $4, $5, $6, $7::text::json, $8::text::json, $9, $10, $11, $12::text::json) \
+         select $1, $2, $3, $4, $5, $6, $7::text::json, $8::text::json, $9, $10, $11, $12::text::json \
+         where not exists (select from rule_set_registrations \
+             where (source, path, id) = ($1, $2, $3) and version in ($4, ",
+        alternate_version!("$4"), ")) \
          on conflict (source, path, id, version) do nothing",
-    )
+    ))
     .bind(&set.source)
     .bind(&set.path)
     .bind(&set.id)
@@ -410,20 +503,22 @@ pub(crate) async fn register_set(
     .bind(sender)
     .bind(commit)
     .bind(member_facts)
-    .execute(pool)
+    .execute(&mut *transaction)
     .await?;
     let outcome = if inserted.rows_affected() == 1 {
         OutcomeKind::Created
     } else {
-        let stored_digest: String = sqlx::query_scalar(
+        let stored_digest: String = sqlx::query_scalar(concat!(
             "select digest from rule_set_registrations \
-             where source = $1 and path = $2 and id = $3 and version = $4",
-        )
+             where (source, path, id) = ($1, $2, $3) and version in ($4, ",
+            alternate_version!("$4"),
+            ")",
+        ))
         .bind(&set.source)
         .bind(&set.path)
         .bind(&set.id)
         .bind(&set.version)
-        .fetch_one(pool)
+        .fetch_one(&mut *transaction)
         .await?;
         if stored_digest == digest {
             OutcomeKind::Unchanged
@@ -431,6 +526,7 @@ pub(crate) async fn register_set(
             OutcomeKind::Conflict
         }
     };
+    transaction.commit().await?;
     Ok(SetOutcome::Registered(Outcome { outcome, digest }))
 }
 
@@ -553,25 +649,34 @@ enum Registry {
 
 // Both reads match the full rule version key against the registered member list.
 // The caller selects which Rule Set versions and rule rows participate.
-const READ_RULE_MEMBERSHIPS: &str = r#",
+const READ_RULE_MEMBERSHIPS: &str = concat!(
+    r#",
     memberships as (
         select rule.source, rule.path, rule.id, rule.version,
                json_agg(json_build_object(
                    'source', sets.source, 'path', sets.path, 'id', sets.id,
                    'version', sets.version, 'name', coalesce(sets.name, sets.id)
                ) order by sets.source collate pg_catalog."C", sets.path collate pg_catalog."C",
-                          sets.id collate pg_catalog."C", split_part(sets.version, '.', 1)::numeric,
-                          split_part(sets.version, '.', 2)::numeric) as rule_sets
+                          sets.id collate pg_catalog."C", "#,
+    version_key!("sets.version"),
+    r#") as rule_sets
         from set_versions sets
-        cross join lateral json_to_recordset(sets.members)
-            as member(source text, path text, id text, version text)
-        join selected_rules rule on (member.source, member.path, member.id, member.version)
-                                  = (rule.source, rule.path, rule.id, rule.version)
+        cross join lateral (
+            select distinct source, path, id, "#,
+    version_key!("version"),
+    r#" as version_key
+            from json_to_recordset(sets.members) as entry(source text, path text, id text, version text)
+        ) member
+        join selected_rules rule on (member.source, member.path, member.id, member.version_key)
+                                  = (rule.source, rule.path, rule.id, "#,
+    version_key!("rule.version"),
+    r#")
         group by rule.source, rule.path, rule.id, rule.version
     )
     select selected_rules.*, coalesce(memberships.rule_sets, '[]'::json) as rule_sets
     from selected_rules left join memberships using (source, path, id, version)
-"#;
+"#
+);
 
 macro_rules! latest_check_per_repository {
     () => {
@@ -605,22 +710,29 @@ const RULE_SET_ARCHIVED: &str = "not exists (
     select 1 from set_in_use u where (u.source, u.path, u.id) = (r.source, r.path, r.id))";
 
 // Local rules never belonged to a set. A rule is archived when its newest version is in no set in use.
-const RULE_ARCHIVED: &str = "(exists (
+const RULE_ARCHIVED: &str = concat!(
+    "(exists (
         select 1 from set_members m where (m.source, m.path, m.id) = (r.source, r.path, r.id))
     and not exists (
         select 1 from set_members m
         join set_in_use u on (u.source, u.path, u.id) = (m.set_source, m.set_path, m.set_id)
-        where (m.source, m.path, m.id, m.version)
-            = (r.source, r.path, r.id, newest.newest_version)))";
+        where (m.source, m.path, m.id) = (r.source, r.path, r.id)
+          and m.version in (newest.newest_version, ",
+    alternate_version!("newest.newest_version"),
+    ")))"
+);
 
-const GREATEST_SET_VERSIONS: &str = r",
+const GREATEST_SET_VERSIONS: &str = concat!(
+    ",
     set_versions as (
         select distinct on (source, path, id) source, path, id, version, name, members
         from rule_set_registrations
-        order by source, path, id, split_part(version, '.', 1)::numeric desc,
-                 split_part(version, '.', 2)::numeric desc
+        order by source, path, id, ",
+    version_key!("version"),
+    " desc
     )
-";
+"
+);
 
 pub(crate) struct RegistryRead {
     pub before: Option<RegistryCursor>,
@@ -678,19 +790,28 @@ where
     // detects a late commit whose registration time falls inside the prefix.
     let search_u = search_predicate("u", "$6");
     let scan_query = format!(
-        "select (extract(epoch from max(registered_at)) * 1000000)::bigint, count(*), \
+        concat!(
+            "select (extract(epoch from max(registered_at)) * 1000000)::bigint, count(*), \
                 (select coalesce(name, id) \
-                 from {table} where source = $2 and path = $3 and id = $4 and version = $5 \
+                 from {table} where source = $2 and path = $3 and id = $4 \
+                   and version in ($5, ",
+            alternate_version!("$5"),
+            ") \
                    and extract(epoch from registered_at) * 1000000 <= $1::bigint \
                    and not exists (select 1 from {table} u \
                        where (u.source, u.path, u.id) = ($2, $3, $4) \
                          and extract(epoch from u.registered_at) * 1000000 <= $1::bigint \
-                         and (split_part(u.version, '.', 1)::numeric, \
-                              split_part(u.version, '.', 2)::numeric) \
-                           > (split_part($5, '.', 1)::numeric, split_part($5, '.', 2)::numeric) \
+                         and ",
+            version_key!("u.version"),
+            " > ",
+            version_key!("$5"),
+            " \
                          and {search_u})) \
          from {table} \
-         where $1::bigint is null or extract(epoch from registered_at) * 1000000 <= $1",
+         where $1::bigint is null or extract(epoch from registered_at) * 1000000 <= $1"
+        ),
+        table = table,
+        search_u = search_u,
     );
     let (through, registrations, anchor): (Option<i64>, i64, Option<String>) =
         sqlx::query_as(AssertSqlSafe(scan_query))
@@ -723,14 +844,15 @@ where
     };
     let search_r = search_predicate("r", "$8");
     let page_query = format!(
-        r#"with newest as (
+        concat!(
+            r#"with newest as (
                select distinct on (source, path, id) source as n_source, path as n_path,
                       id as n_id, version as newest_version
                from {table}
                where extract(epoch from registered_at) * 1000000 <= $1::bigint
-               order by source, path, id,
-                        split_part(version, '.', 1)::numeric desc,
-                        split_part(version, '.', 2)::numeric desc
+               order by source, path, id, "#,
+            version_key!("version"),
+            r#" desc
            ), {ARCHIVE_STATE}, greatest as (
                select distinct on (r.source, r.path, r.id)
                       r.source, r.path, r.id, r.version, r.description, {fields},
@@ -743,9 +865,9 @@ where
                             = (r.source, r.path, r.id)
                where extract(epoch from r.registered_at) * 1000000 <= $1::bigint
                  and {search_r}
-               order by r.source, r.path, r.id,
-                        split_part(r.version, '.', 1)::numeric desc,
-                        split_part(r.version, '.', 2)::numeric desc
+               order by r.source, r.path, r.id, "#,
+            version_key!("r.version"),
+            r#" desc
            ), selected_rules as (
                select *
                from greatest
@@ -760,7 +882,15 @@ where
            ){set_versions}
            {select_page}
            order by sort_name, selected_rules.source collate pg_catalog."C",
-                    selected_rules.path collate pg_catalog."C", selected_rules.id collate pg_catalog."C""#,
+                    selected_rules.path collate pg_catalog."C", selected_rules.id collate pg_catalog."C""#
+        ),
+        table = table,
+        fields = fields,
+        archived = archived,
+        ARCHIVE_STATE = ARCHIVE_STATE,
+        search_r = search_r,
+        set_versions = set_versions,
+        select_page = select_page,
     );
     let summaries = sqlx::query_as(AssertSqlSafe(page_query))
         .bind(through)
@@ -788,24 +918,32 @@ pub(crate) async fn registered_rule_versions(
     source: &str,
     path: &str,
     id: &str,
+    version: Option<&str>,
 ) -> Result<Vec<RuleVersion>, sqlx::Error> {
     let query = format!(
-        r#"with selected_rules as (
+        concat!(
+            r#"with selected_rules as (
                select source, path, id, version, kind, name, description, blocking, prompt, knowledge,
                       sender as owner, digest, commit_sha as commit,
                       to_char(registered_at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as registered_at
                from rule_registrations where source = $1 and path = $2 and id = $3
+                 and ($4::text is null or version in ($4, "#,
+            alternate_version!("$4"),
+            r#"))
            ), set_versions as (
                select source, path, id, version, name, members from rule_set_registrations
            )
            {READ_RULE_MEMBERSHIPS}
-           order by split_part(selected_rules.version, '.', 1)::numeric,
-                    split_part(selected_rules.version, '.', 2)::numeric"#,
+           order by "#,
+            version_key!("selected_rules.version")
+        ),
+        READ_RULE_MEMBERSHIPS = READ_RULE_MEMBERSHIPS,
     );
     sqlx::query_as(AssertSqlSafe(query))
         .bind(source)
         .bind(path)
         .bind(id)
+        .bind(version)
         .fetch_all(pool)
         .await
 }
@@ -815,8 +953,9 @@ pub(crate) async fn registered_set_versions(
     source: &str,
     path: &str,
     id: &str,
+    version: Option<&str>,
 ) -> Result<Vec<RuleSetVersion>, sqlx::Error> {
-    sqlx::query_as(
+    sqlx::query_as(concat!(
         r#"select source, path, id, version, name, description, knowledge,
                   case when member_facts is null then members else (
                       select json_agg(member.item::jsonb || coalesce(facts.item::jsonb, '{}') order by member.position)
@@ -827,11 +966,13 @@ pub(crate) async fn registered_set_versions(
                   digest, commit_sha as commit,
                   to_char(registered_at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as registered_at
            from rule_set_registrations where source = $1 and path = $2 and id = $3
-           order by split_part(version, '.', 1)::numeric, split_part(version, '.', 2)::numeric"#,
-    )
+             and ($4::text is null or version in ($4, "#, alternate_version!("$4"), r#"))
+           order by "#, version_key!("version"),
+    ))
     .bind(source)
     .bind(path)
     .bind(id)
+        .bind(version)
     .fetch_all(pool)
     .await
 }
@@ -852,37 +993,41 @@ pub(crate) struct CompletedRuleSets {
 }
 
 macro_rules! rule_set_compliance_query {
-    ($binding_filter:literal, $select:expr) => {
+    ($binding_filter:expr, $select:expr) => {
         rule_set_compliance_query!(
             latest_check_per_repository!(),
             $binding_filter,
             $select
         )
     };
-    ($latest_check:expr, $binding_filter:literal, $select:expr) => {
+    ($latest_check:expr, $binding_filter:expr, $select:expr) => {
         rule_set_compliance_query!("", $latest_check, $binding_filter, $select)
     };
-    ($prefix:expr, $latest_check:expr, $binding_filter:literal, $select:expr) => {
+    ($prefix:expr, $latest_check:expr, $binding_filter:expr, $select:expr) => {
         concat!(
             "with ",
             $prefix,
             "latest_check as (",
             $latest_check,
             "), bindings as (
-                 select distinct a.repository, a.id as attestation_id,
+                 select distinct on (a.id, binding->>'source', binding->>'path', binding->>'id', ",
+            version_key!("binding->>'version'"), ") a.repository, a.id as attestation_id,
                         binding->>'source' as source, binding->>'path' as path,
                         binding->>'id' as id, binding->>'version' as version
                  from latest_check a
-                 cross join lateral jsonb_array_elements(a.rule_sets) as binding
+                 cross join lateral jsonb_array_elements(a.rule_sets) with ordinality as b(binding, position)
                  where binding->'execution_points' ? 'check' ",
             $binding_filter,
-            "
+            " order by a.id, binding->>'source', binding->>'path', binding->>'id', ",
+            version_key!("binding->>'version'"), ", position
              ), compliance as (
                  select b.*, coalesce(s.name, b.id) as name, s.version is not null as registered,
                         s.version is not null and failures.members is null as complete,
                         coalesce(failures.members, '[]'::json) as non_passing_members
                  from bindings b
-                 left join rule_set_registrations s using (source, path, id, version)
+                 left join rule_set_registrations s
+                   on (s.source, s.path, s.id) = (b.source, b.path, b.id)
+                  and s.version in (b.version, ", alternate_version!("b.version"), ")
                  cross join lateral (
                      select json_agg(json_build_object(
                          'source', member->>'source', 'path', member->>'path',
@@ -916,18 +1061,28 @@ pub(crate) async fn rule_set_compliance(
     source: &str,
     path: &str,
     id: &str,
+    version: Option<&str>,
     visible: &[String],
 ) -> Result<Vec<RuleSetCompliance>, sqlx::Error> {
     sqlx::query_as(rule_set_compliance_query!(
-        "and (binding->>'source', binding->>'path', binding->>'id') = ($1, $2, $3)
-         and a.repository = any($4)",
-        "select repository, version, registered, complete, non_passing_members
-         from compliance order by repository, version"
+        concat!(
+            "and (binding->>'source', binding->>'path', binding->>'id') = ($1, $2, $3)
+         and a.repository = any($4)
+         and ($5::text is null or binding->>'version' in ($5, ",
+            alternate_version!("$5"),
+            "))"
+        ),
+        concat!(
+            "select repository, version, registered, complete, non_passing_members
+         from compliance order by repository, ",
+            version_key!("version")
+        )
     ))
     .bind(source)
     .bind(path)
     .bind(id)
     .bind(visible)
+    .bind(version)
     .fetch_all(pool)
     .await
 }
@@ -938,11 +1093,15 @@ pub(crate) async fn completed_rule_sets(
 ) -> Result<Vec<CompletedRuleSets>, sqlx::Error> {
     sqlx::query_as(rule_set_compliance_query!(
         "",
-        "select repository, json_agg(json_build_object(
+        concat!(
+            "select repository, json_agg(json_build_object(
              'source', source, 'path', path, 'id', id, 'version', version, 'name', name
-         ) order by source, path, id, version) as sets
+         ) order by source, path, id, ",
+            version_key!("version"),
+            ") as sets
          from compliance where complete and repository = any($1)
          group by repository order by repository"
+        )
     ))
     .bind(visible)
     .fetch_all(pool)
@@ -1000,17 +1159,17 @@ pub(crate) async fn commit_evidence(
 ) -> Result<Option<CommitEvidence>, sqlx::Error> {
     sqlx::query_as(commit_evidence_query!(
         "evidence_keys as (select $1::text as repository, $2::text as commit_sha), ",
-        r#"select id::text as id, overall, sender, auth_method,
+        concat!(r#"select id::text as id, overall, sender, auth_method,
                   to_char(received_at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as received_at,
                   coalesce((
                       select json_agg(json_build_object(
                           'source', source, 'path', path, 'id', id, 'version', version, 'name', name,
                           'registered', registered, 'complete', complete,
                           'non_passing_members', non_passing_members
-                      ) order by source, path, id, version)
+                      ) order by source, path, id, "#, version_key!("version"), r#")
                       from compliance
                   ), '[]'::json) as rule_sets
-           from latest_check"#
+           from latest_check"#)
     ))
     .bind(repository)
     .bind(commit)
@@ -1069,15 +1228,19 @@ pub(crate) async fn release_detail(
 // Both paged reads summarize the same selected attestation (`a`).
 macro_rules! evidence_summary_sql {
     () => {
-        "case when a.id is not null then json_build_object(
+        concat!(
+            "case when a.id is not null then json_build_object(
              'overall', a.overall,
              'completed_rule_sets', coalesce((
                  select json_agg(json_build_object(
                      'source', source, 'path', path, 'id', id, 'version', version, 'name', name
-                 ) order by source, path, id, version)
+                 ) order by source, path, id, ",
+            version_key!("version"),
+            ")
                  from compliance where attestation_id = a.id and complete
              ), '[]'::json)
          ) end as evidence"
+        )
     };
 }
 
@@ -1488,7 +1651,8 @@ pub async fn attestation(
     let attestation = sqlx::query(summary_query!(
         "attestations a where a.id = $1 and a.repository = any($2)",
         linked_commit_column!(),
-        ", a.agent, a.context, (select coalesce(jsonb_agg(
+        concat!(
+            ", a.agent, a.context, (select coalesce(jsonb_agg(
                 case when s.description is null then binding
                      else binding || jsonb_build_object('description', s.description)
                 end order by position
@@ -1496,7 +1660,10 @@ pub async fn attestation(
             from jsonb_array_elements(a.rule_sets) with ordinality as b(binding, position)
             left join rule_set_registrations s
               on s.source = binding->>'source' and s.path = binding->>'path'
-             and s.id = binding->>'id' and s.version = binding->>'version') as rule_sets"
+             and s.id = binding->>'id' and s.version in (binding->>'version', ",
+            alternate_version!("binding->>'version'"),
+            ")) as rule_sets"
+        )
     ))
     .bind(id)
     .bind(visible)
@@ -1519,16 +1686,17 @@ async fn attestation_results(
     pool: &PgPool,
     ids: &[Uuid],
 ) -> Result<HashMap<Uuid, Vec<ResultRow>>, sqlx::Error> {
-    let rows = sqlx::query_as(
+    let rows = sqlx::query_as(concat!(
         "select r.attestation_id, r.rule_id, r.kind, r.status, registration.name, registration.description, \
                 r.rule_digest = registration.digest, \
                 r.rule_source, r.rule_path, r.rule_local_id, r.rule_version \
          from attestation_results r \
          left join rule_registrations registration \
            on registration.source = r.rule_source and registration.path = r.rule_path \
-          and registration.id = r.rule_local_id and registration.version = r.rule_version \
+          and registration.id = r.rule_local_id and registration.version in (r.rule_version, ",
+        alternate_version!("r.rule_version"), ") \
          where r.attestation_id = any($1) order by r.attestation_id, r.position",
-    )
+    ))
     .bind(ids)
     .fetch_all(pool)
     .await?;

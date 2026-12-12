@@ -4,8 +4,10 @@ area: rules
 description: >-
   The ledger must provide a paged read of registered rules that returns each
   source, path and ID once, with the numerically greatest registered version
-  and that version's kind, name, description and owner. The owner is the
-  sender stored for the first registration of that version, as received.
+  and that version's kind, name, description and owner. Compare major, minor
+  and patch numerically, treating A.B as A.B.0 in ordering and lookups. The
+  owner is the sender stored for the first registration of that version, as
+  received.
   Each summary must list the identity, version and display name of every
   Rule Set whose numerically greatest registered version, as visible when
   the ledger reads the page, contains the summarized rule version, including
@@ -27,7 +29,7 @@ rationale: >-
 decisions:
   - DEC-0004
   - why:DEC-0010
-  - why:DEC-0011
+  - why:DEC-0039
   - why:DEC-0012
   - why:DEC-0016
   - why:DEC-0017

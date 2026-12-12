@@ -3,22 +3,24 @@ name: Registered Rule Version History
 area: rules
 description: >-
   The ledger must return every registered version of a rule identified by
-  source, path and ID in ascending numeric version order, with the complete
-  registered content, digest, registering commit, time and owner. The owner
-  is the sender stored for that version's first registration, as received.
+  source, path and ID in ascending numeric major, minor and patch order,
+  treating A.B as A.B.0. Each version carries the complete registered content,
+  digest, registering commit, time and owner. The owner is the sender stored
+  for that version's first registration, as received.
   Each rule version must list the identity, version and display name of every
   registered Rule Set version that contains it, including disabled members.
   The display name falls back to the set ID when absent. If no set version
   matches, the list must be empty.
   The ledger must preserve stored texts, leave registrations unchanged and
-  return not found for an unknown identity.
+  return not found when no version matches. The optional version query
+  parameter matches either spelling of an equivalent version.
 rationale: >-
   The cockpit can display the registered material and provenance for any
   version of a rule.
 decisions:
   - DEC-0004
   - why:DEC-0010
-  - why:DEC-0011
+  - why:DEC-0039
   - why:DEC-0012
   - why:DEC-0014
   - why:DEC-0016

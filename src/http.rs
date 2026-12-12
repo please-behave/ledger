@@ -368,13 +368,13 @@ async fn register(
     let mut outcomes = Vec::with_capacity(digests.len());
     for (rule, digest) in request.rules.iter().zip(digests) {
         let outcome =
-            database::register_rule(&pool, &request.sender, &request.commit, rule, &digest)
+            database::register_rule(&pool, &request.sender, &request.commit, rule, digest)
                 .await
                 .map_err(|error| {
                     tracing::error!(%error, "cannot store the rule registration");
                     StatusCode::INTERNAL_SERVER_ERROR
                 })?;
-        outcomes.push(Outcome { outcome, digest });
+        outcomes.push(outcome);
     }
     Ok(Json(RegistrationReceipt { outcomes }))
 }
@@ -818,13 +818,15 @@ struct RegistryIdentity {
     source: String,
     path: String,
     id: String,
+    version: Option<String>,
 }
 
 impl RegistryIdentity {
     fn parts(&self) -> Result<(&str, &str, &str), StatusCode> {
-        valid_rule_identity(&self.source, &self.path, &self.id)
-            .then_some((self.source.as_str(), self.path.as_str(), self.id.as_str()))
-            .ok_or(StatusCode::BAD_REQUEST)
+        (valid_rule_identity(&self.source, &self.path, &self.id)
+            && self.version.as_deref().is_none_or(valid_version))
+        .then_some((self.source.as_str(), self.path.as_str(), self.id.as_str()))
+        .ok_or(StatusCode::BAD_REQUEST)
     }
 }
 
@@ -895,7 +897,10 @@ async fn rule_detail(
     Query(identity): Query<RegistryIdentity>,
 ) -> Result<Json<Vec<database::RuleVersion>>, StatusCode> {
     let (source, path, id) = identity.parts()?;
-    version_history(database::registered_rule_versions(&pool, source, path, id).await)
+    version_history(
+        database::registered_rule_versions(&pool, source, path, id, identity.version.as_deref())
+            .await,
+    )
 }
 
 async fn rule_set_detail(
@@ -903,7 +908,10 @@ async fn rule_set_detail(
     Query(identity): Query<RegistryIdentity>,
 ) -> Result<Json<Vec<database::RuleSetVersion>>, StatusCode> {
     let (source, path, id) = identity.parts()?;
-    version_history(database::registered_set_versions(&pool, source, path, id).await)
+    version_history(
+        database::registered_set_versions(&pool, source, path, id, identity.version.as_deref())
+            .await,
+    )
 }
 
 async fn rule_set_compliance(
@@ -912,10 +920,17 @@ async fn rule_set_compliance(
     Query(identity): Query<RegistryIdentity>,
 ) -> Result<Json<Vec<database::RuleSetCompliance>>, StatusCode> {
     let (source, path, id) = identity.parts()?;
-    database::rule_set_compliance(&pool, source, path, id, &visible.0)
-        .await
-        .map(Json)
-        .map_err(|error| read_failure(&error))
+    database::rule_set_compliance(
+        &pool,
+        source,
+        path,
+        id,
+        identity.version.as_deref(),
+        &visible.0,
+    )
+    .await
+    .map(Json)
+    .map_err(|error| read_failure(&error))
 }
 
 async fn completed_rule_sets(

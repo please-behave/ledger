@@ -185,10 +185,12 @@ pub(crate) fn valid_version(version: &str) -> bool {
             && (part == "0" || !part.starts_with('0'))
             && part.bytes().all(|byte| byte.is_ascii_digit())
     };
+    let mut parts = version.split('.');
     version.len() <= MAX_RULE_VERSION_CHARS
-        && version
-            .split_once('.')
-            .is_some_and(|(major, minor)| valid_component(major) && valid_component(minor))
+        && parts.next().is_some_and(valid_component)
+        && parts.next().is_some_and(valid_component)
+        && parts.next().is_none_or(valid_component)
+        && parts.next().is_none()
 }
 
 #[derive(Clone, Copy, Deserialize)]

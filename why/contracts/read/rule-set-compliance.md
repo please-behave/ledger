@@ -7,16 +7,20 @@ defines the entries.
 `GET /v1/rule-sets/compliance` takes the required `source`, `path` and `id`
 query parameters. URL-encode them as for [registered rules](rule.md).
 
+An optional `version` query parameter restricts the results to matching
+bindings, treating A.B and A.B.0 as equivalent.
+
 | Status | Meaning |
 | --- | --- |
-| `200` | A JSON array with an entry for each repository and bound version, ordered by repository and version text. An identity with no current bindings returns an empty array. |
-| `400` | An identity field is missing or invalid, or a query parameter is repeated or unknown. |
+| `200` | A JSON array with an entry for each repository and bound version, ordered by repository and numeric major, minor and patch (an omitted patch is zero). An identity with no current bindings returns an empty array. |
+| `400` | An identity field is missing or invalid, a supplied version is invalid, or a query parameter is repeated or unknown. |
 
 The ledger selects the newest attestation containing the `check` execution
 point for each repository by receipt time, then by greater attestation ID
 when receipt times tie. Only bindings whose execution points contain `check`
 in that attestation appear in the response. Repeated bindings of the same
-version count once.
+version count once, treating A.B and A.B.0 as equivalent. The response uses
+the spelling from the first check binding for that version.
 
 A registered bound version is complete when every member that counts has a
 matching `PASS` result and no matching result has another status. The ledger

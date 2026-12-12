@@ -385,7 +385,8 @@ async fn optional_rule_metadata_is_preserved_in_rows_and_the_document() {
     let postgres = postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
-    let versioned = rule_metadata();
+    let mut versioned = rule_metadata();
+    versioned["version"] = json!("2.0.1");
     let unversioned = json!({
         "source": "github.com/owner/another-ruleset",
         "path": "reviews/changes",
@@ -435,7 +436,7 @@ async fn bound_rule_sets_are_stored_with_the_attestation() {
     let address = start_service(pool.clone()).await;
 
     let mut other_version = rule_set_binding();
-    other_version["version"] = json!("1.1");
+    other_version["version"] = json!("1.1.3");
     other_version["execution_points"] = json!(["pre-push"]);
     for rule_sets in [json!([]), json!([rule_set_binding(), other_version])] {
         let mut document = envelope();
@@ -473,6 +474,9 @@ async fn invalid_bound_rule_sets_are_rejected() {
         ("path", json!("../rules")),
         ("id", json!("invalid id")),
         ("version", json!("02.0")),
+        ("version", json!("1")),
+        ("version", json!("1.2.")),
+        ("version", json!("1.2.3.4")),
         ("execution_points", json!([])),
         ("execution_points", json!(vec!["ci"; 65])),
         ("execution_points", json!([""])),
@@ -518,7 +522,9 @@ async fn invalid_rule_metadata_is_rejected_and_leaves_nothing_behind() {
         json!(1.2),
         json!("01.2"),
         json!("1.02"),
-        json!("1.2.3"),
+        json!("1"),
+        json!("1.2."),
+        json!("1.2.3.4"),
         json!("1.2\n"),
         json!(format!("1.{}", "2".repeat(63))),
     ] {

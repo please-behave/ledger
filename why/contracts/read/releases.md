@@ -14,7 +14,8 @@ authentication method and receipt time. The timestamp follows
 The `evidence` field is `null` when no attestation qualifies. Otherwise it
 contains the evidence attestation's `overall` status and the
 `completed_rule_sets` for that attestation, ordered by source, path, ID and
-version text. The sets carry their identity, version and display name.
+numeric major, minor and patch (an omitted patch is zero). The sets carry
+their identity, version and display name.
 Evidence is computed at read time using the [commit evidence](commit-evidence.md)
 selection and completeness rules. Evidence for other commits or repositories
 does not contribute.

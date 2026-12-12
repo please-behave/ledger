@@ -123,14 +123,14 @@ impl RegistrationRequest {
         let digests = request
             .rules
             .iter()
-            .map(Rule::digest)
+            .map(|rule| rule.digest(&rule.version))
             .collect::<Result<_>>()?;
         Ok((request, digests))
     }
 }
 
 impl Rule {
-    fn digest(&self) -> Result<String> {
+    pub(crate) fn digest(&self, version: &str) -> Result<String> {
         ensure!(
             valid_rule_identity(&self.source, &self.path, &self.id) && valid_version(&self.version),
             "invalid rule identity or version"
@@ -160,7 +160,7 @@ impl Rule {
             source: &self.source,
             path: &self.path,
             id: &self.id,
-            version: &self.version,
+            version,
             kind,
             name: self.name.as_deref(),
             description: self.description.as_deref(),

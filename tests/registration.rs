@@ -301,6 +301,13 @@ async fn registry_orders_names_across_pages_even_after_new_registrations() {
     assert_eq!(fresh.last().unwrap()["id"], "second");
     assert_eq!(fresh.last().unwrap()["version"], "2.0");
 
+    let mut alias = rule_cursor(&fresh[0]);
+    alias["version"] = json!(format!("{}.0", fresh[0]["version"].as_str().unwrap()));
+    assert_eq!(
+        rules_page(address, &rules_after(&alias, 2)).await,
+        fresh[1..3]
+    );
+
     let mut old_version = rule_cursor(fresh.last().unwrap());
     old_version["version"] = json!("1.0");
     for cursor in [
@@ -479,7 +486,8 @@ async fn concurrent_repetitions_create_one_registration() {
     let database = postgres().await;
     let address = start_service(migrated_pool(&database).await).await;
     let body = batch("ci", COMMIT, vectors()[0].input.get());
-    let (first, second) = tokio::join!(outcomes(address, body.clone()), outcomes(address, body),);
+    let alias = body.replace(r#""1.0""#, r#""1.0.0""#);
+    let (first, second) = tokio::join!(outcomes(address, body), outcomes(address, alias));
     let mut statuses = [
         first[0]["outcome"].as_str().unwrap(),
         second[0]["outcome"].as_str().unwrap(),
@@ -515,6 +523,9 @@ async fn invalid_batches_leave_the_registry_empty() {
     );
     for (label, invalid_rule) in [
         ("version syntax", check.replace("1.0", "01.0")),
+        ("missing minor", check.replace("1.0", "1")),
+        ("empty patch", check.replace("1.0", "1.2.")),
+        ("extra version part", check.replace("1.0", "1.2.3.4")),
         (
             "version length",
             check.replace("1.0", &format!("1.{}", "2".repeat(63))),
@@ -609,6 +620,112 @@ fn set_batch(sets: &[Value]) -> Value {
 
 async fn set_outcomes(address: SocketAddr, batch: Value) -> Value {
     registration_outcomes(address, RULE_SET_ROUTE, batch.to_string()).await
+}
+
+// @verifies REQ-0026, REQ-0029, REQ-0030, REQ-0034, REQ-0035, REQ-0038, REQ-0039
+#[tokio::test(flavor = "multi_thread")]
+async fn registrations_and_reads_use_numeric_versions_and_preserve_the_first_spelling() {
+    let database = postgres().await;
+    let address = start_service(migrated_pool(&database).await).await;
+    let descending = ["2.0", "1.10.3", "1.10", "1.9.5", "1.2"];
+    let rules = descending.map(|version| {
+        json!({
+            "source": "github.com/example/rules", "path": ".", "id": "format",
+            "version": version, "kind": "check"
+        })
+    });
+    let created = outcomes(
+        address,
+        json!({"sender": "ci", "commit": COMMIT, "rules": rules}).to_string(),
+    )
+    .await;
+    assert!(
+        created
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|receipt| receipt["outcome"] == "created")
+    );
+
+    let mut alias = rules[4].clone();
+    alias["version"] = json!("1.2.0");
+    let mut changed_rule = alias.clone();
+    changed_rule["name"] = json!("Different");
+    let retries = outcomes(
+        address,
+        json!({"sender": "ci", "commit": COMMIT, "rules": [alias, changed_rule]}).to_string(),
+    )
+    .await;
+    assert_eq!(
+        retries[0],
+        json!({"outcome": "unchanged", "digest": created[4]["digest"]})
+    );
+    assert_eq!(retries[1]["outcome"], "conflict");
+
+    let members = json!([
+        {"source": alias["source"], "path": ".", "id": "format", "version": "1.2.0",
+         "digest": created[4]["digest"], "enabled": true},
+        {"source": alias["source"], "path": ".", "id": "format", "version": "1.9.5",
+         "digest": created[3]["digest"], "enabled": false}
+    ]);
+    let sets = descending.map(|version| {
+        let mut set = rule_set(&members);
+        set["version"] = json!(version);
+        set
+    });
+    let created = set_outcomes(address, set_batch(&sets)).await;
+    assert!(
+        created
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|receipt| receipt["outcome"] == "created")
+    );
+    let mut alias_set = sets[4].clone();
+    alias_set["version"] = json!("1.2.0");
+    let mut changed_set = alias_set.clone();
+    changed_set["members"][0]["enabled"] = json!(false);
+    let retries = set_outcomes(address, set_batch(&[alias_set, changed_set])).await;
+    assert_eq!(
+        retries[0],
+        json!({"outcome": "unchanged", "digest": created[4]["digest"]})
+    );
+    assert_eq!(retries[1]["outcome"], "conflict");
+
+    let rule_history = "/v1/rules/detail?source=github.com%2Fexample%2Frules&path=.&id=format";
+    let set_history = "/v1/rule-sets/detail?source=github.com%2Fexample%2Fsets&path=.&id=baseline";
+    let versions = |rows: Vec<Value>| {
+        rows.into_iter()
+            .map(|row| row["version"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let ascending = ["1.2", "1.9.5", "1.10", "1.10.3", "2.0"];
+    for history in [rule_history, set_history] {
+        assert_eq!(versions(rules_page(address, history).await), ascending);
+        assert_eq!(
+            versions(rules_page(address, &format!("{history}&version=1.2.0")).await),
+            ["1.2"]
+        );
+        assert_eq!(
+            read_registry(address, &format!("{history}&version=1.2."))
+                .await
+                .0,
+            400
+        );
+    }
+    let history = rules_page(address, rule_history).await;
+    assert_eq!(
+        versions(history[0]["rule_sets"].as_array().unwrap().clone()),
+        ascending
+    );
+    assert_eq!(
+        versions(rules_page(address, "/v1/rules?include_archived=true").await),
+        ["2.0"]
+    );
+    assert_eq!(
+        versions(rules_page(address, "/v1/rule-sets?include_archived=true").await),
+        ["2.0"]
+    );
 }
 
 // @verifies REQ-0029, REQ-0030
@@ -1063,6 +1180,17 @@ async fn rejects_malformed_rule_set_batches_before_any_writes() {
     bad_host["source"] = json!("github.com:443/example/sets");
     let mut bad_knowledge = valid.clone();
     bad_knowledge["knowledge"] = json!({"purpose": "missing required fields"});
+    for version in ["1", "1.2.3.4", "01.2", "1.2."] {
+        let mut bad_set = valid.clone();
+        bad_set["version"] = json!(version);
+        let mut bad_member = valid.clone();
+        bad_member["members"] = json!([set_member()]);
+        bad_member["members"][0]["version"] = json!(version);
+        for invalid in [bad_set, bad_member] {
+            let body = set_batch(&[valid.clone(), invalid]).to_string();
+            assert_eq!(submit_to(address, RULE_SET_ROUTE, body).await.0, 400);
+        }
+    }
     for invalid in [
         unknown_field,
         long_name,

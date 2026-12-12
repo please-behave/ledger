@@ -8,11 +8,15 @@ version history.
 query parameters. URL-encode them as for [registered rules](rule.md).
 The identity follows the [Rule Set registration contract](../ingest/rule-set-registration.md).
 
+An optional `version` query parameter restricts the array to the matching
+version, treating A.B and A.B.0 as equivalent. The response preserves the
+stored version spelling.
+
 | Status | Meaning |
 | --- | --- |
-| `200` | A JSON array of every registered version, ordered by numeric major and then numeric minor, from smallest to greatest. |
-| `400` | An identity field is missing or invalid, or a query parameter is repeated or unknown. |
-| `404` | No versions are registered for this identity. |
+| `200` | A JSON array of every registered version, ordered by numeric major, minor and patch (an omitted patch is zero), from smallest to greatest. |
+| `400` | An identity field is missing or invalid, a supplied version is invalid, or a query parameter is repeated or unknown. |
+| `404` | No registered version matches the query. |
 
 Each entry contains the identity, version, stored name, description and
 knowledge document, and the full member list in registration order. Each

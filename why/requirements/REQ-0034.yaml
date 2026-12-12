@@ -3,7 +3,8 @@ name: Append-only Rule Set Registrations
 area: rule-sets
 description: >-
   For each Rule Set with valid members, the ledger must keep the first
-  registration for a source, path, ID and version, together with its members,
+  registration for a source, path, ID and version, treating A.B and A.B.0
+  as the same version and preserving the first spelling, together with its members,
   member-list digest, untrusted metadata, and provenance. It must report
   created for a new key, unchanged for an equal digest and conflict for a
   different digest, returning the submitted member-list digest in each case.
@@ -13,3 +14,4 @@ rationale: >-
 decisions:
   - why:DEC-0016
   - why:DEC-0017
+  - why:DEC-0039

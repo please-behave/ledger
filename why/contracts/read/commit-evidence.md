@@ -23,8 +23,9 @@ The method is `null` when the stored envelope did not carry it. Consumers can us
 read the [attestation detail](attestation.md) and its reported rule results.
 
 Only bindings at `check` in the selected attestation appear in `rule_sets`.
-Repeated bindings of the same version count once. The list is ordered by
-source, path, ID and version text. Each set includes its registered display
+Repeated bindings of the same version count once, treating A.B as A.B.0.
+The list is ordered by source, path, ID and numeric major, minor and patch
+(an omitted patch is zero). Each set includes its registered display
 name, falling back to its local ID. Registration, completeness and
 `non_passing_members` follow the [repository compliance contract](rule-set-compliance.md).
 An attestation with no bindings at `check` has an empty `rule_sets` list.

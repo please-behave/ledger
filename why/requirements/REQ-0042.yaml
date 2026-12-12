@@ -5,8 +5,10 @@ description: >-
   The attestation detail read must return the stored Rule Set bindings in their
   reported order, including each binding's source, path, ID, version and
   execution points. It must include bindings for unregistered versions and
-  return an empty array when no bindings are stored.
+  return an empty array when no bindings are stored. The registration lookup
+  treats A.B and A.B.0 as equivalent.
 rationale: >-
   Consumers need the Rule Sets bound in the run to group the reported results.
 decisions:
   - why:DEC-0018
+  - why:DEC-0039

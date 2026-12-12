@@ -9,14 +9,15 @@ decision: >-
   A Rule Set is archived when no repository has a current binding of any of
   its versions, using the bindings of the Rule Set compliance read. Archived
   repositories count like any other. A rule is archived when it was a member
-  of some Rule Set version and its newest version is a member of no version
-  of a Rule Set that is not archived. A rule that never belonged to a Rule
+  of some Rule Set version and its highest numeric version is a member of no
+  version of a Rule Set in use. A rule that never belonged to a Rule
   Set is never archived. The registered rules and Rule Sets reads derive the
   state when they read a page, list only non-archived entries unless asked
   with `include_archived`, and report `archived` on every entry. The
   registered rules read answers a search with the newest registered version of
   each rule that matches, and names the newest version when it differs. It
-  summarizes one row per rule.
+  summarizes one row per rule. Both ranking and membership use A.B and
+  A.B.C as defined by why:DEC-0039, with A.B equivalent to A.B.0.
 rationale: >-
   Deriving the state from bindings and memberships keeps it correct without
   a write path, a new stored fact or a migration, and a rule that left every

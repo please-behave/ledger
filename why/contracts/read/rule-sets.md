@@ -6,7 +6,7 @@ the decoded cursor.
 
 `GET /v1/rule-sets` returns `200` and a JSON array with one summary per Rule Set
 identity (`source`, `path` and `id`). Each summary describes the greatest
-registered `version`, comparing major and then minor numerically. Its `name`
+registered `version`, comparing major, minor and patch numerically, with an omitted patch treated as zero. Its `name`
 is the stored name or the local ID when the name is absent. The ledger omits
 `description` when absent. The `member_count` includes every member of that
 version, including disabled members.

@@ -3,7 +3,10 @@ name: Rule Set Compliance by Repository
 area: rule-sets
 description: >-
   For a Rule Set identity, the ledger must report each repository and version
-  bound at `check` in that repository's newest attestation containing `check`.
+  bound at `check` in that repository's newest attestation containing `check`. The lookup and repeated bindings
+  treat A.B and A.B.0 as equivalent, and the read orders the versions
+  numerically within each repository. An optional version query parameter
+  filters the bindings with the same equivalence.
   Each entry must state whether the bound version is registered and whether it
   is complete under why:DEC-0019 as amended by why:DEC-0035. For a registered
   version, the entry must identify every member that counts at `check` with a
@@ -19,3 +22,4 @@ rationale: >-
 decisions:
   - why:DEC-0019
   - why:DEC-0035
+  - why:DEC-0039

@@ -445,6 +445,100 @@ async fn rule_set_compliance_uses_only_the_newest_check_evidence() {
     );
 }
 
+// @verifies REQ-0028, REQ-0029, REQ-0040, REQ-0041, REQ-0042, REQ-0075
+#[tokio::test(flavor = "multi_thread")]
+async fn version_aliases_resolve_in_evidence_and_compliance_orders_versions_numerically() {
+    let postgres = postgres().await;
+    let address = start_open_service(migrated_pool(&postgres).await).await;
+    let rules = ["1.2.1", "1.2"].map(|version| {
+        json!({
+            "source": "github.com/example/rules", "path": ".", "id": "format",
+            "version": version, "kind": "check"
+        })
+    });
+    let receipts = register_for_compliance(
+        address,
+        "/v1/rule-registrations",
+        json!({
+            "sender": "ci", "commit": COMMIT, "rules": rules
+        }),
+    )
+    .await;
+    let alias = json!({
+        "source": rules[1]["source"], "path": ".", "id": "format", "version": "1.2.0",
+        "digest": receipts[1]["digest"]
+    });
+    let mut member = alias.clone();
+    member["enabled"] = json!(true);
+    let sets = ["2.0", "1.10.3", "1.10", "1.9.5"].map(|version| {
+        json!({
+            "source": SET_SOURCE, "path": ".", "id": "baseline", "version": version,
+            "description": "Registered description", "members": [member]
+        })
+    });
+    register_for_compliance(
+        address,
+        "/v1/rule-set-registrations",
+        json!({
+            "sender": "ci", "commit": COMMIT, "sets": sets
+        }),
+    )
+    .await;
+
+    let repository = "github.com/example/consumer";
+    let bindings = ["2.0", "1.10.3", "1.10.0", "1.10", "1.9.5"]
+        .map(|version| set_binding("baseline", version, &["check"]));
+    let mut report = envelope(repository, &["check"], COMMIT, &["PASS"]);
+    report["attestation"]["results"][0]["rule"] = alias;
+    report["attestation"]["rule_sets"] = json!(bindings);
+    let id = ingest(address, report).await;
+    let (status, detail) = read_json(address, format!("/v1/attestations/{id}")).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        detail["results"][0]["verification"],
+        json!({"status": "verified"})
+    );
+    assert_eq!(detail["rule_sets"][2]["version"], "1.10.0");
+    assert_eq!(
+        detail["rule_sets"][2]["description"],
+        "Registered description"
+    );
+
+    let versions = |rows: &Value| {
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["version"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let expected = ["1.9.5", "1.10.0", "1.10.3", "2.0"];
+    let (status, compliance) = read_json(address, SET_COMPLIANCE.to_owned()).await;
+    assert_eq!(status, 200);
+    assert_eq!(versions(&compliance), expected);
+    assert!(
+        compliance
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["complete"] == true)
+    );
+    let (status, filtered) = read_json(address, format!("{SET_COMPLIANCE}&version=1.10")).await;
+    assert_eq!(status, 200);
+    assert_eq!(filtered, json!([compliance[1]]));
+    let (status, completed) = read_json(address, COMPLETED_SETS.to_owned()).await;
+    assert_eq!(status, 200);
+    assert_eq!(versions(&completed[0]["sets"]), expected);
+    assert_eq!(
+        versions(&commit_evidence(address, repository, COMMIT).await["rule_sets"]),
+        expected
+    );
+
+    let (status, registry) = read_json(address, "/v1/rules?include_archived=true".to_owned()).await;
+    assert_eq!(status, 200);
+    assert_eq!(versions(&registry), ["1.2.1"]);
+    assert_eq!(registry[0]["archived"], true);
+}
+
 // @verifies REQ-0045, REQ-0046: receipt ordering and sender provenance belong to the exact commit.
 #[tokio::test(flavor = "multi_thread")]
 async fn commit_evidence_selects_the_newest_check_for_the_exact_pair() {

@@ -10,7 +10,7 @@ identify the same rule version metadata under why:DEC-0012.
 | `source` | Normalized Git repository identity defined by why:DEC-0010, as a string. |
 | `path` | Repository-relative path of the rule directory, as a string. |
 | `id` | Source-local rule ID, as a string. |
-| `version` | Owner-assigned rule version defined by why:DEC-0011, as a string. |
+| `version` | Owner-assigned rule version defined by why:DEC-0039, as a string. |
 | `kind` | The string `check` or `review`. |
 | `name` | Display name as a string, when specified. |
 | `description` | Rule description as a string, when specified. |

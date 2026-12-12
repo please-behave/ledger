@@ -3,7 +3,8 @@ name: Append-only Rule Registrations
 area: rules
 description: >-
   For each submitted rule with a valid registration, the ledger must create a
-  registration only for a new source, path, ID and version. It must report
+  registration only for a new source, path, ID and version, treating
+  A.B and A.B.0 as the same version and preserving the first spelling. It must report
   unchanged for a matching digest and conflict for a different digest without
   changing the stored registration or preventing other rules from registering.
 rationale: >-
@@ -12,3 +13,4 @@ decisions:
   - DEC-0004
   - why:DEC-0012
   - why:DEC-0013
+  - why:DEC-0039

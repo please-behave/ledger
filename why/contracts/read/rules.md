@@ -5,7 +5,7 @@ Producer: the ledger. Consumer: the cockpit. The compatibility version is in
 
 `GET /v1/rules` returns `200` and a JSON array with one summary per rule
 identity. Each summary describes the greatest registered version, comparing
-the major and then minor components numerically. Its `owner` is that version's
+major, minor and patch numerically, with an omitted patch treated as zero. Its `owner` is that version's
 [first registering sender](rule.md), as stored. The display name is that
 version's stored name, or its local ID if the name is absent. The ledger
 sorts by display name in ascending Unicode code point order after Unicode
@@ -60,7 +60,7 @@ rename a rule. If another registration becomes visible at or before the bound,
 the cursor is invalid and the consumer can start a new scan. The ledger
 returns `400` for an invalid limit, cursor, `include_archived` or `q`, repeated
 parameters or unknown parameters. A cursor must come from a read with the same `q` and name the version the
-read summarizes; a cursor that names an older matching version is invalid.
+read summarizes (A.B and A.B.0 are equivalent); a cursor that names an older matching version is invalid.
 A page shorter than the limit ends the scan.
 
 The read changes nothing. The ledger returns texts as stored. Consumers must
