@@ -338,6 +338,76 @@ async fn rule_set_registry_migration_preserves_rules_and_stores_set_versions() {
 }
 
 #[tokio::test]
+async fn registration_version_migrations_preserve_legacy_reads_and_writes() {
+    const MIGRATIONS: Migrator = sqlx::migrate!();
+    const PRE_EXPANSION_SCHEMA: i64 = 20_261_209_000_000;
+    const VALIDATED_SCHEMA: i64 = 20_261_212_000_001;
+    const DIGEST: &str =
+        "v1:sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    let database = postgres().await;
+    let pool = PgPool::connect(&database.url).await.expect("connect");
+    let insert_versions = |version: &str| {
+        [
+            sqlx::query(
+                "insert into rule_registrations
+                    (source, path, id, version, kind, digest, sender, commit_sha)
+                 values ('github.com/owner/name', '.', 'format', $1, 'check', $2, 'ci', $3)",
+            ),
+            sqlx::query(
+                "insert into rule_set_registrations
+                    (source, path, id, version, members, digest, sender, commit_sha)
+                 values ('github.com/owner/name', '.', 'conventions', $1, '[]', $2, 'ci', $3)",
+            ),
+        ]
+        .map(|query| query.bind(version.to_owned()).bind(DIGEST).bind(COMMIT))
+    };
+
+    MIGRATIONS
+        .run_to(PRE_EXPANSION_SCHEMA, &pool)
+        .await
+        .expect("apply the preceding schema");
+    for insert in insert_versions("1.0") {
+        insert.execute(&pool).await.expect("store a legacy version");
+    }
+
+    MIGRATIONS
+        .run_to(VALIDATED_SCHEMA, &pool)
+        .await
+        .expect("expand and validate the version constraints");
+    let max_version = format!("1.2.{}", "9".repeat(60));
+    for version in ["1.1", "1.1.1", max_version.as_str()] {
+        for insert in insert_versions(version) {
+            insert
+                .execute(&pool)
+                .await
+                .expect("store an allowed version");
+        }
+    }
+    let (rules, sets): (Vec<String>, Vec<String>) = sqlx::query_as(
+        "select array(select version from rule_registrations order by version),
+                array(select version from rule_set_registrations order by version)",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("read the original and new versions");
+    assert_eq!(rules, ["1.0", "1.1", "1.1.1", max_version.as_str()]);
+    assert_eq!(sets, rules);
+
+    let too_long = format!("{max_version}9");
+    for version in ["1", "1.2.3.4", "01.2", "1.2.", "1.2.03", &too_long] {
+        for insert in insert_versions(version) {
+            let invalid = insert
+                .execute(&pool)
+                .await
+                .expect_err("reject invalid version");
+            assert!(matches!(invalid, sqlx::Error::Database(error) if error.is_check_violation()));
+        }
+    }
+}
+
+#[tokio::test]
 async fn rule_set_binding_migration_preserves_attestations_and_legacy_inserts() {
     const MIGRATIONS: Migrator = sqlx::migrate!();
     const PRE_BINDING_SCHEMA: i64 = 20_261_125_000_000;
