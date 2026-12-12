@@ -489,6 +489,91 @@ async fn rule_manifest_migration_preserves_legacy_reads_and_writes() {
 }
 
 #[tokio::test]
+async fn rule_set_definition_migration_preserves_legacy_reads_and_writes() {
+    const MIGRATIONS: Migrator = sqlx::migrate!();
+    const PRE_DEFINITION_SCHEMA: i64 = 20_261_212_000_002;
+    const DEFINITION_SCHEMA: i64 = 20_261_212_000_003;
+    const V1_DIGEST: &str =
+        "v1:sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    const V2_DIGEST: &str =
+        "v2:sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    let database = postgres().await;
+    let pool = PgPool::connect(&database.url).await.expect("connect");
+    let insert_legacy = async |version: &str| {
+        sqlx::query(
+            "insert into rule_set_registrations
+                 (source, path, id, version, name, members, digest, sender, commit_sha)
+             values ('github.com/owner/name', '.', 'conventions', $1, 'Conventions', '[]', $2, 'ci', $3)",
+        )
+        .bind(version)
+        .bind(V1_DIGEST)
+        .bind(COMMIT)
+        .execute(&pool)
+        .await
+        .expect("write a set registration through the legacy columns");
+    };
+
+    MIGRATIONS
+        .run_to(PRE_DEFINITION_SCHEMA, &pool)
+        .await
+        .expect("apply the preceding schema");
+    insert_legacy("1.0").await;
+
+    MIGRATIONS
+        .run_to(DEFINITION_SCHEMA, &pool)
+        .await
+        .expect("add the set definition and allow v2 digests");
+    insert_legacy("1.1").await;
+
+    let legacy: Vec<(String, String, String)> =
+        sqlx::query_as("select version, name, digest from rule_set_registrations order by version")
+            .fetch_all(&pool)
+            .await
+            .expect("read both set registrations through the legacy columns");
+    assert_eq!(
+        legacy,
+        [
+            ("1.0".into(), "Conventions".into(), V1_DIGEST.into()),
+            ("1.1".into(), "Conventions".into(), V1_DIGEST.into()),
+        ]
+    );
+    let missing: i64 =
+        sqlx::query_scalar("select count(*) from rule_set_registrations where definition is null")
+            .fetch_one(&pool)
+            .await
+            .expect("read the new column of legacy set registrations");
+    assert_eq!(missing, 2);
+
+    let definition =
+        serde_json::json!({"version": "2.0", "name": "Conventions", "run_at": ["pre-push"]});
+    let insert_v2 = async |version: &str, digest: &str| {
+        sqlx::query_as::<_, (serde_json::Value, String)>(
+            "insert into rule_set_registrations
+                 (source, path, id, version, members, digest, sender, commit_sha, definition)
+             values ('github.com/owner/name', '.', 'conventions', $1, '[]', $2, 'ci', $3, $4)
+             returning definition, digest",
+        )
+        .bind(version)
+        .bind(digest)
+        .bind(COMMIT)
+        .bind(&definition)
+        .fetch_one(&pool)
+        .await
+    };
+    let stored = insert_v2("2.0", V2_DIGEST)
+        .await
+        .expect("store a set definition and its v2 digest");
+    assert_eq!(stored, (definition.clone(), V2_DIGEST.into()));
+
+    let invalid = insert_v2("2.1", &V2_DIGEST.replacen("v2:", "v3:", 1))
+        .await
+        .expect_err("reject an unknown set digest scheme");
+    assert!(matches!(invalid, sqlx::Error::Database(error) if error.is_check_violation()));
+}
+
+#[tokio::test]
 async fn rule_set_binding_migration_preserves_attestations_and_legacy_inserts() {
     const MIGRATIONS: Migrator = sqlx::migrate!();
     const PRE_BINDING_SCHEMA: i64 = 20_261_125_000_000;
