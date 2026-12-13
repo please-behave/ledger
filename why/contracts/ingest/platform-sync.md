@@ -71,6 +71,24 @@ platforms it preserves their case.
   collectors keep working. The ledger replaces the list of an owner as a
   whole, including an `unknown` one that removes the stored users, and
   ignores a list whose `read_at` is not later than the stored one.
+- An inventory entry may carry `properties`, the repository's custom
+  property values as read from the platform (why:DEC-0045). It maps a
+  property name to a text or a list of texts. Names and texts hold 1 to 75
+  characters, a list up to 200 distinct texts and a mapping up to 100
+  properties. Leave out a property without a value. An empty mapping states
+  that the repository has none. The ledger sorts the texts of a list.
+  An owner-scope sync (`owner/*`) may carry `properties_unknown`, always
+  `true`, when the collector could not read the properties of the scope. It
+  states that the properties of every inventory entry are unknown and no
+  entry may then carry `properties`. A sync of a single repository must not
+  carry it. An entry without `properties` in a sync without
+  `properties_unknown` leaves the stored values unchanged. The ledger keeps
+  per repository the current mapping, the time since which it holds and
+  whether it is known. Unknown values are stored as an empty mapping. The
+  completion time of the sync is the observation time. Values from a sync
+  that did not complete after the time since which the stored mapping holds
+  are ignored. A history row with the observation time is appended only
+  when the mapping or its coverage changed.
 - `heads` lists the first or changed default-branch head observed for
   each repository during the sync. A head must name a repository in
   `inventory` and match its default branch. The commit ID is full-length
@@ -101,8 +119,8 @@ administrators), `committed_at` and
 Send RFC 3339 UTC with a literal `Z` suffix and up to six fractional
 digits. The ledger rejects numeric offsets, including `+00:00`.
 
-Inventory updates, omissions, access, owner administrators, heads and the
-heartbeat commit together.
+Inventory updates, omissions, access, owner administrators, properties,
+heads and the heartbeat commit together.
 
 | Status | Meaning |
 | --- | --- |

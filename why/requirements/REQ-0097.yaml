@@ -1,0 +1,18 @@
+id: REQ-0097
+name: Store Repository Properties with History
+area: platform
+description: >-
+  The ledger must store for each repository the current mapping of its
+  property values, the time since which it holds and whether it is known or
+  unknown, taking the completion time of the platform sync as the observation
+  time. It must append a history row with that time only when the mapping or
+  its coverage changed, store unknown values as an empty mapping, leave the
+  stored values unchanged for an entry that carries none in a sync that
+  does not state them unknown, and ignore values from a sync that did not
+  complete after the time since which the stored mapping holds.
+rationale: >-
+  Policy classes select repositories by property values, so the ledger needs
+  the current values and their changes over time, while an unchanged, stale
+  or failed read cannot add noise to the history or erase what is known.
+decisions:
+  - why:DEC-0045

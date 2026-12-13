@@ -19,9 +19,22 @@
     "completed_at": { "$ref": "#/$defs/timestamp" },
     "inventory": { "type": "array", "items": { "$ref": "#/$defs/inventory-entry" } },
     "heads": { "type": "array", "items": { "$ref": "#/$defs/head-observation" } },
-    "owner_administrators": { "$ref": "#/$defs/owner-administrators" }
+    "owner_administrators": { "$ref": "#/$defs/owner-administrators" },
+    "properties_unknown": { "const": true }
   },
   "$defs": {
+    "property-text": { "type": "string", "minLength": 1, "maxLength": 75 },
+    "repository-properties": {
+      "type": "object",
+      "maxProperties": 100,
+      "propertyNames": { "$ref": "#/$defs/property-text" },
+      "additionalProperties": {
+        "oneOf": [
+          { "$ref": "#/$defs/property-text" },
+          { "type": "array", "maxItems": 200, "uniqueItems": true, "items": { "$ref": "#/$defs/property-text" } }
+        ]
+      }
+    },
     "owner-administrators": {
       "type": "object",
       "additionalProperties": false,
@@ -62,7 +75,8 @@
         "fork": { "type": "boolean" },
         "last_activity_at": { "anyOf": [{ "$ref": "#/$defs/timestamp" }, { "type": "null" }] },
         "access": { "$ref": "#/$defs/access" },
-        "public": { "type": "boolean" }
+        "public": { "type": "boolean" },
+        "properties": { "$ref": "#/$defs/repository-properties" }
       }
     },
     "access": {

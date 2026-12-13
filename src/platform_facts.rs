@@ -1,11 +1,13 @@
 use crate::contract::{Contract, is_valid, parse_schema};
 use anyhow::{Context, Result, anyhow, ensure};
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
+use serde::de::{self, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 use sqlx::PgPool;
 use sqlx::postgres::PgConnection;
 use sqlx::types::Json;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt;
 use std::sync::LazyLock;
 
 static VALIDATOR: Contract = LazyLock::new(|| {
@@ -29,6 +31,15 @@ pub(crate) struct PlatformSync {
     inventory: Vec<InventoryEntry>,
     heads: Vec<HeadObservation>,
     owner_administrators: Option<OwnerAdministrators>,
+    #[serde(default)]
+    properties_unknown: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+enum PropertyValue {
+    Text(String),
+    List(Vec<String>),
 }
 
 #[derive(Deserialize)]
@@ -68,6 +79,8 @@ struct InventoryEntry {
     public: Option<bool>,
     #[serde(skip_serializing)]
     access: Option<Access>,
+    #[serde(default, deserialize_with = "distinct_properties", skip_serializing)]
+    properties: Option<BTreeMap<String, PropertyValue>>,
 }
 
 #[derive(Deserialize)]
@@ -91,6 +104,37 @@ struct AccessUser {
     id: i64,
     permission: String,
     administrator: bool,
+}
+
+fn distinct_properties<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<BTreeMap<String, PropertyValue>>, D::Error> {
+    struct Distinct;
+    impl<'de> Visitor<'de> for Distinct {
+        type Value = BTreeMap<String, PropertyValue>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+            formatter.write_str("a mapping of property names to values")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut entries: A) -> Result<Self::Value, A::Error> {
+            let mut properties = BTreeMap::new();
+            while let Some((name, value)) = entries.next_entry()? {
+                if properties.insert(name, value).is_some() {
+                    return Err(de::Error::custom("duplicate property name"));
+                }
+            }
+            Ok(properties)
+        }
+    }
+    deserializer.deserialize_map(Distinct).map(Some)
+}
+
+#[derive(Serialize)]
+struct PropertyObservation<'a> {
+    name: &'a str,
+    properties: &'a BTreeMap<String, PropertyValue>,
+    coverage: &'static str,
 }
 
 #[derive(Serialize)]
@@ -139,7 +183,27 @@ impl PlatformSync {
             head.commit_sha.make_ascii_lowercase();
         }
 
+        for entry in &mut sync.inventory {
+            for value in entry.properties.iter_mut().flat_map(BTreeMap::values_mut) {
+                if let PropertyValue::List(texts) = value {
+                    texts.sort();
+                }
+            }
+        }
+
         let (_, scoped_name) = sync.scope_parts().context("invalid scope")?;
+        ensure!(
+            !sync.properties_unknown || scoped_name.is_none(),
+            "unknown properties outside an owner scope"
+        );
+        ensure!(
+            !sync.properties_unknown
+                || sync
+                    .inventory
+                    .iter()
+                    .all(|entry| entry.properties.is_none()),
+            "properties reported as unknown"
+        );
         if let Some(administrators) = &sync.owner_administrators {
             ensure!(
                 scoped_name.is_none(),
@@ -233,6 +297,7 @@ impl PlatformSync {
             self.store_access(&mut transaction, owner).await?;
             self.store_owner_administrators(&mut transaction, owner)
                 .await?;
+            self.store_properties(&mut transaction, owner).await?;
             self.store_heads(&mut transaction, owner).await?;
         }
         transaction.commit().await
@@ -438,6 +503,59 @@ impl PlatformSync {
         .bind(&self.host)
         .bind(owner)
         .bind(&administrators.users)
+        .execute(connection)
+        .await?;
+        Ok(())
+    }
+
+    async fn store_properties(
+        &self,
+        connection: &mut PgConnection,
+        owner: &str,
+    ) -> Result<(), sqlx::Error> {
+        let empty = BTreeMap::new();
+        let observations: Vec<PropertyObservation> = self
+            .inventory
+            .iter()
+            .filter_map(|entry| match (&entry.properties, self.properties_unknown) {
+                (Some(properties), _) => Some((entry, properties, "known")),
+                (None, true) => Some((entry, &empty, "unknown")),
+                (None, false) => None,
+            })
+            .map(|(entry, properties, coverage)| PropertyObservation {
+                name: &entry.name,
+                properties,
+                coverage,
+            })
+            .collect();
+        if observations.is_empty() {
+            return Ok(());
+        }
+        // Only a sync completed after the time since which the stored mapping holds replaces it,
+        // and only a changed mapping or coverage is recorded in the history.
+        sqlx::query(
+            "with changed as (
+                 insert into repository_properties as current
+                     (platform, host, owner, name, properties, since, coverage)
+                 select $1, $2, $3, observed.name, observed.properties, $4, observed.coverage
+                 from jsonb_to_recordset($5) as observed(name text, properties jsonb, coverage text)
+                 on conflict (platform, host, owner, name) do update
+                 set properties = excluded.properties,
+                     since = excluded.since,
+                     coverage = excluded.coverage
+                 where current.since < excluded.since
+                   and (current.properties, current.coverage)
+                       is distinct from (excluded.properties, excluded.coverage)
+                 returning name, properties, coverage)
+             insert into repository_property_history
+                 (platform, host, owner, name, properties, coverage, observed_at)
+             select $1, $2, $3, name, properties, coverage, $4 from changed",
+        )
+        .bind(&self.platform)
+        .bind(&self.host)
+        .bind(owner)
+        .bind(self.completed_at)
+        .bind(Json(&observations))
         .execute(connection)
         .await?;
         Ok(())

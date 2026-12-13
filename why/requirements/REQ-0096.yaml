@@ -1,0 +1,18 @@
+id: REQ-0096
+name: Validate Repository Properties in Platform Syncs
+area: platform
+description: >-
+  The ledger must accept an optional mapping of property names to a text or a
+  list of texts for each inventory entry of a platform sync, and an optional
+  statement in a sync of an owner scope (`owner/*`) that the properties of the
+  scope are unknown. It must reject, like any other invalid sync, a name or
+  text that is empty or longer than 75 characters, a list of more than 200 or
+  with duplicate texts, a mapping of more than 100 properties, a value of
+  another type, an unknown statement other than `true`, one in a sync of a
+  single repository, and one combined with a mapping in the same sync.
+rationale: >-
+  Bounds that follow the platform's own limits keep stored mappings small and
+  comparable, and a collector that could not read the properties can say so
+  instead of reporting nothing.
+decisions:
+  - why:DEC-0045
