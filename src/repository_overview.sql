@@ -1,7 +1,7 @@
-with repositories as (
+repositories as (
     select repository, platform, host, owner, name, archived
     from repository_inventory
-    where (not archived or $1) and repository = any($2)
+    where (not archived or $1) and repository in (select repository from visible)
 ), overview as (
     select r.repository, r.platform, r.archived, heartbeat.completed_at,
            to_jsonb(latest_check) as latest_check,
@@ -18,9 +18,9 @@ with repositories as (
                from repository_access as access
                join repository_access_users as person using (platform, host, owner, name)
                where (access.platform, access.host, access.owner, access.name) = (r.platform, r.host, r.owner, r.name)
-                 and person.user_id = $3
+                 and person.user_id = $2
                  and person.administrator
-                 and access.read_at >= now() - make_interval(secs => $4)
+                 and access.read_at >= now() - make_interval(secs => $3)
            ) as viewer_administers,
            exists (
                select 1
@@ -28,8 +28,8 @@ with repositories as (
                join owner_administrator_users as person using (platform, host, owner)
                where (administrators.platform, administrators.host, administrators.owner) = (r.platform, r.host, r.owner)
                  and administrators.coverage = 'known'
-                 and person.user_id = $3
-                 and administrators.read_at >= now() - make_interval(secs => $4)
+                 and person.user_id = $2
+                 and administrators.read_at >= now() - make_interval(secs => $3)
            ) as viewer_administers_owner
     from repositories r
     left join repository_monitoring monitoring on monitoring.repository = r.repository

@@ -3347,7 +3347,7 @@ async fn newest_by_point_plan_uses_the_dedicated_index() {
     sqlx::raw_sql(
         "insert into attestations
              (id, repository, sender, execution_points, context, overall, schema_version, document, received_at)
-         select gen_random_uuid(), 'github.com/o/' || (n % 3), 'ci', array['pre-commit'],
+         select gen_random_uuid(), 'github.com/o/' || (n % 600), 'ci', array['pre-commit'],
                 (n % 3)::text, 'PASS', 1, '{}', now() - make_interval(secs => n)
          from generate_series(1, 60000) n;
          ",
@@ -3365,7 +3365,8 @@ async fn newest_by_point_plan_uses_the_dedicated_index() {
         database::NEWEST_BY_POINT_WINNERS
     )))
     .bind("github.com/o/1")
-    .bind(vec!["github.com/o/1".to_owned()])
+    .bind(1_i64)
+    .bind(3600.0_f64)
     .fetch_all(&pool)
     .await
     .expect("explain");

@@ -3,6 +3,7 @@ mod support {
     pub mod postgres;
 }
 
+use ledger::viewer_access::Visibility;
 use sqlx::PgPool;
 use sqlx::migrate::Migrator;
 use support::migrated::migrated_pool;
@@ -162,8 +163,22 @@ async fn rule_identity_migrations_preserve_existing_rows_and_legacy_inserts() {
         .fetch_one(&pool)
         .await
         .expect("the legacy attestation ID");
+    sqlx::raw_sql(
+        "insert into repository_inventory
+             (platform, host, owner, name, sender, default_branch, archived, fork,
+              first_seen_at, last_seen_at)
+         values ('github', 'github.com', 'owner', 'name', 'test', 'main', false, false, now(), now());
+         insert into repository_access (platform, host, owner, name, coverage, read_at)
+         values ('github', 'github.com', 'owner', 'name', 'all', now());
+         insert into repository_access_users
+             (platform, host, owner, name, user_id, permission, administrator)
+         values ('github', 'github.com', 'owner', 'name', 1, 'pull', false)",
+    )
+    .execute(&pool)
+    .await
+    .expect("list the viewer on the repository");
     let attestation =
-        ledger::database::attestation(&pool, id, &["github.com/owner/name".to_owned()])
+        ledger::database::attestation(&pool, id, Visibility::new(1, chrono::TimeDelta::hours(1)))
             .await
             .expect("read the legacy attestation")
             .expect("the legacy attestation exists");

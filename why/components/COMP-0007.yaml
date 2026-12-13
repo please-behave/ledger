@@ -77,10 +77,12 @@ files:
   - migrations/20261213000006_index_repository_property_history.sql
   - migrations/20261213000007_index_policy_class_values_by_value.sql
   - migrations/20261213000008_index_policy_assignment_classes_by_class.sql
+  - migrations/20261213000009_index_repository_access_users_by_user.sql
 depends_on:
   - COMP-0003
   - COMP-0004
   - COMP-0005
+  - COMP-0006
 requirements:
   - REQ-0001
   - REQ-0002

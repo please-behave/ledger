@@ -7,6 +7,7 @@ use crate::registration::{Outcome, OutcomeKind, Rule};
 use crate::release_fact::ReleaseFact;
 use crate::rule_set_registration::{MemberFailure, RuleSet, SetOutcome};
 use crate::target_registration::{TargetOutcome, TargetOutcomeKind, TargetRequest};
+use crate::viewer_access::{Visibility, visible_repositories_sql};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -787,7 +788,9 @@ const ARCHIVE_STATE: &str = concat!(
     latest_check_per_repository!(),
     r#") a
         cross join lateral jsonb_array_elements(a.rule_sets) as binding
-        where binding->'execution_points' ? 'check' and a.repository = any($9)
+        where binding->'execution_points' ? 'check' and a.repository in ("#,
+    visible_repositories_sql!("$9", "$10"),
+    r#")
     ), set_members as (
         select member.source, member.path, member.id, member.version,
                sets.source as set_source, sets.path as set_path, sets.id as set_id
@@ -835,7 +838,7 @@ pub(crate) async fn registered_rules(
     pool: &PgPool,
     read: &RegistryRead,
     search: Option<&str>,
-    visible: &[String],
+    visible: Visibility,
 ) -> Result<Option<Vec<RegistryEntry<RegisteredRule>>>, sqlx::Error> {
     registry_page(pool, read, search, visible, Registry::Rules).await
 }
@@ -843,7 +846,7 @@ pub(crate) async fn registered_rules(
 pub(crate) async fn registered_sets(
     pool: &PgPool,
     read: &RegistryRead,
-    visible: &[String],
+    visible: Visibility,
 ) -> Result<Option<Vec<RegistryEntry<RuleSetSummary>>>, sqlx::Error> {
     registry_page(pool, read, None, visible, Registry::RuleSets).await
 }
@@ -852,7 +855,7 @@ async fn registry_page<T>(
     pool: &PgPool,
     read: &RegistryRead,
     search: Option<&str>,
-    visible: &[String],
+    visible: Visibility,
     registry: Registry,
 ) -> Result<Option<Vec<RegistryEntry<T>>>, sqlx::Error>
 where
@@ -992,7 +995,8 @@ where
         .bind(read.limit)
         .bind(read.include_archived)
         .bind(search)
-        .bind(visible)
+        .bind(visible.viewer)
+        .bind(visible.max_age_seconds)
         .fetch_all(&mut *transaction)
         .await?;
     transaction.commit().await?;
@@ -1155,12 +1159,14 @@ pub(crate) async fn rule_set_compliance(
     path: &str,
     id: &str,
     version: Option<&str>,
-    visible: &[String],
+    visible: Visibility,
 ) -> Result<Vec<RuleSetCompliance>, sqlx::Error> {
     sqlx::query_as(rule_set_compliance_query!(
         concat!(
             "and (binding->>'source', binding->>'path', binding->>'id') = ($1, $2, $3)
-         and a.repository = any($4)
+         and a.repository in (",
+            visible_repositories_sql!("$4", "$6"),
+            ")
          and ($5::text is null or binding->>'version' in ($5, ",
             alternate_version!("$5"),
             "))"
@@ -1174,15 +1180,16 @@ pub(crate) async fn rule_set_compliance(
     .bind(source)
     .bind(path)
     .bind(id)
-    .bind(visible)
+    .bind(visible.viewer)
     .bind(version)
+    .bind(visible.max_age_seconds)
     .fetch_all(pool)
     .await
 }
 
 pub(crate) async fn completed_rule_sets(
     pool: &PgPool,
-    visible: &[String],
+    visible: Visibility,
 ) -> Result<Vec<CompletedRuleSets>, sqlx::Error> {
     sqlx::query_as(rule_set_compliance_query!(
         "",
@@ -1192,11 +1199,14 @@ pub(crate) async fn completed_rule_sets(
          ) order by source, path, id, ",
             version_key!("version"),
             ") as sets
-         from compliance where complete and repository = any($1)
+         from compliance where complete and repository in (",
+            visible_repositories_sql!("$1", "$2"),
+            ")
          group by repository order by repository"
         )
     ))
-    .bind(visible)
+    .bind(visible.viewer)
+    .bind(visible.max_age_seconds)
     .fetch_all(pool)
     .await
 }
@@ -1299,16 +1309,19 @@ pub(crate) async fn release_detail(
     pool: &PgPool,
     repository: &str,
     version: &str,
-    visible: &[String],
+    visible: Visibility,
 ) -> Result<Option<ReleaseDetail>, sqlx::Error> {
-    let release: Option<Release> = sqlx::query_as(
+    let release: Option<Release> = sqlx::query_as(concat!(
         r#"select repository, version, commit_sha as commit, sender, auth_method,
                   to_char(received_at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as received_at
-           from release_facts where repository = $1 and version = $2 and repository = any($3)"#,
-    )
+           from release_facts where repository = $1 and version = $2 and repository in ("#,
+        visible_repositories_sql!("$3", "$4"),
+        r#")"#
+    ))
     .bind(repository)
     .bind(version)
-    .bind(visible)
+    .bind(visible.viewer)
+    .bind(visible.max_age_seconds)
     .fetch_optional(pool)
     .await?;
     let Some(release) = release else {
@@ -1338,7 +1351,7 @@ macro_rules! evidence_summary_sql {
 }
 
 macro_rules! release_page_query {
-    ($candidates:literal) => {
+    ($candidates:expr) => {
         commit_evidence_query!(
             concat!(
                 "candidates as (", $candidates, "),
@@ -1395,16 +1408,19 @@ pub(crate) async fn release_page(
     before: Option<(&str, &str)>,
     limit: i64,
     filters: &ReleaseFilters,
-    visible: &[String],
+    visible: Visibility,
 ) -> Result<Option<Vec<ReleaseSummary>>, sqlx::Error> {
     if let Some((repository, version)) = before {
-        let exists: bool = sqlx::query_scalar(
+        let exists: bool = sqlx::query_scalar(concat!(
             "select exists(select from release_facts
-             where repository = $1 and version = $2 and repository = any($3))",
-        )
+             where repository = $1 and version = $2 and repository in (",
+            visible_repositories_sql!("$3", "$4"),
+            "))"
+        ))
         .bind(repository)
         .bind(version)
-        .bind(visible)
+        .bind(visible.viewer)
+        .bind(visible.max_age_seconds)
         .fetch_one(pool)
         .await?;
         if !exists {
@@ -1413,16 +1429,20 @@ pub(crate) async fn release_page(
     }
     let query = match list {
         ReleaseList::History => {
-            release_page_query!(
+            release_page_query!(concat!(
                 "select * from release_facts
-             where repository = ($1::text[])[1] and repository = any($8)"
-            )
+             where repository = ($1::text[])[1] and repository in (",
+                visible_repositories_sql!("$8", "$9"),
+                ")"
+            ))
         }
-        ReleaseList::Latest => release_page_query!(
+        ReleaseList::Latest => release_page_query!(concat!(
             "select distinct on (repository) * from release_facts
-             where (cardinality($1::text[]) = 0 or repository = any($1)) and repository = any($8)
+             where (cardinality($1::text[]) = 0 or repository = any($1)) and repository in (",
+            visible_repositories_sql!("$8", "$9"),
+            ")
              order by repository, received_at desc, version desc"
-        ),
+        )),
     };
     let page = sqlx::query_as(query)
         .bind(&filters.repositories)
@@ -1432,7 +1452,8 @@ pub(crate) async fn release_page(
         .bind(&filters.senders)
         .bind(&filters.evidence)
         .bind((!filters.search_terms.is_empty()).then_some(Json(&filters.search_terms)))
-        .bind(visible);
+        .bind(visible.viewer)
+        .bind(visible.max_age_seconds);
     if filters.evidence.is_empty() {
         return page.fetch_all(pool).await.map(Some);
     }
@@ -1467,16 +1488,19 @@ pub(crate) async fn deployment_page(
     repository: Option<&str>,
     before: Option<i64>,
     limit: i64,
-    visible: &[String],
+    visible: Visibility,
 ) -> Result<Option<Vec<DeploymentSummary>>, sqlx::Error> {
     if let Some(id) = before {
-        let exists: bool = sqlx::query_scalar(
+        let exists: bool = sqlx::query_scalar(concat!(
             "select exists(select from deployment_events
-             where id = $1 and ($2::text is null or repository = $2) and repository = any($3))",
-        )
+             where id = $1 and ($2::text is null or repository = $2) and repository in (",
+            visible_repositories_sql!("$3", "$4"),
+            "))"
+        ))
         .bind(id)
         .bind(repository)
-        .bind(visible)
+        .bind(visible.viewer)
+        .bind(visible.max_age_seconds)
         .fetch_one(pool)
         .await?;
         if !exists {
@@ -1486,10 +1510,12 @@ pub(crate) async fn deployment_page(
 
     // Select current events before the cursor, and resolve only the requested page.
     sqlx::query_as(commit_evidence_query!(
-        "current_events as (
+        concat!("current_events as (
              select distinct on (sender, target_name, repository) *
              from deployment_events
-             where ($1::text is null or repository = $1) and repository = any($4)
+             where ($1::text is null or repository = $1) and repository in (",
+             visible_repositories_sql!("$4", "$5"),
+             ")
              order by sender, target_name, repository, received_at desc, id desc
          ), page as (
              select * from current_events
@@ -1504,7 +1530,7 @@ pub(crate) async fn deployment_page(
              from page p left join release_facts r using (repository, version)
          ), evidence_keys as (
              select distinct repository, commit_sha from resolved where commit_sha is not null
-         ), ",
+         ), "),
         concat!(
             r#"select d.id::text as id, json_build_object('owner', d.sender, 'name', d.target_name) as target,
                       d.repository, d.version, d.reported_commit, d.commit_sha as commit,
@@ -1522,7 +1548,8 @@ pub(crate) async fn deployment_page(
     .bind(repository)
     .bind(before)
     .bind(limit)
-    .bind(visible)
+    .bind(visible.viewer)
+    .bind(visible.max_age_seconds)
     .fetch_all(pool)
     .await
     .map(Some)
@@ -1636,28 +1663,37 @@ macro_rules! linked_commit_column {
 
 pub async fn latest_attestations(
     pool: &PgPool,
-    visible: &[String],
+    visible: Visibility,
 ) -> Result<Vec<Summary>, sqlx::Error> {
     sqlx::query_as(summary_query!(
-        "(select distinct on (repository, execution_points, context) * from attestations \
-          where commit_sha is not null and repository = any($1) \
-          order by repository, execution_points, context nulls first, received_at desc, id desc) a \
-         order by a.repository, a.execution_points, a.context nulls first",
+        concat!(
+            "(select distinct on (repository, execution_points, context) * from attestations \
+              where commit_sha is not null and repository in (",
+            visible_repositories_sql!("$1", "$2"),
+            ") \
+              order by repository, execution_points, context nulls first, received_at desc, id desc) a \
+             order by a.repository, a.execution_points, a.context nulls first"
+        ),
         ", a.context"
     ))
-    .bind(visible)
+    .bind(visible.viewer)
+    .bind(visible.max_age_seconds)
     .fetch_all(pool)
     .await
 }
 
 macro_rules! newest_by_point_winners {
     () => {
-        "select distinct on (a.context, p.point) a.id, p.point \
+        concat!(
+            "select distinct on (a.context, p.point) a.id, p.point \
          from attestations a \
          cross join lateral unnest(case when cardinality(a.execution_points) = 0 \
              then array[null::text] else a.execution_points end) as p(point) \
-         where a.repository = $1 and a.repository = any($2) \
+         where a.repository = $1 and $1 in (",
+            visible_repositories_sql!("$2", "$3"),
+            ") \
          order by a.context nulls first, p.point nulls first, a.received_at desc, a.id desc"
+        )
     };
 }
 
@@ -1668,7 +1704,7 @@ pub const NEWEST_BY_POINT_WINNERS: &str = newest_by_point_winners!();
 pub async fn newest_per_execution_point(
     pool: &PgPool,
     repository: &str,
-    visible: &[String],
+    visible: Visibility,
 ) -> Result<Vec<Summary>, sqlx::Error> {
     sqlx::query_as(summary_query!(
         concat!(
@@ -1680,7 +1716,8 @@ pub async fn newest_per_execution_point(
         ", a.agent, a.context, a.execution_point"
     ))
     .bind(repository)
-    .bind(visible)
+    .bind(visible.viewer)
+    .bind(visible.max_age_seconds)
     .fetch_all(pool)
     .await
 }
@@ -1700,11 +1737,14 @@ pub(crate) async fn attestation_history(
     limit: i64,
     repository: Option<&str>,
     filters: &HistoryFilters,
-    visible: &[String],
+    visible: Visibility,
 ) -> Result<Vec<Summary>, sqlx::Error> {
     sqlx::query_as(summary_query!(
-        "(select * from attestations where ($1::uuid is null or id < $1) \
-          and ($3::text is null or repository = $3) and repository = any($9) \
+        concat!(
+            "(select * from attestations where ($1::uuid is null or id < $1) \
+          and ($3::text is null or repository = $3) and repository in (",
+            visible_repositories_sql!("$9", "$10"),
+            ") \
           and (cardinality($4::text[]) = 0 or sender = any($4)) \
           and (cardinality($5::text[]) = 0 or overall = any($5)) \
           and (cardinality($6::text[]) = 0 or execution_points && $6) \
@@ -1718,7 +1758,8 @@ pub(crate) async fn attestation_history(
               ) \
           )) \
           order by id desc limit $2) a \
-         order by a.id desc",
+         order by a.id desc"
+        ),
         ", a.agent, a.context",
         linked_commit_column!()
     ))
@@ -1730,7 +1771,8 @@ pub(crate) async fn attestation_history(
     .bind(&filters.execution_points)
     .bind((!filters.search_terms.is_empty()).then_some(Json(&filters.search_terms)))
     .bind(&filters.contexts)
-    .bind(visible)
+    .bind(visible.viewer)
+    .bind(visible.max_age_seconds)
     .fetch_all(pool)
     .await
 }
@@ -1777,10 +1819,14 @@ pub(crate) async fn commit_attestations(
 pub async fn attestation(
     pool: &PgPool,
     id: Uuid,
-    visible: &[String],
+    visible: Visibility,
 ) -> Result<Option<StoredAttestation>, sqlx::Error> {
     let attestation = sqlx::query(summary_query!(
-        "attestations a where a.id = $1 and a.repository = any($2)",
+        concat!(
+            "attestations a where a.id = $1 and a.repository in (",
+            visible_repositories_sql!("$2", "$3"),
+            ")"
+        ),
         linked_commit_column!(),
         concat!(
             ", a.agent, a.context, (select coalesce(jsonb_agg(
@@ -1797,7 +1843,8 @@ pub async fn attestation(
         )
     ))
     .bind(id)
-    .bind(visible)
+    .bind(visible.viewer)
+    .bind(visible.max_age_seconds)
     .fetch_optional(pool)
     .await?;
     let Some(attestation) = attestation else {

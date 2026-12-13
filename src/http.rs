@@ -14,7 +14,7 @@ use crate::repository_monitoring::{MonitoringAction, MonitoringOutcome, Monitori
 use crate::repository_overview::{self, RepositoryOverview};
 use crate::rule_set_registration::{RuleSetRequest, SetOutcome};
 use crate::target_registration::{TargetOutcome, TargetRequest};
-use crate::viewer_access;
+use crate::viewer_access::{self, Visibility};
 use axum::body::Bytes;
 use axum::extract::{
     DefaultBodyLimit, FromRequestParts, MatchedPath, Path, Query, RawQuery, Request, State,
@@ -161,29 +161,23 @@ async fn require_viewer(mut request: Request, next: Next) -> Result<Response, St
     Ok(next.run(request).await)
 }
 
-/// The repositories the viewer of the request may read.
-struct Visible(Vec<String>);
-
-impl Visible {
-    fn contains(&self, repository: &str) -> bool {
-        self.0.iter().any(|visible| visible == repository)
-    }
-}
+/// The viewer of the request, whose reads are limited to the repositories they may see.
+struct Visible(Visibility);
 
 impl FromRequestParts<PgPool> for Visible {
     type Rejection = StatusCode;
 
-    async fn from_request_parts(parts: &mut Parts, pool: &PgPool) -> Result<Self, Self::Rejection> {
+    fn from_request_parts(
+        parts: &mut Parts,
+        _pool: &PgPool,
+    ) -> impl Future<Output = Result<Self, Self::Rejection>> {
         let (Some(Viewer(viewer)), Some(config)) = (
             parts.extensions.get::<Viewer>().copied(),
             parts.extensions.get::<ViewerConfig>(),
         ) else {
-            return Err(StatusCode::INTERNAL_SERVER_ERROR);
+            return std::future::ready(Err(StatusCode::INTERNAL_SERVER_ERROR));
         };
-        viewer_access::visible_repositories(pool, viewer, config.access_max_age)
-            .await
-            .map(Self)
-            .map_err(|error| read_failure(&error))
+        std::future::ready(Ok(Self(Visibility::new(viewer, config.access_max_age))))
     }
 }
 
@@ -474,7 +468,12 @@ async fn policy_registrations(
     source: PolicySource,
     visible: Visible,
 ) -> Result<Json<Value>, StatusCode> {
-    let registrations = if visible.contains(&source.source) {
+    let registrations = if visible
+        .0
+        .includes(&pool, &source.source)
+        .await
+        .map_err(|error| read_failure(&error))?
+    {
         database::policy_registrations(&pool, &source)
             .await
             .map_err(|error| read_failure(&error))?
@@ -594,7 +593,7 @@ async fn latest(
     State(pool): State<PgPool>,
     visible: Visible,
 ) -> Result<Json<Vec<database::Summary>>, StatusCode> {
-    database::latest_attestations(&pool, &visible.0)
+    database::latest_attestations(&pool, visible.0)
         .await
         .map(Json)
         .map_err(|error| read_failure(&error))
@@ -606,7 +605,7 @@ async fn newest_by_point(
     RawQuery(query): RawQuery,
 ) -> Result<Json<Vec<database::Summary>>, StatusCode> {
     let repository = repository_parameter(query.as_deref()).ok_or(StatusCode::BAD_REQUEST)?;
-    database::newest_per_execution_point(&pool, &repository, &visible.0)
+    database::newest_per_execution_point(&pool, &repository, visible.0)
         .await
         .map(Json)
         .map_err(|error| read_failure(&error))
@@ -713,7 +712,7 @@ async fn history(
         page.limit,
         page.repository.as_deref(),
         &page.filters,
-        &visible.0,
+        visible.0,
     )
     .await
     .map(Json)
@@ -726,7 +725,7 @@ async fn read(
     Path(id): Path<String>,
 ) -> Result<Json<database::StoredAttestation>, StatusCode> {
     let id: Uuid = id.parse().map_err(|_| StatusCode::BAD_REQUEST)?;
-    match database::attestation(&pool, id, &visible.0).await {
+    match database::attestation(&pool, id, visible.0).await {
         Ok(Some(attestation)) => Ok(Json(attestation)),
         Ok(None) => Err(StatusCode::NOT_FOUND),
         Err(error) => Err(read_failure(&error)),
@@ -742,22 +741,13 @@ struct OverviewQuery {
 async fn repository_overview(
     State(pool): State<PgPool>,
     Extension(config): Extension<OverviewConfig>,
-    Extension(viewer_config): Extension<ViewerConfig>,
-    Extension(Viewer(viewer)): Extension<Viewer>,
     visible: Visible,
     Query(query): Query<OverviewQuery>,
 ) -> Result<Json<RepositoryOverview>, StatusCode> {
-    repository_overview::read(
-        &pool,
-        &config,
-        query.include_archived,
-        &visible.0,
-        viewer,
-        viewer_config.access_max_age,
-    )
-    .await
-    .map(Json)
-    .map_err(|error| read_failure(&error))
+    repository_overview::read(&pool, &config, query.include_archived, visible.0)
+        .await
+        .map(Json)
+        .map_err(|error| read_failure(&error))
 }
 
 async fn viewer_access(
@@ -789,7 +779,12 @@ async fn commit_detail(
     {
         return Err(StatusCode::BAD_REQUEST);
     }
-    if !visible.contains(&query.repository) {
+    if !visible
+        .0
+        .includes(&pool, &query.repository)
+        .await
+        .map_err(|error| read_failure(&error))?
+    {
         return Ok(Json(Vec::new()));
     }
     database::commit_attestations(&pool, &query.repository, &query.commit)
@@ -806,7 +801,12 @@ async fn commit_evidence(
     if query.repository.contains('\0') || !valid_commit(&query.commit) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let evidence = if visible.contains(&query.repository) {
+    let evidence = if visible
+        .0
+        .includes(&pool, &query.repository)
+        .await
+        .map_err(|error| read_failure(&error))?
+    {
         database::commit_evidence(&pool, &query.repository, &query.commit)
             .await
             .map_err(|error| read_failure(&error))?
@@ -933,7 +933,7 @@ async fn release_list(
         return Err(StatusCode::BAD_REQUEST);
     }
     let result =
-        database::release_page(pool, list, before, page.limit, &page.filters, &visible.0).await;
+        database::release_page(pool, list, before, page.limit, &page.filters, visible.0).await;
     if let Err(sqlx::Error::Database(error)) = &result
         && !page.filters.evidence.is_empty()
         && error.code().as_deref() == Some("57014")
@@ -949,7 +949,7 @@ async fn release_detail(
     Query(key): Query<ReleaseKey>,
 ) -> Result<Json<database::ReleaseDetail>, StatusCode> {
     let (repository, version) = key.parts()?;
-    database::release_detail(&pool, repository, version, &visible.0)
+    database::release_detail(&pool, repository, version, visible.0)
         .await
         .map_err(|error| read_failure(&error))?
         .map(Json)
@@ -977,7 +977,7 @@ async fn deployments(
     }
     let limit = page_limit(page.limit)?;
     paged_response(
-        database::deployment_page(&pool, repository, page.before, limit, &visible.0).await,
+        database::deployment_page(&pool, repository, page.before, limit, visible.0).await,
     )
 }
 
@@ -1074,7 +1074,7 @@ async fn rules(
         include_archived: page.include_archived,
     }
     .parameters()?;
-    paged_response(database::registered_rules(&pool, &read, page.q.as_deref(), &visible.0).await)
+    paged_response(database::registered_rules(&pool, &read, page.q.as_deref(), visible.0).await)
 }
 
 async fn rule_sets(
@@ -1082,7 +1082,7 @@ async fn rule_sets(
     visible: Visible,
     Query(page): Query<RegistryPage>,
 ) -> Result<Json<Vec<database::RegistryEntry<database::RuleSetSummary>>>, StatusCode> {
-    paged_response(database::registered_sets(&pool, &page.parameters()?, &visible.0).await)
+    paged_response(database::registered_sets(&pool, &page.parameters()?, visible.0).await)
 }
 
 fn paged_response<T>(
@@ -1127,7 +1127,7 @@ async fn rule_set_compliance(
         path,
         id,
         identity.version.as_deref(),
-        &visible.0,
+        visible.0,
     )
     .await
     .map(Json)
@@ -1138,7 +1138,7 @@ async fn completed_rule_sets(
     State(pool): State<PgPool>,
     visible: Visible,
 ) -> Result<Json<Vec<database::CompletedRuleSets>>, StatusCode> {
-    database::completed_rule_sets(&pool, &visible.0)
+    database::completed_rule_sets(&pool, visible.0)
         .await
         .map(Json)
         .map_err(|error| read_failure(&error))

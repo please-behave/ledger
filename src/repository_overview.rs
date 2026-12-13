@@ -1,5 +1,6 @@
 use crate::config::OverviewConfig;
-use chrono::{DateTime, TimeDelta, Utc};
+use crate::viewer_access::{Visibility, visible_repositories_sql};
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgPool, types::Json};
 
@@ -194,17 +195,19 @@ pub(crate) async fn read(
     pool: &PgPool,
     config: &OverviewConfig,
     include_archived: bool,
-    visible: &[String],
-    viewer: i64,
-    access_max_age: TimeDelta,
+    visible: Visibility,
 ) -> Result<RepositoryOverview, sqlx::Error> {
-    let rows: Vec<OverviewRow> = sqlx::query_as(include_str!("repository_overview.sql"))
-        .bind(include_archived)
-        .bind(visible)
-        .bind(viewer)
-        .bind(access_max_age.as_seconds_f64())
-        .fetch_all(pool)
-        .await?;
+    let rows: Vec<OverviewRow> = sqlx::query_as(concat!(
+        "with visible as (",
+        visible_repositories_sql!("$2", "$3"),
+        "), ",
+        include_str!("repository_overview.sql")
+    ))
+    .bind(include_archived)
+    .bind(visible.viewer)
+    .bind(visible.max_age_seconds)
+    .fetch_all(pool)
+    .await?;
     // The statement returns its metadata even when there are no repositories.
     let snapshot = rows.first().ok_or(sqlx::Error::RowNotFound)?;
     Ok(RepositoryOverview {

@@ -26,40 +26,69 @@ pub(crate) async fn may_sign_in(
 
 /// The repositories a viewer may read: those whose fresh stored access lists the viewer, and
 /// public ones of an owner for whose other repositories the viewer is listed. A repository that is
-/// not marked public is never visible through its owner.
-pub(crate) async fn visible_repositories(
-    pool: &PgPool,
-    viewer: i64,
-    max_age: TimeDelta,
-) -> Result<Vec<String>, sqlx::Error> {
-    sqlx::query_scalar(
-        "with listed as (
-             select person.platform, person.host, person.owner, person.name
-             from repository_access_users as person
-             join repository_access as access using (platform, host, owner, name)
-             where person.user_id = $1
-               and access.read_at >= now() - make_interval(secs => $2)
-         )
-         select inventory.repository
-         from repository_inventory as inventory
-         where exists (
-                   select 1 from listed
-                   where (listed.platform, listed.host, listed.owner, listed.name)
-                       = (inventory.platform, inventory.host, inventory.owner, inventory.name)
-               )
-            or (coalesce(inventory.public, false)
-                and exists (
-                    select 1
-                    from listed
-                    join repository_inventory as related
-                      using (platform, host, owner, name)
-                    where (listed.platform, listed.host, listed.owner)
-                        = (inventory.platform, inventory.host, inventory.owner)
-                      and related.gone_at is null
-                ))",
-    )
-    .bind(viewer)
-    .bind(max_age.as_seconds_f64())
-    .fetch_all(pool)
-    .await
+/// not marked public is never visible through its owner. The two sets are united instead of
+/// or-ed, so that the planner can cost each of them.
+macro_rules! visible_repositories_sql {
+    ($viewer:literal, $max_age:literal) => {
+        concat!(
+            "with listed as (
+                 select person.platform, person.host, person.owner, person.name
+                 from repository_access_users as person
+                 join repository_access as access using (platform, host, owner, name)
+                 where person.user_id = ",
+            $viewer,
+            "
+                   and access.read_at >= now() - make_interval(secs => ",
+            $max_age,
+            "))
+             select inventory.repository
+             from repository_inventory as inventory
+             join listed using (platform, host, owner, name)
+             union
+             select inventory.repository
+             from (select distinct listed.platform, listed.host, listed.owner
+                   from listed
+                   join repository_inventory as related using (platform, host, owner, name)
+                   where related.gone_at is null) as owners
+             join repository_inventory as inventory using (platform, host, owner)
+             where coalesce(inventory.public, false)"
+        )
+    };
+}
+pub(crate) use visible_repositories_sql;
+
+/// The viewer whose reads are limited to the repositories they may see, and how old stored access
+/// may be. A read adds `visible_repositories_sql!` to its statement and binds both values.
+#[derive(Clone, Copy)]
+pub struct Visibility {
+    pub(crate) viewer: i64,
+    pub(crate) max_age_seconds: f64,
+}
+
+impl Visibility {
+    #[must_use]
+    pub fn new(viewer: i64, max_age: TimeDelta) -> Self {
+        Self {
+            viewer,
+            max_age_seconds: max_age.as_seconds_f64(),
+        }
+    }
+
+    /// Whether the viewer may read one repository.
+    pub(crate) async fn includes(
+        self,
+        pool: &PgPool,
+        repository: &str,
+    ) -> Result<bool, sqlx::Error> {
+        sqlx::query_scalar(concat!(
+            "select $3 in (",
+            visible_repositories_sql!("$1", "$2"),
+            ")"
+        ))
+        .bind(self.viewer)
+        .bind(self.max_age_seconds)
+        .bind(repository)
+        .fetch_one(pool)
+        .await
+    }
 }
