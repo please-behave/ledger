@@ -1005,6 +1005,131 @@ async fn platform_fact_migration_preserves_attestations_and_keys_facts() {
     }
 }
 
+// @verifies REQ-0001: migrate expands the previous release's schema without touching its data.
+#[tokio::test]
+async fn policy_normalization_migrations_preserve_registrations_and_store_properties() {
+    const MIGRATIONS: Migrator = sqlx::migrate!();
+    const PRE_NORMALIZED_POLICIES_SCHEMA: i64 = 20_261_213_000_003;
+
+    let database = postgres().await;
+    let pool = ledger::database::connect(&database.url)
+        .await
+        .expect("connect");
+    MIGRATIONS
+        .run_to(PRE_NORMALIZED_POLICIES_SCHEMA, &pool)
+        .await
+        .expect("apply the preceding schema");
+    sqlx::query(
+        "insert into policy_registrations
+             (source, path, ref, version, commit_sha, document, digest, sender)
+         values ('github.com/acme/policies', '.', 'refs/heads/main', '1.0', repeat('a', 40),
+                 '{}', 'digest', 'github.com/acme/policies')",
+    )
+    .execute(&pool)
+    .await
+    .expect("register a policy before the expansion");
+
+    ledger::database::migrate(&pool)
+        .await
+        .expect("add repository properties and normalized policies");
+
+    let registrations: i64 = sqlx::query_scalar("select count(*) from policy_registrations")
+        .fetch_one(&pool)
+        .await
+        .expect("read the registrations");
+    assert_eq!(registrations, 1);
+
+    sqlx::raw_sql(
+        "insert into repository_properties
+             (platform, host, owner, name, properties, since, coverage)
+         values ('github', 'github.com', 'acme', 'app', '{\"team\":[\"core\"]}',
+                 '2026-12-13T10:00:00Z', 'known');
+         insert into repository_property_history
+             (platform, host, owner, name, properties, coverage, observed_at)
+         values ('github', 'github.com', 'acme', 'app', '{}', 'unknown', '2026-12-13T09:00:00Z'),
+                ('github', 'github.com', 'acme', 'app', '{\"team\":[\"core\"]}', 'known',
+                 '2026-12-13T10:00:00Z');
+         insert into policy_classes (source, path, ref, version_key, class_id, type, attribute_name)
+         select source, path, ref, version_key, class_id, type, attribute_name
+         from policy_registrations,
+              (values ('all', 'all', null), ('core', 'attribute', 'team'),
+                      ('listed', 'repositories', null)) as c (class_id, type, attribute_name);
+         insert into policy_class_values (source, path, ref, version_key, class_id, value)
+         select source, path, ref, version_key, class_id, value
+         from policy_registrations,
+              (values ('core', 'core'), ('listed', 'acme/app')) as v (class_id, value);
+         insert into policy_assignments
+             (source, path, ref, version_key, position, rule_set_source, rule_set_path, rule_set_id)
+         select source, path, ref, version_key, 0, 'github.com/acme/rules', 'sets', 'baseline'
+         from policy_registrations;
+         insert into policy_assignment_classes (source, path, ref, version_key, position, class_id)
+         select source, path, ref, version_key, 0, class_id
+         from policy_registrations, (values ('all'), ('core')) as c (class_id);
+         insert into policy_assignment_stages
+             (source, path, ref, version_key, position, stage_date, minimum_version)
+         select source, path, ref, version_key, 0, stage_date::date, minimum_version
+         from policy_registrations,
+              (values ('2026-12-01', '1.2'), ('2027-01-01', '1.10.1')) as s (stage_date, minimum_version);",
+    )
+    .execute(&pool)
+    .await
+    .expect("write the new tables with plain SQL");
+
+    let history: Vec<(String, String)> = sqlx::query_as(
+        "select coverage, properties::text from repository_property_history
+         where platform = 'github' and host = 'github.com' and owner = 'acme' and name = 'app'
+         order by observed_at desc, id desc",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("read the history newest first");
+    assert_eq!(
+        history,
+        [
+            ("known".into(), "{\"team\": [\"core\"]}".into()),
+            ("unknown".into(), "{}".into()),
+        ]
+    );
+
+    let current: (String, String) = sqlx::query_as(
+        "select coverage, properties->'team'->>0 from repository_properties
+         where platform = 'github' and host = 'github.com' and owner = 'acme' and name = 'app'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("read the current properties");
+    assert_eq!(current, ("known".into(), "core".into()));
+
+    let stages: Vec<String> = sqlx::query_scalar(
+        "select minimum_version from policy_assignment_stages order by minimum_version_key desc",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("read the stages by numeric version");
+    assert_eq!(stages, ["1.10.1", "1.2"]);
+
+    let classes: Vec<String> = sqlx::query_scalar(
+        "select class_id from policy_assignment_classes where position = 0 order by class_id",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("read the assignment's classes");
+    assert_eq!(classes, ["all", "core"]);
+
+    let indexes: Vec<String> = sqlx::query_scalar(
+        "select indexrelid::regclass::text from pg_index
+         where indisvalid and indexrelid in (
+             'repository_property_history_repository_time_idx'::regclass,
+             'policy_class_values_value_idx'::regclass,
+             'policy_assignment_classes_class_idx'::regclass)
+         order by 1",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("read the evaluation indexes");
+    assert_eq!(indexes.len(), 3);
+}
+
 #[tokio::test]
 async fn valid_rows_are_accepted() {
     let database = postgres().await;

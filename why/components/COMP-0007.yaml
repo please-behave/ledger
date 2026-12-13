@@ -18,6 +18,8 @@ scope:
   - >-
     Defines the tables for owner administrator snapshots, policy registrations and policy binding events.
   - >-
+    Defines the tables for the current and historical property values of repositories and for the normalized classes, assignments and stages of policy registrations.
+  - >-
     Appends policy registrations and reads their version history by source.
   - >-
     Appends owner-authorized policy binding changes and reads the active bindings and event history for a visible owner.
@@ -69,6 +71,11 @@ files:
   - migrations/20261213000001_index_owner_administrators_by_user.sql
   - migrations/20261213000002_index_policy_registrations_by_source_and_version.sql
   - migrations/20261213000003_index_policy_binding_events_by_owner_and_time.sql
+  - migrations/20261213000004_create_repository_properties.sql
+  - migrations/20261213000005_create_normalized_policies.sql
+  - migrations/20261213000006_index_repository_property_history.sql
+  - migrations/20261213000007_index_policy_class_values_by_value.sql
+  - migrations/20261213000008_index_policy_assignment_classes_by_class.sql
 depends_on:
   - COMP-0003
   - COMP-0004
