@@ -19,4 +19,4 @@ ignore = [
 # A crash is a technical failure reported as exit code 2, never a FAIL verdict, so the entry point catches every exception.
 ".github/scripts/*.py" = ["BLE001"]
 # The same holds for the local test rule's entry point.
-".please/checks/python-tests/run.py" = ["BLE001"]
+".please/rules/checks/python-tests/run.py" = ["BLE001"]
