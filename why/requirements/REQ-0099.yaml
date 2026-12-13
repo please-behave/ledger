@@ -1,0 +1,13 @@
+id: REQ-0099
+name: Backfill Normalized Policy Rows
+area: policies
+description: >-
+  The `migrate` subcommand must, after it applied the migrations, write the
+  rows of REQ-0098 for every stored policy registration that has none, in
+  batches of one transaction each. Running it again, also on a database where
+  all registrations have rows, must change nothing.
+rationale: >-
+  Registrations stored before their rows were written have to take part in
+  evaluation, and an interrupted or repeated run must be safe.
+decisions:
+  - why:DEC-0044

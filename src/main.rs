@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use ledger::{config, database, http};
+use ledger::{config, database, http, policy_normalization};
 use tokio::net::TcpListener;
 
 #[derive(Parser)]
@@ -12,7 +12,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Apply the embedded database migrations and exit
+    /// Apply the embedded database migrations, normalize stored policy registrations and exit
     Migrate,
 }
 
@@ -47,6 +47,10 @@ async fn migrate() -> Result<()> {
         );
     }
     tracing::info!("the migrations are applied");
+    let normalized = policy_normalization::backfill(&pool).await?;
+    if normalized > 0 {
+        tracing::info!(normalized, "the stored policy registrations are normalized");
+    }
     Ok(())
 }
 

@@ -1,6 +1,7 @@
 use crate::attestation::Envelope;
 use crate::commit_link::CommitLink;
 use crate::deployment_fact::{DeploymentFact, DeploymentOutcome};
+use crate::policy_normalization;
 use crate::policy_registration::{Policy, PolicySource, version_parts};
 use crate::registration::{Outcome, OutcomeKind, Rule};
 use crate::release_fact::ReleaseFact;
@@ -540,6 +541,7 @@ pub(crate) async fn register_policy(
     policy: &Policy,
     digest: String,
 ) -> Result<Outcome, sqlx::Error> {
+    let mut transaction = pool.begin().await?;
     let inserted = sqlx::query(
         "insert into policy_registrations
          (source, path, ref, version, commit_sha, document, digest, sender)
@@ -554,9 +556,18 @@ pub(crate) async fn register_policy(
     .bind(Json(&policy.document))
     .bind(&digest)
     .bind(sender)
-    .execute(pool)
+    .execute(&mut *transaction)
     .await?;
     let outcome = if inserted.rows_affected() == 1 {
+        policy_normalization::store(
+            &mut transaction,
+            &policy.source,
+            &policy.path,
+            branch_ref,
+            &policy.version,
+            &policy.document,
+        )
+        .await?;
         OutcomeKind::Created
     } else {
         // A fresh snapshot can see the concurrent insert that won the unique index.
@@ -568,7 +579,7 @@ pub(crate) async fn register_policy(
         .bind(&policy.path)
         .bind(branch_ref)
         .bind(version_parts(&policy.version).as_slice())
-        .fetch_one(pool)
+        .fetch_one(&mut *transaction)
         .await?;
         if stored_digest == digest {
             OutcomeKind::Unchanged
@@ -576,6 +587,7 @@ pub(crate) async fn register_policy(
             OutcomeKind::Conflict
         }
     };
+    transaction.commit().await?;
     Ok(Outcome { outcome, digest })
 }
 

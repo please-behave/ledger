@@ -99,6 +99,7 @@ contracts:
       - REQ-0089
       - REQ-0090
       - REQ-0091
+      - REQ-0098
   - id: CON-0032
     name: Policy Document
     document: policy-document.md

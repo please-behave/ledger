@@ -104,39 +104,45 @@ pub(crate) struct PolicyDocument {
     body: PolicyBody,
 }
 
+impl PolicyDocument {
+    pub(crate) fn body(&self) -> &PolicyBody {
+        &self.body
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize)]
-struct PolicyBody {
+pub(crate) struct PolicyBody {
     version: String,
-    classes: BTreeMap<String, Class>,
-    assignments: Vec<Assignment>,
+    pub(crate) classes: BTreeMap<String, Class>,
+    pub(crate) assignments: Vec<Assignment>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-enum Class {
+pub(crate) enum Class {
     All,
     Attribute { name: String, values: Vec<String> },
     Repositories { repositories: Vec<String> },
 }
 
 #[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-struct Assignment {
-    rule_set: RuleSetIdentity,
-    classes: Vec<String>,
-    stages: Vec<Stage>,
+pub(crate) struct Assignment {
+    pub(crate) rule_set: RuleSetIdentity,
+    pub(crate) classes: Vec<String>,
+    pub(crate) stages: Vec<Stage>,
 }
 
 #[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-struct RuleSetIdentity {
-    source: String,
-    path: String,
-    id: String,
+pub(crate) struct RuleSetIdentity {
+    pub(crate) source: String,
+    pub(crate) path: String,
+    pub(crate) id: String,
 }
 
 #[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-struct Stage {
-    date: String,
-    minimum_version: String,
+pub(crate) struct Stage {
+    pub(crate) date: String,
+    pub(crate) minimum_version: String,
 }
 
 impl PolicyRequest {

@@ -20,7 +20,7 @@ scope:
   - >-
     Defines the tables for the current and historical property values of repositories and for the normalized classes, assignments and stages of policy registrations.
   - >-
-    Appends policy registrations and reads their version history by source.
+    Appends policy registrations with their normalized classes, assignments and stages in one transaction, backfills the rows of earlier registrations and reads their version history by source.
   - >-
     Appends owner-authorized policy binding changes and reads the active bindings and event history for a visible owner.
   - >-
@@ -42,6 +42,7 @@ must_not:
 files:
   - src/database.rs
   - src/policy_bindings.rs
+  - src/policy_normalization.rs
   - migrations/20261121000000_create_attestations.sql
   - migrations/20261122000000_add_rule_identity.sql
   - migrations/20261122000001_index_rule_identity_version.sql
@@ -143,3 +144,5 @@ requirements:
   - REQ-0093
   - REQ-0094
   - REQ-0095
+  - REQ-0098
+  - REQ-0099

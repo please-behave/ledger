@@ -19,8 +19,10 @@ computed digest. `created` appends the first registration for the key.
 `unchanged` means the first registration has the same digest. `conflict`
 means its digest differs. The first entry keeps its declared envelope version,
 commit, sender, document and registration time, including on concurrent or
-repeated delivery. Invalid batches return HTTP 400, or 413 for a body above the
-byte limit.
+repeated delivery. The ledger stores the classes, assignments and stages of a
+created registration as rows in the same transaction, so that policies can be
+evaluated without parsing the document. Invalid batches return HTTP 400, or 413
+for a body above the byte limit.
 
 The operator can override these defaults with positive whole numbers. The
 body limit still applies.
