@@ -162,7 +162,7 @@ impl RuleSetRequest {
     }
 }
 
-fn valid_source(source: &str) -> bool {
+pub(crate) fn valid_source(source: &str) -> bool {
     source.split_once('/').is_some_and(|(host, _)| {
         host.parse::<Authority>()
             .is_ok_and(|authority| authority.host() == host)

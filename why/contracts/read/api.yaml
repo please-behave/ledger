@@ -209,3 +209,12 @@ contracts:
       - REQ-0078
       - REQ-0080
       - REQ-0085
+  - id: CON-0034
+    name: Policy Registration History
+    document: policy-registrations.md
+    schema: policy-registrations.schema.json
+    requirements:
+      - REQ-0063
+      - REQ-0078
+      - REQ-0080
+      - REQ-0092

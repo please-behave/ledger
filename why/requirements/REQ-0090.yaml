@@ -1,0 +1,16 @@
+id: REQ-0090
+name: Validate Bounded Policy Registrations
+area: policies
+description: >-
+  Before storing anything in a batch, the ledger must validate the registration
+  envelope and each policy document, including the authenticated sender, branch
+  ref, matching versions, selector fields and declared assignment classes.
+  Stages in each assignment must have unique UTC calendar dates and
+  nondecreasing minimum versions in date order. The operator must be able to
+  set positive limits for policies per batch, classes, assignments and total
+  stages per document, and repositories per explicit list.
+rationale: >-
+  A rejected document must leave no partial policy facts. Bounds give the
+  operator control over the resources spent handling a batch.
+decisions:
+  - why:DEC-0044

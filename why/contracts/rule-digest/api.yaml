@@ -7,3 +7,8 @@ contracts:
     document: digest.md
     requirements:
       - REQ-0023
+  - id: CON-0033
+    name: Canonical Policy Digest
+    document: policy-digest.md
+    requirements:
+      - REQ-0091

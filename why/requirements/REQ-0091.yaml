@@ -1,0 +1,13 @@
+id: REQ-0091
+name: Compute Canonical Policy Digests
+area: policies
+description: >-
+  The ledger must compute the scheme 2 digest over the parsed policy document
+  without its header, canonically ordering unordered collections and treating
+  A.B and A.B.0 as the same document version. The contract must publish vectors
+  for clients to compute and compare their own digests.
+rationale: >-
+  A client can confirm that the ledger registered the intended policy, and
+  reordering equivalent declarations does not turn a retry into a conflict.
+decisions:
+  - why:DEC-0044

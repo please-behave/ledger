@@ -1,0 +1,15 @@
+id: REQ-0089
+name: Append Policy Registrations
+area: policies
+description: >-
+  The ledger must store the first registration for each source repository,
+  directory, verified branch ref and numeric policy version. It must keep the
+  declared version, parsed document, commit, sender, digest and registration
+  time. For each policy in request order it must return the submitted digest
+  and created for a new key, unchanged for a matching digest, or conflict for
+  a different digest. A.B and A.B.0 must address the same registration.
+rationale: >-
+  Retries and concurrent sends must preserve the first registration, so the
+  policy in force at a given time can be reconstructed.
+decisions:
+  - why:DEC-0044

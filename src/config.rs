@@ -113,6 +113,51 @@ impl ViewerConfig {
     }
 }
 
+#[derive(Clone)]
+pub struct PolicyLimits {
+    pub(crate) policies: usize,
+    pub(crate) classes: usize,
+    pub(crate) assignments: usize,
+    pub(crate) stages: usize,
+    pub(crate) repositories: usize,
+}
+
+impl Default for PolicyLimits {
+    fn default() -> Self {
+        Self {
+            policies: 100,
+            classes: 100,
+            assignments: 100,
+            stages: 256,
+            repositories: 256,
+        }
+    }
+}
+
+impl PolicyLimits {
+    pub fn from_env() -> Result<Self> {
+        let defaults = Self::default();
+        Ok(Self {
+            policies: policy_limit("LEDGER_POLICY_MAX_POLICIES", defaults.policies)?,
+            classes: policy_limit("LEDGER_POLICY_MAX_CLASSES", defaults.classes)?,
+            assignments: policy_limit("LEDGER_POLICY_MAX_ASSIGNMENTS", defaults.assignments)?,
+            stages: policy_limit("LEDGER_POLICY_MAX_STAGES", defaults.stages)?,
+            repositories: policy_limit("LEDGER_POLICY_MAX_REPOSITORIES", defaults.repositories)?,
+        })
+    }
+}
+
+fn policy_limit(name: &str, default: usize) -> Result<usize> {
+    let Some(value) = optional_env(name)? else {
+        return Ok(default);
+    };
+    value
+        .trim()
+        .parse::<std::num::NonZeroUsize>()
+        .map(std::num::NonZeroUsize::get)
+        .with_context(|| format!("{name} must be a positive whole number"))
+}
+
 fn optional_env(name: &str) -> Result<Option<String>> {
     match std::env::var(name) {
         Ok(value) => Ok(Some(value)),

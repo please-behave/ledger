@@ -1,0 +1,450 @@
+mod support {
+    pub mod http_get_as;
+    pub mod http_post;
+    pub mod http_response;
+    pub mod migrated;
+    pub mod platform_sync;
+    pub mod postgres;
+}
+
+use ledger::{database, http};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use std::net::SocketAddr;
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
+use support::http_get_as::get_as;
+use support::http_post::post;
+use support::migrated::migrated_pool;
+use support::platform_sync::{access, inventory_entry, post_sync, sync_now, user};
+use support::postgres::postgres;
+use tokio::net::TcpListener;
+
+const ROUTE: &str = "/v1/policy-registrations";
+const SOURCE: &str = "github.com/example/governance";
+const REF: &str = "refs/heads/main";
+const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+#[derive(Deserialize)]
+struct Vector {
+    input: Value,
+    digest: String,
+}
+
+fn vectors() -> Vec<Vector> {
+    serde_json::from_str(include_str!(
+        "../why/contracts/rule-digest/policy-vectors.json"
+    ))
+    .expect("policy digest vectors")
+}
+
+fn empty_document(version: &str) -> Value {
+    json!({
+        "kind": "please-behave/policy", "format": 2, "version": version,
+        "classes": {}, "assignments": []
+    })
+}
+
+fn entry(document: Value) -> Value {
+    let mut entry = json!({
+        "source": SOURCE, "path": ".", "commit": COMMIT,
+        "version": document["version"]
+    });
+    entry["document"] = document;
+    entry
+}
+
+fn batch(policies: Vec<Value>) -> Value {
+    let mut batch = json!({ "sender": SOURCE, "ref": REF });
+    batch["policies"] = Value::Array(policies);
+    batch
+}
+
+async fn start(pool: PgPool) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let address = listener.local_addr().expect("address");
+    tokio::spawn(http::run(listener, pool));
+    address
+}
+
+async fn submit_raw(address: SocketAddr, body: String) -> (u16, String) {
+    tokio::task::spawn_blocking(move || post(address, ROUTE, &body))
+        .await
+        .expect("request finishes")
+}
+
+async fn submit(address: SocketAddr, body: Value) -> (u16, String) {
+    submit_raw(address, body.to_string()).await
+}
+
+async fn outcomes(address: SocketAddr, body: Value) -> Vec<Value> {
+    let (status, response) = submit(address, body).await;
+    assert_eq!(status, 200, "{response}");
+    serde_json::from_str::<Value>(&response).expect("registration receipt")["outcomes"]
+        .as_array()
+        .expect("outcomes")
+        .clone()
+}
+
+async fn history(
+    address: SocketAddr,
+    route: String,
+    viewer: Option<&'static str>,
+) -> (u16, String) {
+    tokio::task::spawn_blocking(move || {
+        let header = [("x-viewer-id", viewer.unwrap_or_default())];
+        get_as(
+            address,
+            &route,
+            if viewer.is_some() { &header } else { &[] },
+        )
+    })
+    .await
+    .expect("read finishes")
+}
+
+fn source_query(path: &str, branch_ref: &str) -> String {
+    let query = form_urlencoded::Serializer::new(String::new())
+        .append_pair("source", SOURCE)
+        .append_pair("path", path)
+        .append_pair("ref", branch_ref)
+        .finish();
+    format!("{ROUTE}?{query}")
+}
+
+// @verifies REQ-0089: the first registration wins, including equivalent versions.
+// @verifies REQ-0091: reordering leaves the digest unchanged and changed content conflicts.
+#[tokio::test]
+async fn registers_the_digest_vectors_in_request_order() {
+    let postgres = postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start(pool.clone()).await;
+    let vectors = vectors();
+    let mut entries: Vec<_> = vectors
+        .iter()
+        .map(|vector| entry(vector.input.clone()))
+        .collect();
+    entries[1]["commit"] = json!("a".repeat(64));
+    let actual = outcomes(address, batch(entries)).await;
+    let expected: Vec<_> = ["created", "unchanged", "conflict", "created"]
+        .into_iter()
+        .zip(&vectors)
+        .map(|(outcome, vector)| json!({ "outcome": outcome, "digest": vector.digest }))
+        .collect();
+    assert_eq!(actual, expected);
+
+    let (sender, commit, document, digest): (String, String, Value, String) = sqlx::query_as(
+        "select sender, commit_sha, document, digest from policy_registrations where version = $1",
+    )
+    .bind("2.7")
+    .fetch_one(&pool)
+    .await
+    .expect("the first payload remains");
+    assert_eq!(sender, SOURCE);
+    assert_eq!(commit, COMMIT);
+    assert_eq!(document, vectors[0].input);
+    assert_eq!(digest, vectors[0].digest);
+}
+
+// @verifies REQ-0089: the numeric version key has one winner under concurrent retry.
+#[tokio::test]
+async fn concurrent_equivalent_registrations_have_one_winner() {
+    let postgres = postgres().await;
+    let address = start(migrated_pool(&postgres).await).await;
+    let first = batch(vec![entry(empty_document("1.2"))]);
+    let second = batch(vec![entry(empty_document("1.2.0"))]);
+    let (one, two) = tokio::join!(outcomes(address, first), outcomes(address, second));
+    assert_eq!(one[0]["digest"], two[0]["digest"]);
+    let mut kinds = [one[0]["outcome"].clone(), two[0]["outcome"].clone()];
+    kinds.sort_by(|left, right| left.as_str().cmp(&right.as_str()));
+    assert_eq!(kinds, [json!("created"), json!("unchanged")]);
+}
+
+// @verifies REQ-0092: history scopes to the exact source and sorts by numeric version.
+// @verifies REQ-0078: the read requires an authenticated viewer ID.
+// @verifies REQ-0080: a hidden repository's history matches an unknown source.
+#[tokio::test]
+async fn reads_the_highest_version_and_history_for_visible_sources() {
+    let postgres = postgres().await;
+    let address = start(migrated_pool(&postgres).await).await;
+    let now = sync_now();
+    post_sync(
+        address,
+        "example/*",
+        now,
+        &[inventory_entry(
+            "governance",
+            false,
+            &access("all", now, &[user(1, "pull", false)]),
+        )],
+        &[],
+    )
+    .await;
+
+    let versions = ["10.2.1", "9.99", "10.1", "123456789012345678901.0"];
+    let mut policies: Vec<_> = versions
+        .iter()
+        .map(|version| entry(empty_document(version)))
+        .collect();
+    let mut other_path = entry(empty_document("999.0"));
+    other_path["path"] = json!("policies/platform");
+    policies.push(other_path);
+    let receipts = outcomes(address, batch(policies)).await;
+    let mut other_branch = batch(vec![entry(empty_document("999.0"))]);
+    other_branch["ref"] = json!("refs/heads/release/v1");
+    outcomes(address, other_branch).await;
+
+    let route = source_query(".", REF);
+    let (status, body) = history(address, route.clone(), Some("1")).await;
+    assert_eq!(status, 200, "{body}");
+    let result: Value = serde_json::from_str(&body).expect("policy history");
+    assert_eq!(result["highest_version"], versions[3]);
+    let rows = result["registrations"].as_array().expect("registrations");
+    assert_eq!(rows.len(), versions.len());
+    for (row, index) in rows.iter().zip([3, 0, 2, 1]) {
+        assert_eq!(row["version"], versions[index]);
+        assert_eq!(row["commit"], COMMIT);
+        assert_eq!(row["digest"], receipts[index]["digest"]);
+        let date = row["registered_at"].as_str().expect("registered_at");
+        assert!(date.ends_with('Z'));
+        assert!(chrono::DateTime::parse_from_rfc3339(date).is_ok());
+    }
+
+    let hidden = history(address, route.clone(), Some("2")).await;
+    let unknown = history(address, source_query("unknown", REF), Some("1")).await;
+    assert_eq!(hidden, unknown);
+    assert_eq!(hidden.0, 200);
+    assert_eq!(
+        serde_json::from_str::<Value>(&hidden.1).expect("empty history"),
+        json!({ "highest_version": null, "registrations": [] })
+    );
+    assert_eq!(history(address, route, None).await.0, 400);
+    assert_eq!(
+        history(address, source_query(".", "main"), Some("1"))
+            .await
+            .0,
+        400
+    );
+}
+
+// @verifies REQ-0090: malformed envelopes and invalid documents leave no partial writes.
+#[tokio::test]
+async fn rejects_invalid_policy_batches_before_storage() {
+    let pool = database::connect_lazily("postgres://unused@127.0.0.1:1/unused").expect("lazy pool");
+    let address = start(pool).await;
+    let sample = vectors().remove(0).input;
+    let item = entry(sample);
+    for (pointer, value) in invalid_fields() {
+        let mut invalid = batch(vec![item.clone(), item.clone()]);
+        *invalid.pointer_mut(pointer).expect(pointer) = value;
+        let result = submit(address, invalid).await;
+        assert_eq!(result.0, 400, "{pointer}: {result:?}");
+    }
+
+    let valid = batch(vec![item]).to_string();
+    let duplicate = valid.replacen("\"format\":2", "\"format\":2,\"format\":2", 1);
+    assert_ne!(valid, duplicate);
+    assert_eq!(submit_raw(address, duplicate).await.0, 400);
+    assert_eq!(
+        submit_raw(address, " ".repeat(2 * 1024 * 1024 + 1)).await.0,
+        413
+    );
+}
+
+fn invalid_fields() -> Vec<(&'static str, Value)> {
+    vec![
+        ("/sender", json!("github.com/example/other")),
+        ("/ref", json!("refs/tags/main")),
+        ("/ref", json!("refs/heads/main.lock")),
+        ("/ref", json!("refs/heads/a..b")),
+        ("/ref", json!("refs/heads//main")),
+        ("/ref", json!(format!("refs/heads/{}", "a".repeat(245)))),
+        (
+            "/policies/1/source",
+            json!("github.com:443/example/governance"),
+        ),
+        ("/policies/1/path", json!("../policy")),
+        ("/policies/1/commit", json!("12345678")),
+        ("/policies/1/version", json!("02.7")),
+        ("/policies/1/version", json!("2.8")),
+        (
+            "/policies/1/version",
+            json!(format!("1.{}", "1".repeat(63))),
+        ),
+        ("/policies/1/document/kind", json!("please-behave/rule-set")),
+        ("/policies/1/document/format", json!(1)),
+        ("/policies/1/document/format", json!(2.0)),
+        ("/policies/1/document/version", json!("2")),
+        ("/policies/1/document/classes", json!([])),
+        (
+            "/policies/1/document/classes/everyone",
+            json!({"type": "all", "values": ["x"]}),
+        ),
+        ("/policies/1/document/classes/production/values", json!([])),
+        (
+            "/policies/1/document/classes/production/values",
+            json!(["x", "x"]),
+        ),
+        (
+            "/policies/1/document/classes/selected/repositories",
+            json!([]),
+        ),
+        (
+            "/policies/1/document/classes/selected/repositories/0",
+            json!("github.com:443/example/a"),
+        ),
+        (
+            "/policies/1/document/assignments/0/rule_set/id",
+            json!("invalid/id"),
+        ),
+        ("/policies/1/document/assignments/0/classes", json!([])),
+        (
+            "/policies/1/document/assignments/0/classes",
+            json!(["selected", "selected"]),
+        ),
+        (
+            "/policies/1/document/assignments/0/classes/0",
+            json!("missing"),
+        ),
+        ("/policies/1/document/assignments/0/stages", json!([])),
+        (
+            "/policies/1/document/assignments/0/stages/0/date",
+            json!("2026-03-01"),
+        ),
+        (
+            "/policies/1/document/assignments/0/stages/0/date",
+            json!("2027-02-29"),
+        ),
+        (
+            "/policies/1/document/assignments/0/stages/0/date",
+            json!("2027-01-01T00:00:00Z"),
+        ),
+        (
+            "/policies/1/document/assignments/0/stages/0/minimum_version",
+            json!("1.8"),
+        ),
+        (
+            "/policies/1/document/assignments/0/stages/0/minimum_version",
+            json!("1"),
+        ),
+        (
+            "/policies/1/document/assignments/0/stages/0",
+            json!({"date":"2027-01-01"}),
+        ),
+    ]
+}
+
+// @verifies REQ-0090: every default bound rejects an oversized collection.
+#[tokio::test]
+async fn enforces_default_policy_limits() {
+    let pool = database::connect_lazily("postgres://unused@127.0.0.1:1/unused").expect("lazy pool");
+    let address = start(pool).await;
+    let document = vectors().remove(0).input;
+    let template = entry(document.clone());
+    assert_eq!(submit(address, batch(vec![template; 101])).await.0, 400);
+
+    let mut classes = document.clone();
+    for number in 0..98 {
+        classes["classes"][format!("class-{number}")] = json!({ "type": "all" });
+    }
+    let mut assignments = document.clone();
+    assignments["assignments"] = json!(vec![document["assignments"][1].clone(); 101]);
+    let mut stages = document.clone();
+    let distinct_stages: Vec<_> = (2500..2630)
+        .map(|year| json!({"date": format!("{year}-01-01"), "minimum_version": "1.0"}))
+        .collect();
+    stages["assignments"][0]["stages"] = json!(distinct_stages);
+    stages["assignments"][1]["stages"] = stages["assignments"][0]["stages"].clone();
+    let mut repositories = document;
+    repositories["classes"]["selected"]["repositories"] = json!(
+        (0..257)
+            .map(|number| format!("github.com/example/repo-{number}"))
+            .collect::<Vec<_>>()
+    );
+    for rejected in [classes, assignments, stages, repositories] {
+        assert_eq!(submit(address, batch(vec![entry(rejected)])).await.0, 400);
+    }
+}
+
+struct RunningLedger(Child);
+
+impl Drop for RunningLedger {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+// @verifies REQ-0090: environment settings replace the defaults in the running service.
+#[tokio::test]
+async fn uses_operator_policy_limit_overrides() {
+    let postgres = postgres().await;
+    migrated_pool(&postgres).await;
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("reserve port");
+    let address = listener.local_addr().expect("address");
+    drop(listener);
+    let mut ledger = RunningLedger(
+        Command::new(env!("CARGO_BIN_EXE_ledger"))
+            .env("LEDGER_DATABASE_URL", &postgres.url)
+            .env("LEDGER_LISTEN_ADDRESS", address.to_string())
+            .env("LEDGER_POLICY_MAX_POLICIES", "1")
+            .env("LEDGER_POLICY_MAX_CLASSES", "1")
+            .env("LEDGER_POLICY_MAX_ASSIGNMENTS", "1")
+            .env("LEDGER_POLICY_MAX_STAGES", "1")
+            .env("LEDGER_POLICY_MAX_REPOSITORIES", "1")
+            .stdout(Stdio::null())
+            .spawn()
+            .expect("start ledger with operator settings"),
+    );
+    for _ in 0..100 {
+        if tokio::net::TcpStream::connect(address).await.is_ok() {
+            break;
+        }
+        assert!(ledger.0.try_wait().expect("child status").is_none());
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+
+    let mut document = empty_document("1.0");
+    document["classes"]["selected"] =
+        json!({"type":"repositories","repositories":["github.com/example/governance"]});
+    let mut assignment = vectors().remove(0).input["assignments"][0].clone();
+    assignment["classes"] = json!(["selected"]);
+    assignment["stages"]
+        .as_array_mut()
+        .expect("stages")
+        .truncate(1);
+    document["assignments"] = json!([assignment]);
+    let allowed = batch(vec![entry(document.clone())]);
+    assert_eq!(
+        outcomes(address, allowed.clone()).await[0]["outcome"],
+        "created"
+    );
+
+    let item = entry(document.clone());
+    assert_eq!(
+        submit(address, batch(vec![item.clone(), item])).await.0,
+        400
+    );
+    let mut too_many_classes = document.clone();
+    too_many_classes["classes"]["other"] = json!({"type":"all"});
+    let mut too_many_assignments = document.clone();
+    too_many_assignments["assignments"] = json!(vec![document["assignments"][0].clone(); 2]);
+    let mut too_many_stages = document.clone();
+    too_many_stages["assignments"][0]["stages"]
+        .as_array_mut()
+        .expect("stages")
+        .push(json!({"date":"2027-02-01","minimum_version":"1.11"}));
+    document["classes"]["selected"]["repositories"] =
+        json!(["github.com/example/governance", "github.com/example/other"]);
+    for rejected in [
+        too_many_classes,
+        too_many_assignments,
+        too_many_stages,
+        document,
+    ] {
+        assert_eq!(submit(address, batch(vec![entry(rejected)])).await.0, 400);
+    }
+}

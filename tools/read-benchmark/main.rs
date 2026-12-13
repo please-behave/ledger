@@ -87,9 +87,12 @@ async fn main() -> Result<()> {
     transaction.commit().await?;
     // Analyze the fixture's remaining tables without touching other schemas.
     sqlx::raw_sql(
-        "analyze attestations, attestation_results, rule_registrations, rule_set_registrations, release_facts, \
-         deployment_events, deployment_targets, repository_inventory, repository_head_observations, collector_heartbeats",
-    ).execute(&pool).await?;
+        "analyze attestations, attestation_results, rule_registrations, rule_set_registrations, \
+         policy_registrations, release_facts, deployment_events, deployment_targets, \
+         repository_inventory, repository_head_observations, collector_heartbeats",
+    )
+    .execute(&pool)
+    .await?;
     println!(
         "Seed {}: {} repositories, {} attestations",
         args.seed,

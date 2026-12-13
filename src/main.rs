@@ -55,11 +55,12 @@ async fn serve() -> Result<()> {
     let address = config::listen_address()?;
     let overview = config::OverviewConfig::from_env()?;
     let viewer = config::ViewerConfig::from_env()?;
+    let policy = config::PolicyLimits::from_env()?;
     let listener = TcpListener::bind(address)
         .await
         .with_context(|| format!("cannot listen on {address}"))?;
     tracing::info!(%address, "the ledger is listening");
-    http::run_with_config(listener, pool, overview, viewer)
+    http::run_with_policy_limits(listener, pool, overview, viewer, policy)
         .await
         .context("the server failed")
 }

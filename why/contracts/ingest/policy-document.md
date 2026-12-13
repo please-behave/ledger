@@ -1,0 +1,28 @@
+# Policy document
+
+A `policy.toml` file starts with `kind = "please-behave/policy"`,
+`format = 2` and a string `version`. The
+[document schema](policy-document.schema.json) describes the parsed TOML in
+JSON form. Versions follow why:DEC-0039 and the Rule Set registration limit
+of 64 characters. Repository sources use the same normalized Git identities
+as Rule Set registrations, including a Git host without a port.
+
+`classes` is a table keyed by class ID. A class has one selector.
+
+| `type` | Selector fields |
+|---|---|
+| `all` | Selects all repositories in the owner. |
+| `attribute` | `name` names a repository attribute and `values` lists the strings that match it. |
+| `repositories` | `repositories` lists normalized repository identities. |
+
+Each entry in `assignments` carries a `rule_set` table with `source`, `path`
+and `id`, a nonempty list of distinct declared class IDs in `classes`, and
+one or more `stages`. A stage has a string `date` in UTC calendar-date form
+(`YYYY-MM-DD`, also accepting a TOML local date mapped to this string) and a
+string `minimum_version`. Dates are unique within each assignment. When
+ordered by date, the minimum version stays the same or increases numerically.
+Empty `assignments` declares a policy without assignments. A document with
+no assignments may have empty `classes`.
+
+The [canonical policy digest](../rule-digest/policy-digest.md) identifies the
+submitted policy content independent of the order of its lists.

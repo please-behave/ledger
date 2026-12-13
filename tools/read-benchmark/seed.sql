@@ -60,6 +60,15 @@ select 'github.com/benchmark/rules', 'sets', 'set-' || n, '1.0',
        'benchmark', repeat('a', 64), epoch - interval '1 year'
 from generate_series(0, 119) n cross join fixture;
 
+insert into policy_registrations
+    (source, path, ref, version, commit_sha, document, digest, sender, registered_at)
+select 'github.com/benchmark/' || name, '.', 'refs/heads/main', '1.' || n, head,
+       jsonb_build_object('kind', 'please-behave/policy', 'format', 2, 'version', '1.' || n,
+                          'classes', '{}'::jsonb, 'assignments', '[]'::jsonb),
+       'v2:sha256:' || encode(sha256(format('{"assignments":[],"classes":{},"version":"1.%s"}', n)::bytea), 'hex'),
+       'github.com/benchmark/' || name, epoch - interval '1 day' * (10 - n)
+from fixture_repositories cross join fixture cross join generate_series(1, 10) n;
+
 create temporary table fixture_results on commit drop as
 select a.id as attestation_id, m.position::integer - 1 as position, r.*,
        case when m.position = 1 then a.overall else 'PASS' end as status

@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Register policy versions",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "sender",
+    "ref",
+    "policies"
+  ],
+  "properties": {
+    "sender": {
+      "$ref": "rule-set-registration.schema.json#/$defs/source"
+    },
+    "ref": {
+      "$ref": "#/$defs/branchRef"
+    },
+    "policies": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/policy"
+      }
+    }
+  },
+  "$defs": {
+    "branchRef": {
+      "type": "string",
+      "maxLength": 255,
+      "pattern": "^refs/heads/[^\\s]+(?![\\s\\S])"
+    },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "path",
+        "commit",
+        "version",
+        "document"
+      ],
+      "properties": {
+        "source": {
+          "$ref": "rule-set-registration.schema.json#/$defs/source"
+        },
+        "path": {
+          "$ref": "rule-set-registration.schema.json#/$defs/path"
+        },
+        "commit": {
+          "$ref": "rule-set-registration.schema.json#/properties/commit"
+        },
+        "version": {
+          "$ref": "rule-set-registration.schema.json#/$defs/version"
+        },
+        "document": {
+          "$ref": "policy-document.schema.json"
+        }
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "path",
+        "ref"
+      ],
+      "properties": {
+        "source": {
+          "$ref": "rule-set-registration.schema.json#/$defs/source"
+        },
+        "path": {
+          "$ref": "rule-set-registration.schema.json#/$defs/path"
+        },
+        "ref": {
+          "$ref": "#/$defs/branchRef"
+        }
+      }
+    }
+  }
+}

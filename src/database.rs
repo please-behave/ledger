@@ -1,6 +1,7 @@
 use crate::attestation::Envelope;
 use crate::commit_link::CommitLink;
 use crate::deployment_fact::{DeploymentFact, DeploymentOutcome};
+use crate::policy_registration::{Policy, PolicySource, version_parts};
 use crate::registration::{Outcome, OutcomeKind, Rule};
 use crate::release_fact::ReleaseFact;
 use crate::rule_set_registration::{MemberFailure, RuleSet, SetOutcome};
@@ -530,6 +531,76 @@ pub(crate) async fn register_set(
     };
     transaction.commit().await?;
     Ok(SetOutcome::Registered(Outcome { outcome, digest }))
+}
+
+pub(crate) async fn register_policy(
+    pool: &PgPool,
+    sender: &str,
+    branch_ref: &str,
+    policy: &Policy,
+    digest: String,
+) -> Result<Outcome, sqlx::Error> {
+    let inserted = sqlx::query(
+        "insert into policy_registrations
+         (source, path, ref, version, commit_sha, document, digest, sender)
+         values ($1, $2, $3, $4, $5, $6, $7, $8)
+         on conflict (source, path, ref, version_key) do nothing",
+    )
+    .bind(&policy.source)
+    .bind(&policy.path)
+    .bind(branch_ref)
+    .bind(&policy.version)
+    .bind(&policy.commit)
+    .bind(Json(&policy.document))
+    .bind(&digest)
+    .bind(sender)
+    .execute(pool)
+    .await?;
+    let outcome = if inserted.rows_affected() == 1 {
+        OutcomeKind::Created
+    } else {
+        // A fresh snapshot can see the concurrent insert that won the unique index.
+        let stored_digest: String = sqlx::query_scalar(
+            "select digest from policy_registrations
+             where (source, path, ref, version_key) = ($1, $2, $3, $4::text[]::numeric[])",
+        )
+        .bind(&policy.source)
+        .bind(&policy.path)
+        .bind(branch_ref)
+        .bind(version_parts(&policy.version).as_slice())
+        .fetch_one(pool)
+        .await?;
+        if stored_digest == digest {
+            OutcomeKind::Unchanged
+        } else {
+            OutcomeKind::Conflict
+        }
+    };
+    Ok(Outcome { outcome, digest })
+}
+
+#[derive(Serialize, FromRow)]
+pub(crate) struct PolicyVersion {
+    pub version: String,
+    commit: String,
+    digest: String,
+    registered_at: chrono::DateTime<chrono::Utc>,
+}
+
+pub(crate) async fn policy_registrations(
+    pool: &PgPool,
+    source: &PolicySource,
+) -> Result<Vec<PolicyVersion>, sqlx::Error> {
+    sqlx::query_as(
+        "select version, commit_sha as commit, digest, registered_at
+         from policy_registrations where (source, path, ref) = ($1, $2, $3)
+         order by version_key desc",
+    )
+    .bind(&source.source)
+    .bind(&source.path)
+    .bind(&source.branch_ref)
+    .fetch_all(pool)
+    .await
 }
 
 #[derive(Serialize, FromRow)]

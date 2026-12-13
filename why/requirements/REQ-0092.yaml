@@ -1,0 +1,14 @@
+id: REQ-0092
+name: Read Policy Registration History
+area: policies
+description: >-
+  For a source repository the viewer can see, the ledger must return the
+  registrations at the requested directory and branch with their declared
+  versions, commits, digests and registration times. It must sort them by
+  descending numeric version and return the highest version regardless of
+  registration order. A source the viewer cannot see must read as unknown.
+rationale: >-
+  A viewer can see what was registered and which version is current while
+  private repository histories follow the viewer's access.
+decisions:
+  - why:DEC-0044

@@ -1,7 +1,7 @@
 id: COMP-0004
 name: Rule Registry
 purpose: >-
-  Computes rule digests and validates rule and Rule Set registrations.
+  Computes digests and validates registrations of rules, Rule Sets and policies.
 scope:
   - >-
     Computes the canonical rule digest from the covered fields of a rule.
@@ -9,6 +9,8 @@ scope:
     Validates bounded batches of rule registrations against the bundled schema and derives each rule's digest.
   - >-
     Validates bounded batches of Rule Set registrations against the bundled schema.
+  - >-
+    Validates bounded policy registrations and computes canonical policy digests.
 out_of_scope:
   - description: Storing registrations and verifying Rule Set members against stored rules.
     owner: COMP-0007
@@ -23,12 +25,18 @@ files:
   - src/registration.rs
   - src/rule_digest.rs
   - src/rule_set_registration.rs
+  - src/policy_registration.rs
   - why/contracts/ingest/rule-registration.schema.json
   - why/contracts/ingest/rule-set-registration.schema.json
+  - why/contracts/ingest/policy-registration.schema.json
+  - why/contracts/ingest/policy-document.schema.json
 depends_on:
+  - COMP-0001
   - COMP-0003
 requirements:
   - REQ-0023
   - REQ-0027
   - REQ-0033
   - REQ-0076
+  - REQ-0090
+  - REQ-0091

@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Policy registration history",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "highest_version",
+    "registrations"
+  ],
+  "properties": {
+    "highest_version": {
+      "anyOf": [
+        {
+          "$ref": "../ingest/rule-set-registration.schema.json#/$defs/version"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "registrations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "commit",
+          "digest",
+          "registered_at"
+        ],
+        "properties": {
+          "version": {
+            "$ref": "../ingest/rule-set-registration.schema.json#/$defs/version"
+          },
+          "commit": {
+            "$ref": "rule.schema.json#/items/properties/commit"
+          },
+          "digest": {
+            "$ref": "../ingest/policy-registration-receipt.schema.json#/properties/outcomes/items/properties/digest"
+          },
+          "registered_at": {
+            "$ref": "rule.schema.json#/items/properties/registered_at"
+          }
+        }
+      }
+    }
+  }
+}

@@ -89,3 +89,17 @@ contracts:
     document: request-correlation.md
     requirements:
       - REQ-0082
+  - id: CON-0031
+    name: Policy Registration
+    document: policy-registration.md
+    schema: policy-registration.schema.json
+    requirements:
+      - REQ-0089
+      - REQ-0090
+      - REQ-0091
+  - id: CON-0032
+    name: Policy Document
+    document: policy-document.md
+    schema: policy-document.schema.json
+    requirements:
+      - REQ-0090

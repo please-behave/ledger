@@ -6,6 +6,7 @@ pub mod database;
 mod deployment_fact;
 pub mod http;
 mod platform_facts;
+mod policy_registration;
 mod registration;
 mod release_fact;
 mod repository_monitoring;

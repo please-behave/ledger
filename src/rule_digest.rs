@@ -83,7 +83,7 @@ pub fn rule_set_digest(input: &RuleSetDigestInput<'_>) -> Result<String> {
     digest_v2(input)
 }
 
-fn digest_v2(input: &impl Serialize) -> Result<String> {
+pub(crate) fn digest_v2(input: &impl Serialize) -> Result<String> {
     let canonical = canonicalize(serde_json::to_value(input)?, true)?;
     let bytes = serde_json::to_vec(&canonical)?;
     Ok(format!("v2:sha256:{:x}", Sha256::digest(bytes)))
@@ -121,6 +121,6 @@ fn canonicalize(value: Value, integers: bool) -> Result<Value> {
     }
 }
 
-fn normalize_line_endings(value: &str) -> String {
+pub(crate) fn normalize_line_endings(value: &str) -> String {
     value.replace("\r\n", "\n").replace('\r', "\n")
 }

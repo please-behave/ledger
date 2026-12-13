@@ -1,9 +1,10 @@
 use crate::attestation::{Envelope, valid_commit, valid_rule_identity, valid_version};
 use crate::commit_link::CommitLink;
-use crate::config::{OverviewConfig, ViewerConfig};
+use crate::config::{OverviewConfig, PolicyLimits, ViewerConfig};
 use crate::database;
 use crate::deployment_fact::{DeploymentFact, DeploymentOutcome};
 use crate::platform_facts::PlatformSync;
+use crate::policy_registration::{PolicyRequest, PolicySource};
 use crate::registration::{JsonObject, Outcome, OutcomeKind, RegistrationRequest};
 use crate::release_fact::{ReleaseFact, valid_release_key_part};
 use crate::repository_monitoring::{MonitoringAction, MonitoringOutcome, MonitoringRequest};
@@ -47,6 +48,15 @@ pub fn router_with_overview_config(pool: PgPool, config: OverviewConfig) -> Rout
 }
 
 pub fn router_with_config(pool: PgPool, config: OverviewConfig, viewer: ViewerConfig) -> Router {
+    router_with_policy_limits(pool, config, viewer, PolicyLimits::default())
+}
+
+fn router_with_policy_limits(
+    pool: PgPool,
+    config: OverviewConfig,
+    viewer: ViewerConfig,
+    limits: PolicyLimits,
+) -> Router {
     Router::new()
         .route("/v1/attestations", get(history))
         .route("/v1/attestations/latest", get(latest))
@@ -68,6 +78,7 @@ pub fn router_with_config(pool: PgPool, config: OverviewConfig, viewer: ViewerCo
         .route("/v1/rule-sets", get(rule_sets))
         .route("/v1/rule-sets/detail", get(rule_set_detail))
         .route("/v1/rule-sets/compliance", get(rule_set_compliance))
+        .route("/v1/policy-registrations", get(policy_registrations))
         .route(
             "/v1/repositories/completed-rule-sets",
             get(completed_rule_sets),
@@ -85,6 +96,10 @@ pub fn router_with_config(pool: PgPool, config: OverviewConfig, viewer: ViewerCo
         .route(
             "/v1/rule-set-registrations",
             post(register_sets).layer(DefaultBodyLimit::max(MAX_INGEST_BODY_BYTES)),
+        )
+        .route(
+            "/v1/policy-registrations",
+            post(register_policies).layer(DefaultBodyLimit::max(MAX_INGEST_BODY_BYTES)),
         )
         .route(
             "/v1/target-registrations",
@@ -115,6 +130,7 @@ pub fn router_with_config(pool: PgPool, config: OverviewConfig, viewer: ViewerCo
         .route("/readyz", get(readyz))
         .with_state(pool)
         .layer(Extension(viewer))
+        .layer(Extension(limits))
 }
 
 #[derive(Clone, Copy)]
@@ -225,9 +241,22 @@ pub async fn run_with_config(
     config: OverviewConfig,
     viewer: ViewerConfig,
 ) -> std::io::Result<()> {
-    serve(listener, router_with_config(pool, config, viewer))
-        .with_graceful_shutdown(shutdown_signal())
-        .await
+    run_with_policy_limits(listener, pool, config, viewer, PolicyLimits::default()).await
+}
+
+pub async fn run_with_policy_limits(
+    listener: TcpListener,
+    pool: PgPool,
+    config: OverviewConfig,
+    viewer: ViewerConfig,
+    limits: PolicyLimits,
+) -> std::io::Result<()> {
+    serve(
+        listener,
+        router_with_policy_limits(pool, config, viewer, limits),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await
 }
 
 async fn healthz() -> StatusCode {
@@ -396,6 +425,60 @@ async fn register_sets(
         outcomes.push(outcome);
     }
     Ok(Json(RegistrationReceipt { outcomes }))
+}
+
+async fn register_policies(
+    State(pool): State<PgPool>,
+    Extension(limits): Extension<PolicyLimits>,
+    body: Bytes,
+) -> Result<Json<RegistrationReceipt<Outcome>>, StatusCode> {
+    let (request, digests) =
+        PolicyRequest::parse(&body, &limits).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let mut outcomes = Vec::with_capacity(digests.len());
+    for (policy, digest) in request.policies.iter().zip(digests) {
+        let outcome =
+            database::register_policy(&pool, &request.sender, &request.branch_ref, policy, digest)
+                .await
+                .map_err(|error| {
+                    tracing::error!(%error, "cannot store the policy registration");
+                    StatusCode::INTERNAL_SERVER_ERROR
+                })?;
+        outcomes.push(outcome);
+    }
+    Ok(Json(RegistrationReceipt { outcomes }))
+}
+
+impl FromRequestParts<PgPool> for PolicySource {
+    type Rejection = StatusCode;
+
+    async fn from_request_parts(parts: &mut Parts, pool: &PgPool) -> Result<Self, Self::Rejection> {
+        let Query(source) = Query::<Self>::from_request_parts(parts, pool)
+            .await
+            .map_err(|_| StatusCode::BAD_REQUEST)?;
+        let valid = source.is_valid().map_err(|error| {
+            tracing::error!(%error, "cannot validate the policy source");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
+        valid.then_some(source).ok_or(StatusCode::BAD_REQUEST)
+    }
+}
+
+async fn policy_registrations(
+    State(pool): State<PgPool>,
+    source: PolicySource,
+    visible: Visible,
+) -> Result<Json<Value>, StatusCode> {
+    let registrations = if visible.contains(&source.source) {
+        database::policy_registrations(&pool, &source)
+            .await
+            .map_err(|error| read_failure(&error))?
+    } else {
+        Vec::new()
+    };
+    Ok(Json(json!({
+        "highest_version": registrations.first().map(|registration| &registration.version),
+        "registrations": registrations
+    })))
 }
 
 async fn register_targets(

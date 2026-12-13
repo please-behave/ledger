@@ -18,6 +18,8 @@ scope:
   - >-
     Defines the tables for owner administrator snapshots, policy registrations and policy binding events.
   - >-
+    Appends policy registrations and reads their version history by source.
+  - >-
     Serves the paged and filtered reads of attestations, rules, Rule Sets, releases, deployments and commit evidence.
 out_of_scope:
   - description: Validating documents against the ingest contracts.
@@ -126,3 +128,5 @@ requirements:
   - REQ-0080
   - REQ-0081
   - REQ-0085
+  - REQ-0089
+  - REQ-0092

@@ -14,6 +14,11 @@ pub async fn cases(router: &Router, attestation: &Attestation) -> Result<Vec<Str
     let commit = [scope[0], ("commit", attestation.commit.as_str())];
     let rule = [("source", RULES), ("path", "checks"), ("id", "check-0")];
     let set = [("source", RULES), ("path", "sets"), ("id", "set-0")];
+    let policy = [
+        ("source", repository.as_str()),
+        ("path", "."),
+        ("ref", "refs/heads/main"),
+    ];
     let mut reads = vec![
         "/v1/attestations/latest".to_owned(),
         uri("/v1/attestations/newest-by-point", scope),
@@ -30,6 +35,7 @@ pub async fn cases(router: &Router, attestation: &Attestation) -> Result<Vec<Str
         uri("/v1/rules/detail", rule),
         uri("/v1/rule-sets/detail", set),
         uri("/v1/rule-sets/compliance", set),
+        uri("/v1/policy-registrations", policy),
         "/v1/repositories/completed-rule-sets".to_owned(),
     ];
 
