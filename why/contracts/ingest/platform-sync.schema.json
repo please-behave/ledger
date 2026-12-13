@@ -18,9 +18,28 @@
     },
     "completed_at": { "$ref": "#/$defs/timestamp" },
     "inventory": { "type": "array", "items": { "$ref": "#/$defs/inventory-entry" } },
-    "heads": { "type": "array", "items": { "$ref": "#/$defs/head-observation" } }
+    "heads": { "type": "array", "items": { "$ref": "#/$defs/head-observation" } },
+    "owner_administrators": { "$ref": "#/$defs/owner-administrators" }
   },
   "$defs": {
+    "owner-administrators": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["coverage", "read_at"],
+      "properties": {
+        "coverage": { "enum": ["known", "unknown"] },
+        "read_at": { "$ref": "#/$defs/timestamp" },
+        "users": {
+          "type": "array",
+          "maxItems": 10000,
+          "uniqueItems": true,
+          "items": { "type": "integer", "minimum": 1, "maximum": 9223372036854775807 }
+        }
+      },
+      "if": { "properties": { "coverage": { "const": "known" } } },
+      "then": { "required": ["users"] },
+      "else": { "not": { "required": ["users"] } }
+    },
     "name": {
       "type": "string",
       "pattern": "^[A-Za-z0-9_.-]{1,128}(?![\\s\\S])",

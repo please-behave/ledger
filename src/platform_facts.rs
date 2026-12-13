@@ -28,6 +28,32 @@ pub(crate) struct PlatformSync {
     completed_at: DateTime<Utc>,
     inventory: Vec<InventoryEntry>,
     heads: Vec<HeadObservation>,
+    owner_administrators: Option<OwnerAdministrators>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OwnerAdministrators {
+    coverage: AdministratorCoverage,
+    read_at: DateTime<Utc>,
+    #[serde(default)]
+    users: Vec<i64>,
+}
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+enum AdministratorCoverage {
+    Known,
+    Unknown,
+}
+
+impl AdministratorCoverage {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Known => "known",
+            Self::Unknown => "unknown",
+        }
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -114,6 +140,16 @@ impl PlatformSync {
         }
 
         let (_, scoped_name) = sync.scope_parts().context("invalid scope")?;
+        if let Some(administrators) = &sync.owner_administrators {
+            ensure!(
+                scoped_name.is_none(),
+                "owner administrators outside an owner scope"
+            );
+            ensure!(
+                administrators.read_at <= sync.completed_at,
+                "owner administrators read after the sync completed"
+            );
+        }
         let mut branches = HashMap::new();
         for entry in &sync.inventory {
             ensure!(
@@ -195,6 +231,8 @@ impl PlatformSync {
             self.store_inventory(&mut transaction, owner, scoped_name)
                 .await?;
             self.store_access(&mut transaction, owner).await?;
+            self.store_owner_administrators(&mut transaction, owner)
+                .await?;
             self.store_heads(&mut transaction, owner).await?;
         }
         transaction.commit().await
@@ -350,6 +388,56 @@ impl PlatformSync {
         .bind(owner)
         .bind(Json(&grants))
         .bind(&replaced)
+        .execute(connection)
+        .await?;
+        Ok(())
+    }
+
+    async fn store_owner_administrators(
+        &self,
+        connection: &mut PgConnection,
+        owner: &str,
+    ) -> Result<(), sqlx::Error> {
+        let Some(administrators) = &self.owner_administrators else {
+            return Ok(());
+        };
+        // Only a read later than the stored one replaces the list of its owner.
+        let replaced = sqlx::query(
+            "insert into owner_administrators as current (platform, host, owner, coverage, read_at)
+             values ($1, $2, $3, $4, $5)
+             on conflict (platform, host, owner) do update
+             set coverage = excluded.coverage, read_at = excluded.read_at
+             where current.read_at < excluded.read_at",
+        )
+        .bind(&self.platform)
+        .bind(&self.host)
+        .bind(owner)
+        .bind(administrators.coverage.as_str())
+        .bind(administrators.read_at)
+        .execute(&mut *connection)
+        .await?
+        .rows_affected()
+            > 0;
+        if !replaced {
+            return Ok(());
+        }
+        sqlx::query(
+            "delete from owner_administrator_users
+             where platform = $1 and host = $2 and owner = $3",
+        )
+        .bind(&self.platform)
+        .bind(&self.host)
+        .bind(owner)
+        .execute(&mut *connection)
+        .await?;
+        sqlx::query(
+            "insert into owner_administrator_users (platform, host, owner, user_id)
+             select $1, $2, $3, user_id from unnest($4::bigint[]) as user_id",
+        )
+        .bind(&self.platform)
+        .bind(&self.host)
+        .bind(owner)
+        .bind(&administrators.users)
         .execute(connection)
         .await?;
         Ok(())

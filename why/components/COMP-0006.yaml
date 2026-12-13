@@ -12,6 +12,8 @@ scope:
   - >-
     Decides from stored, fresh repository access whether a viewer may sign in.
   - >-
+    Stores the administrators of an owner from owner-scope syncs and decides from the fresh, known list whether a viewer administers the owner.
+  - >-
     Derives each repository's status on read from heartbeats, sampled heads and check evidence.
 out_of_scope:
   - description: Reading the thresholds from the environment.
@@ -44,5 +46,8 @@ requirements:
   - REQ-0072
   - REQ-0077
   - REQ-0081
+  - REQ-0086
+  - REQ-0087
+  - REQ-0088
   - REQ-0079
   - REQ-0080

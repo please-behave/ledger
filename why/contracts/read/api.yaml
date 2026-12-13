@@ -176,6 +176,7 @@ contracts:
       - REQ-0072
       - REQ-0078
       - REQ-0080
+      - REQ-0088
   - id: CON-0026
     name: Commit Detail
     document: commit-detail.md
@@ -196,6 +197,7 @@ contracts:
       - REQ-0078
       - REQ-0079
       - REQ-0080
+      - REQ-0087
   - id: CON-0030
     name: Newest Attestations by Execution Point
     document: newest-by-point.md

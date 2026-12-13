@@ -21,7 +21,16 @@ with repositories as (
                  and person.user_id = $3
                  and person.administrator
                  and access.read_at >= now() - make_interval(secs => $4)
-           ) as viewer_administers
+           ) as viewer_administers,
+           exists (
+               select 1
+               from owner_administrators as administrators
+               join owner_administrator_users as person using (platform, host, owner)
+               where (administrators.platform, administrators.host, administrators.owner) = (r.platform, r.host, r.owner)
+                 and administrators.coverage = 'known'
+                 and person.user_id = $3
+                 and administrators.read_at >= now() - make_interval(secs => $4)
+           ) as viewer_administers_owner
     from repositories r
     left join repository_monitoring monitoring on monitoring.repository = r.repository
     left join lateral (

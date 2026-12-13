@@ -60,6 +60,17 @@ platforms it preserves their case.
   without `public` leaves the stored value unchanged, and a repository with
   no stored value is treated as not public. A value that is not a boolean
   is rejected.
+- An owner-scope sync (`owner/*`) may carry `owner_administrators`, the
+  administrators of the owner as read from the platform (why:DEC-0043). It
+  holds `coverage`, `known` or `unknown`, and the `read_at` time. A `known`
+  list carries `users`, up to 10,000 distinct positive integer user IDs; an
+  `unknown` list, sent when the collector could not read the administrators,
+  carries none. `read_at` follows the timestamp convention below and must not
+  be after `completed_at`. A sync of a single repository must not carry the
+  list. A sync without it leaves the stored list unchanged, so older
+  collectors keep working. The ledger replaces the list of an owner as a
+  whole, including an `unknown` one that removes the stored users, and
+  ignores a list whose `read_at` is not later than the stored one.
 - `heads` lists the first or changed default-branch head observed for
   each repository during the sync. A head must name a repository in
   `inventory` and match its default branch. The commit ID is full-length
@@ -83,13 +94,15 @@ platforms it preserves their case.
   and scope succeeds as a no-op. Reuse the original completion and
   observation times on retry.
 
-`completed_at`, non-null `last_activity_at`, `read_at`, `committed_at` and
+`completed_at`, non-null `last_activity_at`, `read_at` (also of the owner
+administrators), `committed_at` and
 `observed_at` must follow the shared timestamp convention in
 [why:DEC-0027](https://github.com/please-behave/why/blob/main/why/decisions/DEC-0027.yaml).
 Send RFC 3339 UTC with a literal `Z` suffix and up to six fractional
 digits. The ledger rejects numeric offsets, including `+00:00`.
 
-Inventory updates, omissions, access, heads and the heartbeat commit together.
+Inventory updates, omissions, access, owner administrators, heads and the
+heartbeat commit together.
 
 | Status | Meaning |
 | --- | --- |

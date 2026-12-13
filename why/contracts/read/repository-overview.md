@@ -38,6 +38,13 @@ administrator, the rule that admits a monitoring write (why:DEC-0036). It is
 `false` otherwise. Access to another repository, including as administrator
 of a public one, does not count.
 
+## Owner administration
+
+`viewer_administers_owner` is `true` when the viewer administers the owner of
+the entry's repository by the [owner administration rule](viewer-access.md#owner-administration),
+and `false` otherwise. It is independent of `viewer_administers`. The field is
+optional in the schema, so adding it keeps the compatibility version.
+
 ## Heartbeat and status
 
 Each entry's `heartbeat_completed_at` is the completion time of the

@@ -1,0 +1,14 @@
+id: REQ-0087
+name: Decide Owner Administration from a Fresh Known List
+area: access
+description: >-
+  The ledger must treat a viewer as an administrator of an owner only when
+  the stored list of that owner is `known`, was read no longer ago than the
+  maximum viewer access age and lists the viewer. A stale list, an `unknown`
+  list, a missing list and a viewer the list does not name must grant no
+  administration.
+rationale: >-
+  Administration of an owner follows what the platform reports, and a list
+  that is not current or could not be read never grants rights.
+decisions:
+  - why:DEC-0043

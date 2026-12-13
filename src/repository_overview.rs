@@ -36,7 +36,8 @@ struct RepositoryEntry {
     latest_deployment: Option<Deployment>,
     #[serde(flatten)]
     monitoring: CurrentSetting,
-    viewer_administers: bool,
+    #[serde(flatten)]
+    administration: ViewerAdministration,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -46,6 +47,12 @@ struct CurrentSetting {
     monitoring_set_by: Option<String>,
     monitoring_set_by_name: Option<String>,
     monitoring_set_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct ViewerAdministration {
+    viewer_administers: bool,
+    viewer_administers_owner: bool,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -115,7 +122,8 @@ struct RepositoryFacts {
     latest_deployment: Option<Deployment>,
     #[serde(flatten)]
     monitoring: CurrentSetting,
-    viewer_administers: bool,
+    #[serde(flatten)]
+    administration: ViewerAdministration,
 }
 
 impl RepositoryFacts {
@@ -143,7 +151,7 @@ impl RepositoryFacts {
             latest_release: self.latest_release,
             latest_deployment: self.latest_deployment,
             monitoring: self.monitoring,
-            viewer_administers: self.viewer_administers,
+            administration: self.administration,
         }
     }
 

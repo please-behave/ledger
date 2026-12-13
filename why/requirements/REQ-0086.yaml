@@ -1,0 +1,20 @@
+id: REQ-0086
+name: Store Owner Administrators from Platform Syncs
+area: platform
+description: >-
+  The ledger must accept an optional list of owner administrators in a
+  platform sync of an owner scope (`owner/*`), either as positive integer
+  user IDs with the time of the read or as `unknown` with the time of the
+  attempt, and reject it in a sync of a single repository, with a duplicate
+  or non-positive ID, with a read time after completion or with users in an
+  `unknown` list like any other invalid sync. A sync without the list must
+  leave the stored list unchanged. The ledger must replace the list of an
+  owner as a whole, atomically with the sync that carries it, and ignore a
+  list that is not read later than the stored one.
+rationale: >-
+  Collaborator data cannot tell an owner's administrators from the
+  administrators of one repository, so a separate list lets the owner's
+  administration follow the platform while an older collector, a stale
+  delivery or a failed read cannot erase or widen it.
+decisions:
+  - why:DEC-0043

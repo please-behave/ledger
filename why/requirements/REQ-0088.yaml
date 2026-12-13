@@ -1,0 +1,14 @@
+id: REQ-0088
+name: Report Owner Administration on the Repository Overview
+area: platform
+description: >-
+  Each repository overview entry must state with `viewer_administers_owner`
+  whether the viewer administers the owner of that repository by the rule of
+  REQ-0087, so that a consumer offers administration controls only to
+  administrators. Adding it must not raise the compatibility version of the
+  Read API.
+rationale: >-
+  The cockpit can tell a viewer who administers an owner from one who does
+  not without holding the administrator list itself.
+decisions:
+  - why:DEC-0043
