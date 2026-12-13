@@ -16,6 +16,8 @@ scope:
   - >-
     Defines the table for current repository monitoring settings.
   - >-
+    Defines the tables for owner administrator snapshots, policy registrations and policy binding events.
+  - >-
     Serves the paged and filtered reads of attestations, rules, Rule Sets, releases, deployments and commit evidence.
 out_of_scope:
   - description: Validating documents against the ingest contracts.
@@ -58,6 +60,10 @@ files:
   - migrations/20261212000001_validate_registration_versions.sql
   - migrations/20261212000002_add_rule_registration_manifest.sql
   - migrations/20261212000003_add_rule_set_registration_definition.sql
+  - migrations/20261213000000_create_governance_policy_tables.sql
+  - migrations/20261213000001_index_owner_administrators_by_user.sql
+  - migrations/20261213000002_index_policy_registrations_by_source_and_version.sql
+  - migrations/20261213000003_index_policy_binding_events_by_owner_and_time.sql
 depends_on:
   - COMP-0003
   - COMP-0004

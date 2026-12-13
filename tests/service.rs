@@ -194,6 +194,189 @@ async fn the_migrate_subcommand_reports_only_the_newest_migration() {
     assert!(database::schema_ready(&pool).await);
 }
 
+// @verifies REQ-0001: the migrate subcommand expands the previous release's schema.
+// @verifies REQ-0004: readiness follows the governance migrations.
+#[tokio::test(flavor = "multi_thread")]
+async fn governance_schema_expands_the_previous_release() {
+    const V1_6_2_SCHEMA: i64 = 20_261_212_000_004;
+    let postgres = postgres().await;
+    let pool = database::connect(&postgres.url).await.expect("connect");
+    MIGRATIONS
+        .run_to(V1_6_2_SCHEMA, &pool)
+        .await
+        .expect("apply the v1.6.2 schema");
+    let write_monitoring = |mode: &'static str| {
+        sqlx::query(
+            "insert into repository_monitoring (repository, mode, note, set_by, set_by_name, set_at)
+             values ('github.com/acme/app', $1, 'maintenance', '42', 'alice', now())
+             on conflict (repository) do update set mode = excluded.mode",
+        )
+        .bind(mode)
+        .execute(&pool)
+    };
+    write_monitoring("lenient")
+        .await
+        .expect("write before expanding");
+    let address = start_service(pool.clone()).await;
+    assert_eq!(status(address, "/readyz").await, 503);
+
+    let output = ledger(Some(&postgres.url), &["migrate"]);
+    let applied: Vec<_> = MIGRATIONS
+        .iter()
+        .filter(|migration| migration.version > V1_6_2_SCHEMA)
+        .collect();
+    assert_migration_logs(&output, &applied);
+    assert_eq!(status(address, "/readyz").await, 200);
+
+    let read_monitoring = || {
+        sqlx::query_scalar::<_, String>(
+            "select mode from repository_monitoring where repository = 'github.com/acme/app'",
+        )
+        .fetch_one(&pool)
+    };
+    assert_eq!(
+        read_monitoring().await.expect("read after expanding"),
+        "lenient"
+    );
+    write_monitoring("ignored")
+        .await
+        .expect("write after expanding");
+    assert_eq!(
+        read_monitoring().await.expect("read the updated mode"),
+        "ignored"
+    );
+
+    let indexes: Vec<String> = sqlx::query_scalar(
+        "select indexrelid::regclass::text from pg_index
+         where indisvalid and indexrelid in ('owner_administrator_users_by_user_idx'::regclass,
+             'policy_registrations_source_version_idx'::regclass,
+             'policy_binding_events_owner_time_idx'::regclass)
+         order by 1",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("read the governance indexes");
+    assert_eq!(
+        indexes,
+        [
+            "owner_administrator_users_by_user_idx",
+            "policy_binding_events_owner_time_idx",
+            "policy_registrations_source_version_idx",
+        ]
+    );
+
+    assert_owner_administrator_storage(&pool).await;
+    assert_policy_registration_storage(&pool).await;
+    assert_policy_binding_storage(&pool).await;
+}
+
+async fn assert_owner_administrator_storage(pool: &PgPool) {
+    sqlx::raw_sql(
+        "insert into owner_administrators (platform, host, owner, coverage, read_at) values
+            ('github', 'github.com', 'acme', 'known', '2026-12-13T10:00:00Z'),
+            ('github', 'github.com', 'other', 'unknown', '2026-12-13T11:00:00Z');
+         insert into owner_administrator_users (platform, host, owner, user_id)
+            values ('github', 'github.com', 'acme', 42)",
+    )
+    .execute(pool)
+    .await
+    .expect("write known and unknown administrator snapshots");
+    let snapshots: Vec<(String, Option<i64>)> = sqlx::query_as(
+        "select coverage, user_id from owner_administrators
+         left join owner_administrator_users using (platform, host, owner)
+         where platform = 'github' and host = 'github.com'
+         order by read_at",
+    )
+    .fetch_all(pool)
+    .await
+    .expect("read the administrator snapshots");
+    assert_eq!(
+        snapshots,
+        [("known".into(), Some(42)), ("unknown".into(), None)]
+    );
+}
+
+async fn assert_policy_registration_storage(pool: &PgPool) {
+    let register = |branch: &str, version: &str| {
+        sqlx::query(
+            "insert into policy_registrations
+                (source, path, ref, version, commit_sha, document, digest, sender)
+             values ('github.com/acme/policies', '.', $1, $2, repeat('a', 40),
+                     '{\"assignments\":[]}', 'digest', 'github.com/acme/policies')
+             on conflict (source, path, ref, version_key) do nothing",
+        )
+        .bind(branch.to_owned())
+        .bind(version.to_owned())
+        .execute(pool)
+    };
+    for (branch, version, expected) in [
+        ("refs/heads/main", "1.10", 1),
+        ("refs/heads/main", "1.2.3", 1),
+        ("refs/heads/main", "1.10.0", 0),
+        ("refs/heads/next", "1.10.0", 1),
+    ] {
+        assert_eq!(
+            register(branch, version)
+                .await
+                .expect("write a policy registration")
+                .rows_affected(),
+            expected
+        );
+    }
+
+    let latest: (String, Value, String, String, String, bool) = sqlx::query_as(
+        "select version, document, commit_sha, digest, sender, registered_at <= now()
+         from policy_registrations
+         where source = 'github.com/acme/policies' and path = '.' and ref = 'refs/heads/main'
+         order by version_key desc limit 1",
+    )
+    .fetch_one(pool)
+    .await
+    .expect("read the highest version on the main branch");
+    assert_eq!(
+        latest,
+        (
+            "1.10".into(),
+            json!({"assignments": []}),
+            "a".repeat(40),
+            "digest".into(),
+            "github.com/acme/policies".into(),
+            true,
+        )
+    );
+}
+
+async fn assert_policy_binding_storage(pool: &PgPool) {
+    sqlx::query(
+        "insert into policy_binding_events
+            (platform, host, owner, source, path, ref, event, actor_id, actor_name, occurred_at)
+         values
+            ('github', 'github.com', 'acme', 'github.com/other/policies', 'shared',
+             'refs/heads/main', 'bound', 42, 'alice', '2026-12-13T10:00:00Z'),
+            ('github', 'github.com', 'acme', 'github.com/other/policies', 'shared',
+             'refs/heads/main', 'unbound', 43, 'bob', '2026-12-13T11:00:00Z')",
+    )
+    .execute(pool)
+    .await
+    .expect("append binding events for a source without registrations");
+    let history: Vec<(String, i64, String)> = sqlx::query_as(
+        "select event, actor_id, actor_name from policy_binding_events
+         where platform = 'github' and host = 'github.com' and owner = 'acme'
+           and source = 'github.com/other/policies' and path = 'shared' and ref = 'refs/heads/main'
+         order by occurred_at desc, id desc",
+    )
+    .fetch_all(pool)
+    .await
+    .expect("read the binding history");
+    assert_eq!(
+        history,
+        [
+            ("unbound".into(), 43, "bob".into()),
+            ("bound".into(), 42, "alice".into()),
+        ]
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_migrate_subcommand_fails_when_a_migration_fails() {
     let postgres = postgres().await;
