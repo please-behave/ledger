@@ -47,7 +47,8 @@ It is released as the container image `ghcr.io/please-behave/ledger`. Each relea
 
 ## Read benchmark
 
-Use a disposable PostgreSQL 17 or later database with a role that can create
+Use a disposable PostgreSQL 17 or later database, with about 10 GB of free disk
+space per schema at the scale profile, using a role that can create
 schemas and load the PostgreSQL `auto_explain` module. From the repository root:
 
 ```sh
@@ -56,13 +57,32 @@ cargo run --locked --release --example read-benchmark -- \
   --seed 1 --repositories 1000 --attestations 20000 --repeats 20
 ```
 
-These are the default seed, volumes and repeat count. The tool applies the
+These are the default seed, volumes and repeat count, a small run for checking
+the tool. The scale profile of [REQ-0063](why/requirements/REQ-0063.yaml)
+takes these flags, with seven days of attestations at 50,000 a day. Add
+`--access-per-repository 300` for the variant with 3,000,000 access rows.
+
+```sh
+cargo run --locked --release --example read-benchmark -- \
+  --database-url 'postgres://postgres:password@localhost:5432/ledger_benchmark' \
+  --repositories 10000 --attestations 350000 --results 20 --owners 20 \
+  --viewers 200 --access-per-repository 30
+```
+
+Further flags set the bound policies (`--bindings`), assignments
+(`--assignments`) and classes (`--classes`) per owner. With
+`--timeout-seconds` a read that runs longer is cancelled and reported as
+`over` instead of being timed, which keeps a run at the profile finite. The tool applies the
 ledger migrations in a new schema and keeps that schema for inspection. The
 same seed and volume settings produce the same records and timestamps. The
 fixture includes passing and failing checks, uncovered heads, repositories
-without attestations, releases, three deployment targets and Rule Set
-registrations and bindings, and policy registrations and binding events. The benchmark extends the overview's heartbeat
-freshness window to cover the fixture's fixed timeline.
+without attestations, releases, three deployment targets, Rule Set
+registrations and bindings, repository properties with history, and ten
+versions of each bound policy with its classes, assignments and stages and the
+owners' binding events. Every repository lists viewer 1, who issues the timed
+reads and is an administrator of every owner; the remaining access rows belong
+to the other viewers and to further collaborators. The benchmark extends the
+overview's heartbeat freshness window to cover the fixture's fixed timeline.
 
 The tool measures all read API routes in process, including response
 serialization. It uses the cockpit's page sizes and follows real cursors where

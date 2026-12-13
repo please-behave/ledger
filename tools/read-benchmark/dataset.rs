@@ -1,11 +1,78 @@
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
-pub const REPOSITORIES: u32 = 1_000;
-pub const ATTESTATIONS: u32 = 20_000;
-pub const OWNER: &str = "benchmark";
+/// The number of Rule Sets the seed registers; assignments and attestations refer to them.
+pub const RULE_SETS: u32 = 120;
+const TIERS: [&str; 3] = ["gold", "silver", "bronze"];
+const LANGUAGES: [&str; 5] = ["rust", "java", "python", "go", "typescript"];
+const TEAMS: u32 = 20;
+const LISTED_REPOSITORIES: usize = 10;
+
+/// The volumes of a fixture. The default is a small smoke run; the README lists the flags of the
+/// scale profile in ledger:REQ-0063.
+#[derive(Clone, Debug)]
+pub struct Scale {
+    pub repositories: u32,
+    pub attestations: u32,
+    pub owners: u32,
+    pub viewers: u32,
+    pub access_per_repository: u32,
+    pub bindings_per_owner: u32,
+    pub assignments_per_owner: u32,
+    pub classes_per_owner: u32,
+    pub results_per_attestation: u32,
+}
+
+impl Scale {
+    pub const DEFAULT: Self = Self {
+        repositories: 1_000,
+        attestations: 20_000,
+        owners: 1,
+        viewers: 1,
+        access_per_repository: 1,
+        bindings_per_owner: 50,
+        assignments_per_owner: 200,
+        classes_per_owner: 20,
+        results_per_attestation: 4,
+    };
+
+    pub fn validate(&self) -> Result<(), &'static str> {
+        let counts = [
+            self.repositories,
+            self.attestations,
+            self.owners,
+            self.viewers,
+            self.access_per_repository,
+            self.bindings_per_owner,
+            self.assignments_per_owner,
+            self.classes_per_owner,
+        ];
+        if counts.contains(&0) {
+            return Err("every volume must be at least 1");
+        }
+        if self.owners > self.repositories {
+            return Err("every owner needs at least one repository");
+        }
+        if self.results_per_attestation == 0 || !self.results_per_attestation.is_multiple_of(2) {
+            return Err("the results per attestation must be even, one half per Rule Set");
+        }
+        Ok(())
+    }
+
+    /// The checks in each of the two Rule Sets that every attestation binds.
+    pub fn set_members(&self) -> u32 {
+        self.results_per_attestation / 2
+    }
+}
+
+impl Default for Scale {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
 
 pub fn epoch() -> DateTime<Utc> {
     DateTime::UNIX_EPOCH + TimeDelta::seconds(1_767_225_600)
@@ -15,11 +82,14 @@ pub fn epoch() -> DateTime<Utc> {
 pub struct Dataset {
     pub repositories: Vec<Repository>,
     pub attestations: Vec<Attestation>,
+    pub policies: Vec<Policy>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct Repository {
+    pub owner: String,
     pub name: String,
+    pub properties: BTreeMap<&'static str, String>,
     pub head: String,
     pub profile: Profile,
 }
@@ -35,6 +105,7 @@ pub enum Profile {
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct Attestation {
+    pub owner: String,
     pub repository: String,
     pub id: String,
     pub commit: String,
@@ -45,9 +116,63 @@ pub struct Attestation {
     pub rule_group: u32,
 }
 
+/// A policy that an owner binds, as the body of its registrations.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Policy {
+    pub owner: String,
+    pub repository: String,
+    pub classes: BTreeMap<String, Class>,
+    pub assignments: Vec<Assignment>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Class {
+    Attribute {
+        name: &'static str,
+        values: Vec<String>,
+    },
+    Repositories {
+        repositories: Vec<String>,
+    },
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Assignment {
+    pub rule_set: RuleSet,
+    pub classes: Vec<String>,
+    pub stages: Vec<Stage>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct RuleSet {
+    pub source: &'static str,
+    pub path: &'static str,
+    pub id: String,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Stage {
+    pub date: &'static str,
+    pub minimum_version: String,
+}
+
+pub fn owner_name(number: u32) -> String {
+    format!("benchmark-{number:02}")
+}
+
+pub fn identity(owner: &str, repository: &str) -> String {
+    format!("github.com/{owner}/{repository}")
+}
+
 impl Dataset {
-    pub fn generate(seed: u64, repositories: u32, attestations: u32) -> Self {
-        assert!(repositories > 0 && attestations > 0);
+    pub fn generate(seed: u64, scale: &Scale) -> Self {
+        assert!(scale.validate().is_ok(), "the scale is invalid");
+        let Scale {
+            repositories,
+            attestations,
+            ..
+        } = *scale;
         let mut ranking: Vec<_> = (0..repositories)
             .map(|number| (hash(seed, "rank", number), number))
             .collect();
@@ -60,7 +185,9 @@ impl Dataset {
             repositories: (0..repositories)
                 .zip(&ranking)
                 .map(|(rank, (_, number))| Repository {
+                    owner: owner_name(rank % scale.owners),
                     name: format!("repo-{number:06}"),
+                    properties: properties(&hash(seed, "properties", *number)),
                     head: hex(&hash(seed, "head", *number)),
                     profile: match rank {
                         rank if rank >= active => Profile::NeverIntegrated,
@@ -71,6 +198,7 @@ impl Dataset {
                 })
                 .collect(),
             attestations: Vec::with_capacity(attestations as usize),
+            policies: Vec::new(),
         };
 
         for number in 0..attestations {
@@ -88,6 +216,7 @@ impl Dataset {
                 repository.head.clone_from(&commit);
             }
             data.attestations.push(Attestation {
+                owner: repository.owner.clone(),
                 repository: repository.name.clone(),
                 id: Uuid::from_u128(id).to_string(),
                 commit,
@@ -99,11 +228,111 @@ impl Dataset {
                 },
                 version: format!("v1.{sequence}.0"),
                 target: ["staging", "production", "canary"][sequence as usize % 3],
-                rule_group: 1 + rank % 119,
+                rule_group: 1 + rank % (RULE_SETS - 1),
             });
         }
 
+        data.policies = policies(&data.repositories, scale);
         data
+    }
+}
+
+fn properties(hash: &[u8; 32]) -> BTreeMap<&'static str, String> {
+    BTreeMap::from([
+        ("tier", TIERS[usize::from(hash[0]) % TIERS.len()].to_owned()),
+        ("team", format!("team-{:02}", u32::from(hash[1]) % TEAMS)),
+        (
+            "language",
+            LANGUAGES[usize::from(hash[2]) % LANGUAGES.len()].to_owned(),
+        ),
+    ])
+}
+
+/// Binds the first repositories of each owner as policies. The owner's classes are spread over
+/// those policies, and the assignments over the policies that declare a class, because an
+/// assignment names classes of its own policy.
+fn policies(repositories: &[Repository], scale: &Scale) -> Vec<Policy> {
+    let mut policies = Vec::new();
+    for owner in 0..scale.owners {
+        let owner = owner_name(owner);
+        let siblings: Vec<_> = repositories
+            .iter()
+            .filter(|repository| repository.owner == owner)
+            .collect();
+        let bound = siblings.len().min(scale.bindings_per_owner as usize);
+        let holders = bound.min(scale.classes_per_owner as usize);
+        let mut owner_policies: Vec<_> = siblings[..bound]
+            .iter()
+            .map(|repository| Policy {
+                owner: owner.clone(),
+                repository: repository.name.clone(),
+                classes: BTreeMap::new(),
+                assignments: Vec::new(),
+            })
+            .collect();
+        for class in 0..scale.classes_per_owner {
+            owner_policies[class as usize % bound]
+                .classes
+                .insert(class_id(class), class_of(&owner, &siblings, class));
+        }
+        for number in 0..scale.assignments_per_owner as usize {
+            let policy = &mut owner_policies[number % holders];
+            let declared: Vec<_> = policy.classes.keys().cloned().collect();
+            policy.assignments.push(Assignment {
+                rule_set: RuleSet {
+                    source: "github.com/benchmark/rules",
+                    path: "sets",
+                    id: format!("set-{}", number * 7 % RULE_SETS as usize),
+                },
+                classes: vec![declared[number / holders % declared.len()].clone()],
+                stages: vec![
+                    Stage {
+                        date: "2026-01-01",
+                        minimum_version: "1.0".to_owned(),
+                    },
+                    Stage {
+                        date: "2026-03-01",
+                        minimum_version: format!("1.{}", 1 + number % 5),
+                    },
+                ],
+            });
+        }
+        policies.extend(owner_policies);
+    }
+    policies
+}
+
+fn class_id(number: u32) -> String {
+    format!("class-{number:02}")
+}
+
+fn class_of(owner: &str, siblings: &[&Repository], number: u32) -> Class {
+    let variant = (number / 4) as usize;
+    match number % 4 {
+        0 => Class::Attribute {
+            name: "tier",
+            values: vec![TIERS[variant % TIERS.len()].to_owned()],
+        },
+        1 => Class::Attribute {
+            name: "team",
+            values: (0..3)
+                .map(|offset| format!("team-{:02}", (number + offset) % TEAMS))
+                .collect(),
+        },
+        2 => Class::Attribute {
+            name: "language",
+            values: vec![LANGUAGES[variant % LANGUAGES.len()].to_owned()],
+        },
+        _ => Class::Repositories {
+            repositories: (0..siblings.len().min(LISTED_REPOSITORIES))
+                .map(|offset| {
+                    identity(
+                        owner,
+                        &siblings[(number as usize + offset) % siblings.len()].name,
+                    )
+                })
+                .collect(),
+        },
     }
 }
 
@@ -121,6 +350,6 @@ fn hex(bytes: &[u8; 32]) -> String {
 
 impl Attestation {
     pub fn repository_identity(&self) -> String {
-        format!("github.com/{OWNER}/{}", self.repository)
+        identity(&self.owner, &self.repository)
     }
 }

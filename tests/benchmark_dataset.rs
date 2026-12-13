@@ -1,15 +1,16 @@
 #[path = "../tools/read-benchmark/dataset.rs"]
 mod dataset;
 
-use dataset::{ATTESTATIONS, Dataset, Profile, REPOSITORIES, epoch};
-use std::collections::HashSet;
+use dataset::{Class, Dataset, Profile, Scale, epoch, identity};
+use std::collections::{BTreeMap, HashSet};
 use uuid::Uuid;
 
 #[test]
 fn the_default_benchmark_fixture_is_seeded_and_has_mixed_repository_profiles() {
-    let data = Dataset::generate(42, REPOSITORIES, ATTESTATIONS);
-    assert_eq!(data, Dataset::generate(42, REPOSITORIES, ATTESTATIONS));
-    assert_ne!(data, Dataset::generate(43, REPOSITORIES, ATTESTATIONS));
+    let scale = Scale::default();
+    let data = Dataset::generate(42, &scale);
+    assert_eq!(data, Dataset::generate(42, &scale));
+    assert_ne!(data, Dataset::generate(43, &scale));
     assert_eq!(data.repositories.len(), 1_000);
     assert_eq!(data.attestations.len(), 20_000);
 
@@ -57,7 +58,12 @@ fn the_default_benchmark_fixture_is_seeded_and_has_mixed_repository_profiles() {
 #[test]
 fn benchmark_fixture_honors_small_counts_and_preserves_attestation_order() {
     for (repositories, attestations) in [(1, 1), (3, 17), (17, 3)] {
-        let data = Dataset::generate(1, repositories, attestations);
+        let scale = Scale {
+            repositories,
+            attestations,
+            ..Scale::default()
+        };
+        let data = Dataset::generate(1, &scale);
         assert_eq!(data.repositories.len(), repositories as usize);
         assert_eq!(data.attestations.len(), attestations as usize);
         assert!(
@@ -76,5 +82,153 @@ fn benchmark_fixture_honors_small_counts_and_preserves_attestation_order() {
             assert!(row.received_at < epoch());
             assert!((1..120).contains(&row.rule_group));
         }
+    }
+}
+
+fn profile() -> Scale {
+    Scale {
+        repositories: 10_000,
+        attestations: 1,
+        owners: 20,
+        viewers: 200,
+        access_per_repository: 30,
+        results_per_attestation: 20,
+        ..Scale::default()
+    }
+}
+
+#[test]
+fn the_scale_profile_spreads_repositories_over_owners_with_properties() {
+    let data = Dataset::generate(7, &profile());
+    let mut per_owner = BTreeMap::<_, u32>::new();
+    for repository in &data.repositories {
+        *per_owner.entry(repository.owner.as_str()).or_default() += 1;
+        assert_eq!(
+            repository.properties.keys().copied().collect::<Vec<_>>(),
+            ["language", "team", "tier"]
+        );
+    }
+    assert_eq!(per_owner.len(), 20);
+    assert!(per_owner.values().all(|count| *count == 500));
+    let values: HashSet<_> = data
+        .repositories
+        .iter()
+        .map(|repository| &repository.properties["team"])
+        .collect();
+    assert_eq!(values.len(), 20);
+    assert_eq!(profile().set_members(), 10);
+}
+
+#[test]
+fn the_scale_profile_binds_policies_with_classes_assignments_and_stages_per_owner() {
+    let data = Dataset::generate(7, &profile());
+    let mut owners = BTreeMap::<&str, Vec<_>>::new();
+    for policy in &data.policies {
+        owners
+            .entry(policy.owner.as_str())
+            .or_default()
+            .push(policy);
+    }
+    assert_eq!(owners.len(), 20);
+    for (owner, policies) in owners {
+        let sources: HashSet<_> = policies.iter().map(|policy| &policy.repository).collect();
+        assert_eq!(sources.len(), 50);
+        assert!(
+            data.repositories
+                .iter()
+                .filter(|repository| sources.contains(&repository.name))
+                .all(|repository| repository.owner == owner)
+        );
+        assert_eq!(
+            policies
+                .iter()
+                .map(|policy| policy.classes.len())
+                .sum::<usize>(),
+            20
+        );
+        assert_eq!(
+            policies
+                .iter()
+                .map(|policy| policy.assignments.len())
+                .sum::<usize>(),
+            200
+        );
+        for policy in policies {
+            for assignment in &policy.assignments {
+                assert_eq!(assignment.classes.len(), 1);
+                assert!(
+                    assignment
+                        .classes
+                        .iter()
+                        .all(|class| policy.classes.contains_key(class))
+                );
+                assert!(
+                    assignment
+                        .stages
+                        .is_sorted_by(|left, right| left.date < right.date)
+                );
+                assert!(assignment.rule_set.id.starts_with("set-"));
+            }
+            for class in policy.classes.values() {
+                if let Class::Repositories { repositories } = class {
+                    let listed: HashSet<_> = repositories.iter().collect();
+                    assert_eq!(listed.len(), repositories.len());
+                    assert!(repositories.iter().all(
+                        |listed| *listed == identity(owner, listed.rsplit('/').next().unwrap())
+                    ));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn small_scales_bind_no_more_policies_than_an_owner_has_repositories() {
+    let scale = Scale {
+        repositories: 6,
+        attestations: 6,
+        owners: 3,
+        bindings_per_owner: 50,
+        classes_per_owner: 20,
+        assignments_per_owner: 5,
+        ..Scale::default()
+    };
+    let data = Dataset::generate(3, &scale);
+    assert_eq!(data.policies.len(), 6);
+    for policy in &data.policies {
+        assert!(policy.assignments.iter().all(|assignment| {
+            assignment
+                .classes
+                .iter()
+                .all(|class| policy.classes.contains_key(class))
+        }));
+    }
+    assert_eq!(
+        data.policies
+            .iter()
+            .map(|policy| policy.assignments.len())
+            .sum::<usize>(),
+        3 * 5
+    );
+}
+
+#[test]
+fn a_scale_needs_even_results_and_no_more_owners_than_repositories() {
+    assert!(Scale::default().validate().is_ok());
+    for scale in [
+        Scale {
+            results_per_attestation: 3,
+            ..Scale::default()
+        },
+        Scale {
+            owners: 2_000,
+            ..Scale::default()
+        },
+        Scale {
+            viewers: 0,
+            ..Scale::default()
+        },
+    ] {
+        assert!(scale.validate().is_err());
     }
 }

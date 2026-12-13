@@ -4,7 +4,7 @@ mod reads;
 use anyhow::{Context, Result};
 use chrono::{TimeDelta, Utc};
 use clap::Parser;
-use dataset::Dataset;
+use dataset::{Dataset, Scale};
 use ledger::{config::OverviewConfig, database, http};
 use sqlx::{
     AssertSqlSafe, Connection, PgConnection,
@@ -25,17 +25,63 @@ struct Args {
     database_url: String,
     #[arg(long, default_value_t = 1)]
     seed: u64,
-    #[arg(long, default_value_t = NonZeroU32::new(dataset::REPOSITORIES).unwrap())]
-    repositories: NonZeroU32,
-    #[arg(long, default_value_t = NonZeroU32::new(dataset::ATTESTATIONS).unwrap())]
-    attestations: NonZeroU32,
+    #[arg(long, default_value_t = Scale::DEFAULT.repositories, value_parser = at_least_one())]
+    repositories: u32,
+    #[arg(long, default_value_t = Scale::DEFAULT.attestations, value_parser = at_least_one())]
+    attestations: u32,
+    /// Owners that share the repositories evenly.
+    #[arg(long, default_value_t = Scale::DEFAULT.owners, value_parser = at_least_one())]
+    owners: u32,
+    /// Viewers 1 to N. Viewer 1 is listed on every repository and issues the timed reads.
+    #[arg(long, default_value_t = Scale::DEFAULT.viewers, value_parser = at_least_one())]
+    viewers: u32,
+    /// Access rows per repository, the listed viewers included.
+    #[arg(long, default_value_t = Scale::DEFAULT.access_per_repository, value_parser = at_least_one())]
+    access_per_repository: u32,
+    /// Bound policies per owner.
+    #[arg(long, default_value_t = Scale::DEFAULT.bindings_per_owner, value_parser = at_least_one())]
+    bindings: u32,
+    /// Policy assignments per owner.
+    #[arg(long, default_value_t = Scale::DEFAULT.assignments_per_owner, value_parser = at_least_one())]
+    assignments: u32,
+    /// Policy classes per owner.
+    #[arg(long, default_value_t = Scale::DEFAULT.classes_per_owner, value_parser = at_least_one())]
+    classes: u32,
+    /// Results per attestation, half from each of its two Rule Sets.
+    #[arg(long, default_value_t = Scale::DEFAULT.results_per_attestation, value_parser = at_least_one())]
+    results: u32,
     #[arg(long, default_value = "20")]
     repeats: NonZeroU32,
+    /// Cancels a read that runs longer and reports it as over budget instead of timing it.
+    #[arg(long)]
+    timeout_seconds: Option<NonZeroU32>,
+}
+
+fn at_least_one() -> clap::builder::RangedI64ValueParser<u32> {
+    clap::value_parser!(u32).range(1..)
+}
+
+impl Args {
+    fn scale(&self) -> Scale {
+        Scale {
+            repositories: self.repositories,
+            attestations: self.attestations,
+            owners: self.owners,
+            viewers: self.viewers,
+            access_per_repository: self.access_per_repository,
+            bindings_per_owner: self.bindings,
+            assignments_per_owner: self.assignments,
+            classes_per_owner: self.classes,
+            results_per_attestation: self.results,
+        }
+    }
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = Args::parse();
+    let scale = args.scale();
+    scale.validate().map_err(anyhow::Error::msg)?;
     let options: PgConnectOptions = args
         .database_url
         .parse()
@@ -73,33 +119,59 @@ async fn main() -> Result<()> {
         .await?;
     database::migrate(&pool).await?;
 
-    let data = Dataset::generate(args.seed, args.repositories.get(), args.attestations.get());
+    let data = Dataset::generate(args.seed, &scale);
     let mut transaction = pool.begin().await?;
-    sqlx::query("create temporary table fixture on commit drop as select $1::jsonb as data, $2::timestamptz as epoch")
-        .bind(sqlx::types::Json(&data))
-        .bind(dataset::epoch())
-        .execute(&mut *transaction)
-        .await?;
+    sqlx::query(
+        "create temporary table fixture on commit drop as
+         select $1::jsonb as data, $2::timestamptz as epoch, $3::int as set_members,
+                $4::int as viewers, $5::int as access_per_repository",
+    )
+    .bind(sqlx::types::Json(&data))
+    .bind(dataset::epoch())
+    .bind(i32::try_from(scale.set_members())?)
+    .bind(i32::try_from(scale.viewers)?)
+    .bind(i32::try_from(scale.access_per_repository)?)
+    .execute(&mut *transaction)
+    .await?;
     sqlx::raw_sql(include_str!("seed.sql"))
         .execute(&mut *transaction)
         .await
         .context("cannot seed the benchmark schema")?;
     transaction.commit().await?;
-    // Analyze the fixture's remaining tables without touching other schemas.
+    let normalized = ledger::policy_normalization::backfill(&pool).await?;
+    // Analyze the fixture's tables without touching other schemas.
     sqlx::raw_sql(
         "analyze attestations, attestation_results, rule_registrations, rule_set_registrations, \
-         policy_registrations, release_facts, deployment_events, deployment_targets, \
-         repository_inventory, repository_head_observations, collector_heartbeats",
+         policy_registrations, policy_classes, policy_class_values, policy_assignments, \
+         policy_assignment_classes, policy_assignment_stages, policy_binding_events, \
+         release_facts, deployment_events, deployment_targets, repository_inventory, \
+         repository_access, repository_access_users, repository_properties, \
+         repository_property_history, repository_head_observations, collector_heartbeats, \
+         owner_administrators, owner_administrator_users",
     )
     .execute(&pool)
     .await?;
     println!(
-        "Seed {}: {} repositories, {} attestations",
+        "Seed {}: {} repositories of {} owners, {} attestations with {} results, \
+         {} viewers with {} access rows per repository, {} policies with {normalized} normalized \
+         registrations",
         args.seed,
         data.repositories.len(),
-        data.attestations.len()
+        scale.owners,
+        data.attestations.len(),
+        scale.results_per_attestation,
+        scale.viewers,
+        scale.access_per_repository,
+        data.policies.len(),
     );
 
+    if let Some(seconds) = args.timeout_seconds {
+        sqlx::query(AssertSqlSafe(format!(
+            "set statement_timeout = '{seconds}s'"
+        )))
+        .execute(&pool)
+        .await?;
+    }
     // Keep the fixed fixture heartbeat fresh for this run while retaining the normal grace period.
     let heartbeat_staleness =
         (Utc::now() - dataset::epoch()).max(TimeDelta::zero()) + TimeDelta::hours(1);
@@ -111,28 +183,12 @@ async fn main() -> Result<()> {
         .attestations
         .last()
         .context("the fixture has no attestations")?;
-    let cases = reads::cases(&router, sample).await?;
-    let mut timings = Vec::with_capacity(cases.len());
-    println!(
-        "Median ms     p95 ms  Read ({} timed requests after warm-up)",
-        args.repeats
-    );
-    for uri in cases {
-        reads::get(&router, &uri).await?;
-        let mut samples = Vec::with_capacity(args.repeats.get() as usize);
-        for _ in 0..args.repeats.get() {
-            let start = Instant::now();
-            reads::get(&router, &uri).await?;
-            samples.push(start.elapsed());
-        }
-        let (median, p95) = summarize(&mut samples);
-        println!(
-            "{:9.3}  {:9.3}  {uri}",
-            milliseconds(median),
-            milliseconds(p95)
-        );
-        timings.push((median, uri));
-    }
+    let policy = data
+        .policies
+        .first()
+        .context("the fixture has no policies")?;
+    let cases = reads::cases(&router, sample, policy).await?;
+    let mut timings = measure(&router, cases, &args).await?;
 
     // Enable PostgreSQL's EXPLAIN (ANALYZE, BUFFERS) instrumentation only for replay.
     sqlx::raw_sql(
@@ -160,6 +216,45 @@ async fn main() -> Result<()> {
         reads::get(&router, uri).await?;
     }
     Ok(())
+}
+
+async fn measure(
+    router: &axum::Router,
+    cases: Vec<String>,
+    args: &Args,
+) -> Result<Vec<(Duration, String)>> {
+    let mut timings = Vec::with_capacity(cases.len());
+    println!(
+        "Median ms     p95 ms  Read ({} timed requests after warm-up)",
+        args.repeats
+    );
+    for uri in cases {
+        if let Err(error) = reads::get(router, &uri).await {
+            let Some(limit) = args.timeout_seconds else {
+                return Err(error);
+            };
+            println!(
+                "{:>9}  {:>9}  {uri}  ({error:#}; cancelled after {limit} s)",
+                "over", "over"
+            );
+            continue;
+        }
+        let mut samples = Vec::with_capacity(args.repeats.get() as usize);
+        for _ in 0..args.repeats.get() {
+            let start = Instant::now();
+            reads::get(router, &uri).await?;
+            samples.push(start.elapsed());
+        }
+        let (median, p95) = summarize(&mut samples);
+        println!(
+            "{:9.3}  {:9.3}  {uri}",
+            milliseconds(median),
+            milliseconds(p95)
+        );
+        timings.push((median, uri));
+    }
+
+    Ok(timings)
 }
 
 fn summarize(samples: &mut [Duration]) -> (Duration, Duration) {

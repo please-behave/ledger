@@ -1,41 +1,70 @@
 create temporary table fixture_runs on commit drop as
-select r.*, 'github.com/benchmark/' || r.repository as identity
+select r.*, 'github.com/' || r.owner || '/' || r.repository as identity
 from fixture
 cross join lateral jsonb_to_recordset(data->'attestations') as r(
-    repository text, id uuid, commit text, received_at timestamptz,
+    owner text, repository text, id uuid, commit text, received_at timestamptz,
     overall text, version text, target text, rule_group integer
 );
 
 create temporary table fixture_repositories on commit drop as
-select r.* from fixture
-cross join lateral jsonb_to_recordset(data->'repositories') as r(name text, head text, profile text);
+select r.owner, r.name, r.head, r.profile, r.properties,
+       row_number() over (order by r.owner, r.name) as ordinal
+from fixture
+cross join lateral jsonb_to_recordset(data->'repositories') as r(
+    owner text, name text, head text, profile text, properties jsonb
+);
+
+create temporary table fixture_policies on commit drop as
+select r.*, 'github.com/' || r.owner || '/' || r.repository as source
+from fixture
+cross join lateral jsonb_to_recordset(data->'policies') as r(
+    owner text, repository text, classes jsonb, assignments jsonb
+);
 
 insert into repository_inventory
     (platform, host, owner, name, sender, default_branch, archived, fork,
      first_seen_at, last_seen_at, last_activity_at)
-select 'github', 'github.com', 'benchmark', name, 'benchmark', 'main', false, false,
+select 'github', 'github.com', owner, name, 'benchmark', 'main', false, false,
        epoch - interval '1 year', epoch, epoch - interval '1 day'
 from fixture_repositories cross join fixture;
 
 insert into repository_access (platform, host, owner, name, coverage, read_at)
-select 'github', 'github.com', 'benchmark', name, 'all', now()
+select 'github', 'github.com', owner, name, 'all', now()
 from fixture_repositories;
 
+-- Viewer 1 is listed on every repository. The other rows walk through a population of four times
+-- the larger of the viewers and the rows per repository, so that no user repeats on a repository.
 insert into repository_access_users
     (platform, host, owner, name, user_id, permission, administrator)
-select 'github', 'github.com', 'benchmark', name, 1, 'pull', false
-from fixture_repositories;
+select 'github', 'github.com', r.owner, r.name,
+       case when n = 0 then 1
+            else 2 + ((r.ordinal + n - 1) % (4 * greatest(f.viewers, f.access_per_repository) - 1))
+       end,
+       'pull', false
+from fixture_repositories r
+cross join fixture f
+cross join lateral generate_series(0, f.access_per_repository - 1) n;
+
+insert into repository_properties (platform, host, owner, name, properties, since, coverage)
+select 'github', 'github.com', owner, name, properties, epoch - interval '1 day', 'known'
+from fixture_repositories cross join fixture;
+
+insert into repository_property_history
+    (platform, host, owner, name, properties, coverage, observed_at)
+select 'github', 'github.com', owner, name, properties, 'known', epoch - interval '1 day'
+from fixture_repositories cross join fixture
+order by owner, name;
 
 insert into collector_heartbeats (sender, platform, host, scope, completed_at)
 select 'benchmark', 'github', 'github.com', 'benchmark/*', epoch from fixture;
 
 insert into repository_head_observations
     (platform, host, owner, name, sender, branch, commit_sha, committed_at, observed_at, received_at)
-select 'github', 'github.com', 'benchmark', repository, 'benchmark', 'main', commit,
+select 'github', 'github.com', owner, repository, 'benchmark', 'main', commit,
        received_at - interval '2 seconds', received_at - interval '1 second', received_at
 from fixture_runs
 union all
-select 'github', 'github.com', 'benchmark', name, 'benchmark', 'main', head,
+select 'github', 'github.com', owner, name, 'benchmark', 'main', head,
        epoch - interval '2 days', epoch - interval '2 days', epoch - interval '2 days'
 from fixture_repositories cross join fixture
 where profile in ('overdue', 'never_integrated');
@@ -46,7 +75,7 @@ select 'github.com/benchmark/rules', 'checks', 'check-' || n, '1.0', 'check',
        'Benchmark check ' || lpad(n::text, 3, '0'), 'Synthetic check for the read benchmark.',
        'v1:sha256:' || encode(sha256(('check-' || n)::bytea), 'hex'),
        'benchmark', repeat('a', 64), epoch - interval '1 year'
-from generate_series(0, 239) n cross join fixture;
+from fixture cross join generate_series(0, set_members * 120 - 1) n;
 
 insert into rule_set_registrations
     (source, path, id, version, name, description, members, digest, sender, commit_sha, registered_at)
@@ -55,42 +84,49 @@ select 'github.com/benchmark/rules', 'sets', 'set-' || n, '1.0',
        (select json_agg(json_build_object(
            'source', source, 'path', path, 'id', id, 'version', version, 'enabled', true
        ) order by id)
-        from rule_registrations where id in ('check-' || (2 * n), 'check-' || (2 * n + 1))),
+        from rule_registrations
+        where id in (select 'check-' || (n * set_members + i) from generate_series(0, set_members - 1) i)),
        'v1:sha256:' || encode(sha256(('set-' || n)::bytea), 'hex'),
        'benchmark', repeat('a', 64), epoch - interval '1 year'
-from generate_series(0, 119) n cross join fixture;
+from fixture cross join generate_series(0, 119) n;
 
 insert into policy_registrations
     (source, path, ref, version, commit_sha, document, digest, sender, registered_at)
-select 'github.com/benchmark/' || name, '.', 'refs/heads/main', '1.' || n, head,
+select p.source, '.', 'refs/heads/main', '1.' || n, r.head,
        jsonb_build_object('kind', 'please-behave/policy', 'format', 2, 'version', '1.' || n,
-                          'classes', '{}'::jsonb, 'assignments', '[]'::jsonb),
-       'v2:sha256:' || encode(sha256(format('{"assignments":[],"classes":{},"version":"1.%s"}', n)::bytea), 'hex'),
-       'github.com/benchmark/' || name, epoch - interval '1 day' * (10 - n)
-from fixture_repositories cross join fixture cross join generate_series(1, 10) n;
+                          'classes', p.classes, 'assignments', p.assignments),
+       'v2:sha256:' || encode(sha256((p.source || '@1.' || n)::bytea), 'hex'),
+       p.source, epoch - interval '1 day' * (10 - n)
+from fixture_policies p
+join fixture_repositories r on (r.owner, r.name) = (p.owner, p.repository)
+cross join fixture cross join generate_series(1, 10) n;
 
 insert into owner_administrators (platform, host, owner, coverage, read_at)
-values ('github', 'github.com', 'benchmark', 'known', now());
+select 'github', 'github.com', owner, 'known', now()
+from (select distinct owner from fixture_repositories) owners;
 
 insert into owner_administrator_users (platform, host, owner, user_id)
-values ('github', 'github.com', 'benchmark', 1);
+select 'github', 'github.com', owner, 1
+from (select distinct owner from fixture_repositories) owners;
 
 insert into policy_binding_events
     (platform, host, owner, source, path, ref, event, actor_id, actor_name, occurred_at)
-select 'github', 'github.com', 'benchmark', 'github.com/benchmark/' || name, '.', 'refs/heads/main',
+select 'github', 'github.com', owner, source, '.', 'refs/heads/main',
        case when n = 2 then 'unbound' else 'bound' end, 1, 'Benchmark viewer',
        epoch - interval '1 day' * (3 - n)
-from (select name from fixture_repositories order by name limit 100) sources
+from fixture_policies
 cross join fixture cross join generate_series(1, 3) n
-order by n, name;
+order by n, owner, source;
 
 create temporary table fixture_results on commit drop as
-select a.id as attestation_id, m.position::integer - 1 as position, r.*,
-       case when m.position = 1 then a.overall else 'PASS' end as status
+select a.id as attestation_id, m.position::integer as position, r.*,
+       case when m.position = 0 then a.overall else 'PASS' end as status
 from fixture_runs a
-cross join lateral unnest(array[0, 1, 2 * a.rule_group, 2 * a.rule_group + 1])
-    with ordinality as m(rule_number, position)
-join rule_registrations r on r.id = 'check-' || m.rule_number;
+cross join fixture f
+cross join lateral generate_series(0, 2 * f.set_members - 1) as m(position)
+join rule_registrations r
+  on r.id = 'check-' || ((case when m.position < f.set_members then 0 else a.rule_group end)
+                         * f.set_members + m.position % f.set_members);
 
 create temporary table fixture_documents on commit drop as
 select attestation_id, jsonb_agg(jsonb_build_object(

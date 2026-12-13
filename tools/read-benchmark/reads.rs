@@ -4,18 +4,23 @@ use form_urlencoded::Serializer;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-use crate::dataset::Attestation;
+use crate::dataset::{Attestation, Policy, identity};
 
 const RULES: &str = "github.com/benchmark/rules";
 
-pub async fn cases(router: &Router, attestation: &Attestation) -> Result<Vec<String>> {
+pub async fn cases(
+    router: &Router,
+    attestation: &Attestation,
+    bound: &Policy,
+) -> Result<Vec<String>> {
     let repository = attestation.repository_identity();
     let scope = [("repository", repository.as_str())];
     let commit = [scope[0], ("commit", attestation.commit.as_str())];
     let rule = [("source", RULES), ("path", "checks"), ("id", "check-0")];
     let set = [("source", RULES), ("path", "sets"), ("id", "set-0")];
+    let source = identity(&bound.owner, &bound.repository);
     let policy = [
-        ("source", repository.as_str()),
+        ("source", source.as_str()),
         ("path", "."),
         ("ref", "refs/heads/main"),
     ];
@@ -41,7 +46,7 @@ pub async fn cases(router: &Router, attestation: &Attestation) -> Result<Vec<Str
     let binding_query = [
         ("platform", "github"),
         ("host", "github.com"),
-        ("owner", "benchmark"),
+        ("owner", bound.owner.as_str()),
     ];
     let first = uri("/v1/policy-bindings", binding_query);
     let page: Value = serde_json::from_slice(&get(router, &first).await?)?;
@@ -72,7 +77,12 @@ pub async fn cases(router: &Router, attestation: &Attestation) -> Result<Vec<Str
             .copied()
             .chain([("limit", page_size.as_str())]);
         let first = uri(path, query.clone());
-        let page: Vec<Value> = serde_json::from_slice(&get(router, &first).await?)
+        // A page that cannot be read has no cursor; the measurement reports the failure itself.
+        let Ok(bytes) = get(router, &first).await else {
+            reads.push(first);
+            continue;
+        };
+        let page: Vec<Value> = serde_json::from_slice(&bytes)
             .with_context(|| format!("cannot decode the page at {first}"))?;
         if let Some(last) = page.last().filter(|_| page.len() == limit) {
             let before = cursor.encode(last)?;
