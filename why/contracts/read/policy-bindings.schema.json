@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Policy bindings and history",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["bindings", "history", "next_before", "viewer_administers_owner"],
+  "properties": {
+    "bindings": { "type": "array", "items": { "$ref": "#/$defs/binding" } },
+    "history": { "type": "array", "items": { "$ref": "#/$defs/event" } },
+    "next_before": {
+      "anyOf": [{ "$ref": "#/$defs/eventId" }, { "type": "null" }]
+    },
+    "viewer_administers_owner": {
+      "$ref": "repository-overview.schema.json#/$defs/repository/properties/viewer_administers_owner"
+    }
+  },
+  "$defs": {
+    "eventId": { "type": "string", "pattern": "^[1-9][0-9]{0,18}(?![\\s\\S])" },
+    "registration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "commit", "registered_at"],
+      "properties": {
+        "version": { "$ref": "policy-registrations.schema.json#/properties/registrations/items/properties/version" },
+        "commit": { "$ref": "policy-registrations.schema.json#/properties/registrations/items/properties/commit" },
+        "registered_at": { "$ref": "policy-registrations.schema.json#/properties/registrations/items/properties/registered_at" }
+      }
+    },
+    "binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["policy", "actor", "actor_name", "occurred_at", "registration"],
+      "properties": {
+        "policy": { "$ref": "../ingest/policy-registration.schema.json#/$defs/source" },
+        "actor": { "$ref": "../ingest/repository-monitoring.schema.json#/properties/actor" },
+        "actor_name": { "$ref": "../ingest/repository-monitoring.schema.json#/properties/actor_name" },
+        "occurred_at": { "$ref": "rule.schema.json#/items/properties/registered_at" },
+        "registration": {
+          "anyOf": [{ "$ref": "#/$defs/registration" }, { "type": "null" }]
+        }
+      }
+    },
+    "event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "policy", "event", "actor", "actor_name", "occurred_at"],
+      "properties": {
+        "id": { "$ref": "#/$defs/eventId" },
+        "policy": { "$ref": "#/$defs/binding/properties/policy" },
+        "event": { "enum": ["bound", "unbound"] },
+        "actor": { "$ref": "#/$defs/binding/properties/actor" },
+        "actor_name": { "$ref": "#/$defs/binding/properties/actor_name" },
+        "occurred_at": { "$ref": "#/$defs/binding/properties/occurred_at" }
+      }
+    }
+  }
+}

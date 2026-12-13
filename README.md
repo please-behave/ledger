@@ -30,6 +30,8 @@ The ledger accepts attestations with `POST /v1/attestations` and serves them wit
 
 The gateway submits policies with `POST /v1/policy-registrations`. The [registration contract](why/contracts/ingest/policy-registration.md) lists the `LEDGER_POLICY_*` bounds and their defaults. `GET /v1/policy-registrations` serves the [registration history](why/contracts/read/policy-registrations.md) and highest version for one visible policy source.
 
+The cockpit uses the [policy binding write endpoints](why/contracts/ingest/policy-bindings.md) on behalf of owner administrators. `GET /v1/policy-bindings` serves the [active bindings and paged history](why/contracts/read/policy-bindings.md) for a visible owner.
+
 Trusted collectors send repository inventory, optional per-repository user access and visibility, default-branch head observations and sync heartbeats through the ledger's [internal platform sync endpoint](why/contracts/ingest/platform-sync.md).
 The ledger appends a head only when it differs from the nearest stored earlier observation for that repository and branch, or when no earlier observation exists. Exact retries leave the original observation intact.
 
@@ -59,7 +61,7 @@ ledger migrations in a new schema and keeps that schema for inspection. The
 same seed and volume settings produce the same records and timestamps. The
 fixture includes passing and failing checks, uncovered heads, repositories
 without attestations, releases, three deployment targets and Rule Set
-registrations and bindings, and policy registrations. The benchmark extends the overview's heartbeat
+registrations and bindings, and policy registrations and binding events. The benchmark extends the overview's heartbeat
 freshness window to cover the fixture's fixed timeline.
 
 The tool measures all read API routes in process, including response

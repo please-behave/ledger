@@ -38,6 +38,20 @@ pub async fn cases(router: &Router, attestation: &Attestation) -> Result<Vec<Str
         uri("/v1/policy-registrations", policy),
         "/v1/repositories/completed-rule-sets".to_owned(),
     ];
+    let binding_query = [
+        ("platform", "github"),
+        ("host", "github.com"),
+        ("owner", "benchmark"),
+    ];
+    let first = uri("/v1/policy-bindings", binding_query);
+    let page: Value = serde_json::from_slice(&get(router, &first).await?)?;
+    if let Some(before) = page["next_before"].as_str() {
+        reads.push(uri(
+            "/v1/policy-bindings",
+            binding_query.into_iter().chain([("before", before)]),
+        ));
+    }
+    reads.push(first);
 
     for (path, filter, limit, cursor) in [
         ("/v1/attestations", &[][..], 10, Cursor::Id),

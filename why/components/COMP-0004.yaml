@@ -26,6 +26,7 @@ files:
   - src/rule_digest.rs
   - src/rule_set_registration.rs
   - src/policy_registration.rs
+  - why/contracts/ingest/policy-bindings.schema.json
   - why/contracts/ingest/rule-registration.schema.json
   - why/contracts/ingest/rule-set-registration.schema.json
   - why/contracts/ingest/policy-registration.schema.json

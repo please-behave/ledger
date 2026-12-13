@@ -120,6 +120,7 @@ pub struct PolicyLimits {
     pub(crate) assignments: usize,
     pub(crate) stages: usize,
     pub(crate) repositories: usize,
+    pub(crate) bindings_per_owner: usize,
 }
 
 impl Default for PolicyLimits {
@@ -130,6 +131,7 @@ impl Default for PolicyLimits {
             assignments: 100,
             stages: 256,
             repositories: 256,
+            bindings_per_owner: 100,
         }
     }
 }
@@ -143,6 +145,10 @@ impl PolicyLimits {
             assignments: policy_limit("LEDGER_POLICY_MAX_ASSIGNMENTS", defaults.assignments)?,
             stages: policy_limit("LEDGER_POLICY_MAX_STAGES", defaults.stages)?,
             repositories: policy_limit("LEDGER_POLICY_MAX_REPOSITORIES", defaults.repositories)?,
+            bindings_per_owner: policy_limit(
+                "LEDGER_POLICY_MAX_BINDINGS_PER_OWNER",
+                defaults.bindings_per_owner,
+            )?,
         })
     }
 }

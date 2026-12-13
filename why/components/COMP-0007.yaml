@@ -20,6 +20,8 @@ scope:
   - >-
     Appends policy registrations and reads their version history by source.
   - >-
+    Appends owner-authorized policy binding changes and reads the active bindings and event history for a visible owner.
+  - >-
     Serves the paged and filtered reads of attestations, rules, Rule Sets, releases, deployments and commit evidence.
 out_of_scope:
   - description: Validating documents against the ingest contracts.
@@ -37,6 +39,7 @@ must_not:
     Build a statement from request values other than through bound parameters.
 files:
   - src/database.rs
+  - src/policy_bindings.rs
   - migrations/20261121000000_create_attestations.sql
   - migrations/20261122000000_add_rule_identity.sql
   - migrations/20261122000001_index_rule_identity_version.sql
@@ -130,3 +133,6 @@ requirements:
   - REQ-0085
   - REQ-0089
   - REQ-0092
+  - REQ-0093
+  - REQ-0094
+  - REQ-0095

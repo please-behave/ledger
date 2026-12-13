@@ -10,7 +10,7 @@ scope:
   - >-
     Reads and validates the log filter.
   - >-
-    Reads and validates policy registration limits.
+    Reads and validates policy registration and binding limits.
 out_of_scope:
   - description: Deriving a repository's status from those thresholds.
     owner: COMP-0006
@@ -28,3 +28,4 @@ requirements:
   - REQ-0060
   - REQ-0084
   - REQ-0090
+  - REQ-0094

@@ -69,6 +69,21 @@ select 'github.com/benchmark/' || name, '.', 'refs/heads/main', '1.' || n, head,
        'github.com/benchmark/' || name, epoch - interval '1 day' * (10 - n)
 from fixture_repositories cross join fixture cross join generate_series(1, 10) n;
 
+insert into owner_administrators (platform, host, owner, coverage, read_at)
+values ('github', 'github.com', 'benchmark', 'known', now());
+
+insert into owner_administrator_users (platform, host, owner, user_id)
+values ('github', 'github.com', 'benchmark', 1);
+
+insert into policy_binding_events
+    (platform, host, owner, source, path, ref, event, actor_id, actor_name, occurred_at)
+select 'github', 'github.com', 'benchmark', 'github.com/benchmark/' || name, '.', 'refs/heads/main',
+       case when n = 2 then 'unbound' else 'bound' end, 1, 'Benchmark viewer',
+       epoch - interval '1 day' * (3 - n)
+from (select name from fixture_repositories order by name limit 100) sources
+cross join fixture cross join generate_series(1, 3) n
+order by n, name;
+
 create temporary table fixture_results on commit drop as
 select a.id as attestation_id, m.position::integer - 1 as position, r.*,
        case when m.position = 1 then a.overall else 'PASS' end as status

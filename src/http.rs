@@ -4,6 +4,9 @@ use crate::config::{OverviewConfig, PolicyLimits, ViewerConfig};
 use crate::database;
 use crate::deployment_fact::{DeploymentFact, DeploymentOutcome};
 use crate::platform_facts::PlatformSync;
+use crate::policy_bindings::{
+    self, Action as BindingAction, BindingRequest, Outcome as BindingOutcome,
+};
 use crate::policy_registration::{PolicyRequest, PolicySource};
 use crate::registration::{JsonObject, Outcome, OutcomeKind, RegistrationRequest};
 use crate::release_fact::{ReleaseFact, valid_release_key_part};
@@ -79,6 +82,7 @@ fn router_with_policy_limits(
         .route("/v1/rule-sets/detail", get(rule_set_detail))
         .route("/v1/rule-sets/compliance", get(rule_set_compliance))
         .route("/v1/policy-registrations", get(policy_registrations))
+        .route("/v1/policy-bindings", get(policy_bindings))
         .route(
             "/v1/repositories/completed-rule-sets",
             get(completed_rule_sets),
@@ -101,6 +105,8 @@ fn router_with_policy_limits(
             "/v1/policy-registrations",
             post(register_policies).layer(DefaultBodyLimit::max(MAX_INGEST_BODY_BYTES)),
         )
+        .route("/v1/policy-bindings", post(bind_policy))
+        .route("/v1/policy-bindings/remove", post(unbind_policy))
         .route(
             "/v1/target-registrations",
             post(register_targets).layer(DefaultBodyLimit::max(MAX_INGEST_BODY_BYTES)),
@@ -479,6 +485,95 @@ async fn policy_registrations(
         "highest_version": registrations.first().map(|registration| &registration.version),
         "registrations": registrations
     })))
+}
+
+async fn bind_policy(
+    State(pool): State<PgPool>,
+    Extension(config): Extension<ViewerConfig>,
+    Extension(limits): Extension<PolicyLimits>,
+    body: Bytes,
+) -> Result<StatusCode, StatusCode> {
+    change_policy_binding(&pool, &config, &limits, &body, BindingAction::Bind).await
+}
+
+async fn unbind_policy(
+    State(pool): State<PgPool>,
+    Extension(config): Extension<ViewerConfig>,
+    Extension(limits): Extension<PolicyLimits>,
+    body: Bytes,
+) -> Result<StatusCode, StatusCode> {
+    change_policy_binding(&pool, &config, &limits, &body, BindingAction::Unbind).await
+}
+
+async fn change_policy_binding(
+    pool: &PgPool,
+    config: &ViewerConfig,
+    limits: &PolicyLimits,
+    body: &[u8],
+    action: BindingAction,
+) -> Result<StatusCode, StatusCode> {
+    let request = BindingRequest::parse(body).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let outcome = request
+        .store(
+            pool,
+            action,
+            config.access_max_age,
+            limits.bindings_per_owner,
+        )
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "cannot change the policy binding");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
+    match outcome {
+        BindingOutcome::Accepted => Ok(StatusCode::NO_CONTENT),
+        BindingOutcome::NotAdministrator => Err(StatusCode::FORBIDDEN),
+        BindingOutcome::LimitReached => Err(StatusCode::CONFLICT),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BindingPage {
+    platform: String,
+    host: String,
+    owner: String,
+    limit: Option<i64>,
+    before: Option<String>,
+}
+
+async fn policy_bindings(
+    State(pool): State<PgPool>,
+    Extension(config): Extension<ViewerConfig>,
+    Extension(Viewer(viewer)): Extension<Viewer>,
+    Query(page): Query<BindingPage>,
+) -> Result<Json<policy_bindings::PolicyBindings>, StatusCode> {
+    let limit = page_limit(page.limit)?;
+    let before = page
+        .before
+        .map(|before| {
+            Viewer::parse(&before)
+                .map(|id| id.0)
+                .ok_or(StatusCode::BAD_REQUEST)
+        })
+        .transpose()?;
+    let owner = policy_bindings::Owner {
+        platform: page.platform,
+        host: page.host,
+        name: page.owner,
+    };
+    match owner.is_valid() {
+        Ok(true) => {}
+        Ok(false) => return Err(StatusCode::BAD_REQUEST),
+        Err(error) => {
+            tracing::error!(%error, "cannot validate the policy binding owner");
+            return Err(StatusCode::INTERNAL_SERVER_ERROR);
+        }
+    }
+    policy_bindings::read(&pool, &owner, viewer, config.access_max_age, limit, before)
+        .await
+        .map(Json)
+        .map_err(|error| read_failure(&error))
 }
 
 async fn register_targets(

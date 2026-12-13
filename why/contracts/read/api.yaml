@@ -218,3 +218,12 @@ contracts:
       - REQ-0078
       - REQ-0080
       - REQ-0092
+  - id: CON-0036
+    name: Policy Bindings and History
+    document: policy-bindings.md
+    schema: policy-bindings.schema.json
+    requirements:
+      - REQ-0063
+      - REQ-0078
+      - REQ-0087
+      - REQ-0095

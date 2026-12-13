@@ -18,6 +18,10 @@ static VALIDATOR: Contract = LazyLock::new(|| policy_validator(""));
 static SOURCE_VALIDATOR: Contract = LazyLock::new(|| policy_validator("#/$defs/source"));
 
 fn policy_validator(fragment: &str) -> Result<Validator> {
+    policy_contract(&format!("{REGISTRATION_SCHEMA}{fragment}"))
+}
+
+pub(crate) fn policy_contract(reference: &str) -> Result<Validator> {
     let schemas = [
         (
             REGISTRATION_SCHEMA,
@@ -31,6 +35,18 @@ fn policy_validator(fragment: &str) -> Result<Validator> {
             "rule-set-registration.schema.json",
             include_str!("../why/contracts/ingest/rule-set-registration.schema.json"),
         ),
+        (
+            "policy-bindings.schema.json",
+            include_str!("../why/contracts/ingest/policy-bindings.schema.json"),
+        ),
+        (
+            "repository-monitoring.schema.json",
+            include_str!("../why/contracts/ingest/repository-monitoring.schema.json"),
+        ),
+        (
+            "platform-sync.schema.json",
+            include_str!("../why/contracts/ingest/platform-sync.schema.json"),
+        ),
     ];
     let mut registry = Registry::new();
     for (name, schema) in schemas {
@@ -40,7 +56,7 @@ fn policy_validator(fragment: &str) -> Result<Validator> {
     jsonschema::options()
         .with_registry(&registry)
         .should_validate_formats(true)
-        .build(&json!({"$ref": format!("{SCHEMA_BASE}{REGISTRATION_SCHEMA}{fragment}")}))
+        .build(&json!({"$ref": format!("{SCHEMA_BASE}{reference}")}))
         .map_err(|error| anyhow!("invalid bundled policy schema: {error}"))
 }
 
@@ -55,9 +71,11 @@ pub(crate) struct PolicySource {
 
 impl PolicySource {
     pub fn is_valid(&self) -> Result<bool> {
-        Ok(is_valid(&SOURCE_VALIDATOR, &serde_json::to_value(self)?)?
-            && valid_source(&self.source)
-            && valid_branch_ref(&self.branch_ref))
+        Ok(is_valid(&SOURCE_VALIDATOR, &serde_json::to_value(self)?)? && self.valid_identity())
+    }
+
+    pub(crate) fn valid_identity(&self) -> bool {
+        valid_source(&self.source) && valid_branch_ref(&self.branch_ref)
     }
 }
 

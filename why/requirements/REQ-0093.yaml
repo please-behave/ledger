@@ -1,0 +1,15 @@
+id: REQ-0093
+name: Bind and Unbind Policies as an Owner Administrator
+area: policies
+description: >-
+  Only a viewer who administers the target owner under REQ-0087 may bind or
+  unbind a policy source. The ledger must validate the source repository,
+  directory and branch as on registration. A binding can exist before any
+  registration. An owner can bind multiple sources, and the same source can be
+  bound by multiple owners.
+rationale: >-
+  The owner chooses which policies govern its repositories while the policies
+  themselves are maintained in source control.
+decisions:
+  - why:DEC-0043
+  - why:DEC-0044

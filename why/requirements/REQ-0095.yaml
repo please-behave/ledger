@@ -1,0 +1,16 @@
+id: REQ-0095
+name: Read Policy Bindings and Their History
+area: policies
+description: >-
+  For an owner the viewer can see under why:DEC-0037, the ledger must return
+  the active bindings, who bound each source and when, the paged binding
+  history newest first, and whether the viewer administers the owner. Each
+  active binding must show the declared version, commit and registration time
+  of the highest numeric version for the exact bound repository, directory
+  and branch, or report that none exists. Viewers without a relationship to
+  the owner must see no binding data.
+rationale: >-
+  Viewers can see the policies the owner follows and how those choices changed.
+decisions:
+  - why:DEC-0037
+  - why:DEC-0044

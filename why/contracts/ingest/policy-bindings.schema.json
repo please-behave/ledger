@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Policy binding write",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["sender", "owner", "policy", "actor", "actor_name"],
+  "properties": {
+    "sender": { "$ref": "repository-monitoring.schema.json#/properties/sender" },
+    "owner": { "$ref": "#/$defs/owner" },
+    "policy": { "$ref": "policy-registration.schema.json#/$defs/source" },
+    "actor": { "$ref": "repository-monitoring.schema.json#/properties/actor" },
+    "actor_name": { "$ref": "repository-monitoring.schema.json#/properties/actor_name" }
+  },
+  "$defs": {
+    "owner": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["platform", "host", "owner"],
+      "properties": {
+        "platform": { "$ref": "platform-sync.schema.json#/properties/platform" },
+        "host": { "$ref": "platform-sync.schema.json#/properties/host" },
+        "owner": { "$ref": "platform-sync.schema.json#/$defs/name" }
+      }
+    }
+  }
+}

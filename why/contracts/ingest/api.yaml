@@ -103,3 +103,11 @@ contracts:
     schema: policy-document.schema.json
     requirements:
       - REQ-0090
+  - id: CON-0035
+    name: Policy Binding Writes
+    document: policy-bindings.md
+    schema: policy-bindings.schema.json
+    requirements:
+      - REQ-0087
+      - REQ-0093
+      - REQ-0094

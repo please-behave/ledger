@@ -1,0 +1,14 @@
+id: REQ-0094
+name: Append Bounded Policy Binding Changes
+area: policies
+description: >-
+  The ledger must append one event for each binding state change, with the
+  actor's platform user ID, display name and the ledger's time. Binding an
+  active source or unbinding an inactive one must succeed without adding an
+  event. A configurable limit must bound the active bindings of each owner,
+  including when requests arrive concurrently.
+rationale: >-
+  Binding history records when and by whom a policy was put into effect or
+  withdrawn, while the operator controls the amount of active policy data.
+decisions:
+  - why:DEC-0044
