@@ -16,6 +16,8 @@ scope:
   - >-
     Stores release facts, deployment targets and deployment events, and resolves deployed versions through release facts at read time. Records each release, deployment event and head observation as the current state of its repository, and each check attestation or head observation as its newest evidenced head, unless a newer one is, backfills the current state of earlier facts and serves the deployment lists, the latest releases and the overview from it.
   - >-
+    Defines the table for the observation gap of each repository, the head observations since its evidenced head.
+  - >-
     Defines the table for current repository monitoring settings.
   - >-
     Defines the tables for owner administrator snapshots, policy registrations and policy binding events.
@@ -93,6 +95,7 @@ files:
   - migrations/20261214000004_create_current_rule_set_completeness.sql
   - migrations/20261214000005_index_attestation_results_by_status.sql
   - migrations/20261214000006_index_head_observations_by_commit.sql
+  - migrations/20261214000007_create_current_observation_gaps.sql
 depends_on:
   - COMP-0003
   - COMP-0004
