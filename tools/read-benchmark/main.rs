@@ -109,6 +109,7 @@ async fn main() -> Result<()> {
         .max_lifetime(None)
         .after_connect(|connection, _| {
             Box::pin(async move {
+                database::configure_connection(connection).await?;
                 sqlx::query("load 'auto_explain'")
                     .execute(connection)
                     .await?;

@@ -75,7 +75,19 @@ pub fn connect_lazily(url: &str) -> Result<PgPool> {
 }
 
 fn pool_options() -> PgPoolOptions {
-    PgPoolOptions::new().acquire_timeout(ACQUIRE_TIMEOUT)
+    PgPoolOptions::new()
+        .acquire_timeout(ACQUIRE_TIMEOUT)
+        .after_connect(|connection, _| Box::pin(configure_connection(connection)))
+}
+
+/// Plans every statement with its actual parameter values. The reads filter and page by
+/// parameters, so the generic plan PostgreSQL switches to after five executions of a
+/// prepared statement is orders of magnitude slower than the custom plan.
+pub async fn configure_connection(connection: &mut sqlx::PgConnection) -> Result<(), sqlx::Error> {
+    sqlx::query("set plan_cache_mode = force_custom_plan")
+        .execute(connection)
+        .await
+        .map(drop)
 }
 
 pub async fn migrate(pool: &PgPool) -> Result<()> {
@@ -959,9 +971,10 @@ macro_rules! latest_check_per_repository {
     };
 }
 
+// Both CTEs are materialized: referenced once, PostgreSQL would inline them into the per-row archive subqueries and evaluate them for every rule.
 // A Rule Set is in use while the newest check attestation of a repository the viewer can see binds one of its versions.
 const ARCHIVE_STATE: &str = concat!(
-    r#"set_in_use as (
+    r#"set_in_use as materialized (
         select distinct binding->>'source' as source, binding->>'path' as path,
                         binding->>'id' as id
         from ("#,
@@ -971,7 +984,7 @@ const ARCHIVE_STATE: &str = concat!(
         where binding->'execution_points' ? 'check' and a.repository in ("#,
     visible_repositories_sql!("$9", "$10"),
     r#")
-    ), set_members as (
+    ), set_members as materialized (
         select member.source, member.path, member.id, member.version,
                sets.source as set_source, sets.path as set_path, sets.id as set_id
         from rule_set_registrations sets

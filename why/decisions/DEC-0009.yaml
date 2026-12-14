@@ -1,0 +1,18 @@
+id: DEC-0009
+name: Statements Are Planned With Their Parameters
+context: >-
+  The reads filter and page by request parameters and by the viewer's
+  visibility, whose size the planner cannot know without the values.
+  PostgreSQL switches a prepared statement to a generic plan after five
+  executions. For these reads the generic plan misjudges the number of
+  visible repositories by orders of magnitude and reads the history of all of
+  them, which takes hundreds of milliseconds to seconds where the plan made
+  with the actual values takes milliseconds.
+decision: >-
+  Every database connection of the ledger plans each statement with its
+  actual parameter values and never switches to a generic plan.
+rationale: >-
+  Planning costs a few milliseconds per statement, far less than the
+  difference between a plan made for the actual values and a generic one, and
+  it keeps the cost of a read independent of how often the same statement was
+  executed before.

@@ -20,6 +20,8 @@ rationale: >-
   Governance policies must stay fast for the largest organization an
   instance serves, and a common budget per kind of request makes read
   performance regressions visible at that volume.
+decisions:
+  - DEC-0009
 test_exemption: >-
   The on-demand read benchmark verifies the budgets against a seeded local
   database independently of the automated test suite.

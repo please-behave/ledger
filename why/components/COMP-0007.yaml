@@ -29,6 +29,8 @@ scope:
     Appends owner-authorized policy binding changes and reads the active bindings and event history for a visible owner.
   - >-
     Serves the paged and filtered reads of attestations, rules, Rule Sets, releases, deployments and commit evidence.
+  - >-
+    Plans every statement of every pool connection with its actual parameter values.
 out_of_scope:
   - description: Validating documents against the ingest contracts.
     owner: COMP-0003
