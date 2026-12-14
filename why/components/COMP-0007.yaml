@@ -20,6 +20,8 @@ scope:
   - >-
     Defines the tables for the current and historical property values of repositories and for the normalized classes, assignments and stages of policy registrations.
   - >-
+    Defines the tables for the current attestations, deployments, release and head of each repository and the indexes that serve their rebuild.
+  - >-
     Appends policy registrations with their normalized classes, assignments and stages in one transaction, backfills the rows of earlier registrations and reads their version history by source.
   - >-
     Appends owner-authorized policy binding changes and reads the active bindings and event history for a visible owner.
@@ -78,6 +80,9 @@ files:
   - migrations/20261213000007_index_policy_class_values_by_value.sql
   - migrations/20261213000008_index_policy_assignment_classes_by_class.sql
   - migrations/20261213000009_index_repository_access_users_by_user.sql
+  - migrations/20261214000000_create_current_state_tables.sql
+  - migrations/20261214000001_index_deployment_events_by_repository.sql
+  - migrations/20261214000002_index_attestation_results_by_rule_identity.sql
 depends_on:
   - COMP-0003
   - COMP-0004

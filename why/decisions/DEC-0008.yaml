@@ -1,0 +1,19 @@
+id: DEC-0008
+name: Current State Is Kept at Ingest
+context: >-
+  Reads such as the repository overview, the latest attestation, deployments,
+  releases and the compliance views derive each repository's current state
+  from the complete history at query time. The cost grows with the history of
+  every visible repository, so a large installation can no longer be read
+  within a bounded time, even with indexes.
+decision: >-
+  The ledger keeps the current state of each repository alongside the
+  append-only history and updates it while it ingests: the newest attestation
+  per execution points and context, the current deployment per target and
+  sender, the newest release and the current head. Reads use the current
+  state. Attestations and facts stay append-only and remain the source of
+  truth, and the current state can be rebuilt from them.
+rationale: >-
+  A read then costs in proportion to the repositories it returns instead of
+  the history behind them. Because the history stays authoritative, a defect
+  in the current state is repaired by rebuilding it and never loses evidence.
