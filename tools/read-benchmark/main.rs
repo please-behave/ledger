@@ -8,7 +8,7 @@ use clap::Parser;
 use dataset::{Dataset, Scale};
 use ledger::{config::OverviewConfig, database, http};
 use sqlx::{
-    AssertSqlSafe, Connection, PgConnection,
+    AssertSqlSafe, Connection, PgConnection, PgPool,
     postgres::{PgConnectOptions, PgPoolOptions},
 };
 use std::{
@@ -24,6 +24,11 @@ struct Args {
     /// PostgreSQL URL for a disposable database, using a role that can load `auto_explain`.
     #[arg(long)]
     database_url: String,
+    /// Benchmark an already seeded schema of an earlier run instead of creating and seeding one.
+    /// The volumes and the seed must be those of the run that seeded it. The migrations and the
+    /// backfills of the current state still run.
+    #[arg(long, value_parser = benchmark_schema)]
+    schema: Option<String>,
     #[arg(long, default_value_t = 1)]
     seed: u64,
     #[arg(long, default_value_t = Scale::DEFAULT.repositories, value_parser = at_least_one())]
@@ -95,11 +100,16 @@ async fn main() -> Result<()> {
         .execute(&mut setup)
         .await
         .context("the connection role must be allowed to load PostgreSQL auto_explain")?;
-    let schema = format!("ledger_benchmark_{}", Uuid::now_v7().simple());
-    sqlx::query(AssertSqlSafe(format!("create schema {schema}")))
-        .execute(&mut setup)
-        .await
-        .context("cannot create the benchmark schema")?;
+    let schema = if let Some(schema) = &args.schema {
+        schema.clone()
+    } else {
+        let schema = format!("ledger_benchmark_{}", Uuid::now_v7().simple());
+        sqlx::query(AssertSqlSafe(format!("create schema {schema}")))
+            .execute(&mut setup)
+            .await
+            .context("cannot create the benchmark schema")?;
+        schema
+    };
     setup.close().await?;
     println!("Benchmark schema: {schema}");
 
@@ -122,24 +132,9 @@ async fn main() -> Result<()> {
     database::migrate(&pool).await?;
 
     let data = Dataset::generate(args.seed, &scale);
-    let mut transaction = pool.begin().await?;
-    sqlx::query(
-        "create temporary table fixture on commit drop as
-         select $1::jsonb as data, $2::timestamptz as epoch, $3::int as set_members,
-                $4::int as viewers, $5::int as access_per_repository",
-    )
-    .bind(sqlx::types::Json(&data))
-    .bind(dataset::epoch())
-    .bind(i32::try_from(scale.set_members())?)
-    .bind(i32::try_from(scale.viewers)?)
-    .bind(i32::try_from(scale.access_per_repository)?)
-    .execute(&mut *transaction)
-    .await?;
-    sqlx::raw_sql(include_str!("seed.sql"))
-        .execute(&mut *transaction)
-        .await
-        .context("cannot seed the benchmark schema")?;
-    transaction.commit().await?;
+    if args.schema.is_none() {
+        seed_schema(&pool, &data, &scale).await?;
+    }
     let normalized = ledger::policy_normalization::backfill(&pool).await?;
     ledger::database::backfill_current_attestations(&pool).await?;
     ledger::database::backfill_current_releases(&pool).await?;
@@ -342,4 +337,39 @@ fn summarize(samples: &mut [Duration]) -> (Duration, Duration) {
 
 fn milliseconds(duration: Duration) -> f64 {
     duration.as_secs_f64() * 1_000.0
+}
+
+async fn seed_schema(pool: &PgPool, data: &Dataset, scale: &Scale) -> Result<()> {
+    let mut transaction = pool.begin().await?;
+    sqlx::query(
+        "create temporary table fixture on commit drop as
+         select $1::jsonb as data, $2::timestamptz as epoch, $3::int as set_members,
+                $4::int as viewers, $5::int as access_per_repository",
+    )
+    .bind(sqlx::types::Json(&data))
+    .bind(dataset::epoch())
+    .bind(i32::try_from(scale.set_members())?)
+    .bind(i32::try_from(scale.viewers)?)
+    .bind(i32::try_from(scale.access_per_repository)?)
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::raw_sql(include_str!("seed.sql"))
+        .execute(&mut *transaction)
+        .await
+        .context("cannot seed the benchmark schema")?;
+    transaction.commit().await?;
+    Ok(())
+}
+
+/// The name of a schema that the benchmark created, so that it is safe to use as a search path.
+fn benchmark_schema(value: &str) -> Result<String, String> {
+    let digits = value.strip_prefix("ledger_benchmark_").unwrap_or_default();
+    if digits.len() == 32 && digits.chars().all(|c| c.is_ascii_hexdigit()) {
+        Ok(value.to_owned())
+    } else {
+        Err(
+            "expected the name printed by an earlier run, ledger_benchmark_ and 32 hex digits"
+                .to_owned(),
+        )
+    }
 }

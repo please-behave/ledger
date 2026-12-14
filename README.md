@@ -74,7 +74,10 @@ Further flags set the bound policies (`--bindings`), assignments
 `--timeout-seconds` a read that runs longer is cancelled and reported as
 `over` instead of being timed, which keeps a run at the profile finite. The tool applies the
 ledger migrations in a new schema and keeps that schema for inspection. The
-same seed and volume settings produce the same records and timestamps. The
+same seed and volume settings produce the same records and timestamps. With
+`--schema` and the name that an earlier run printed, the tool benchmarks that
+schema again, with the same seed and volume settings, after it applies the
+migrations and the backfills of the current state, and skips the seeding. The
 fixture includes passing and failing checks, uncovered heads, repositories
 without attestations, releases, three deployment targets, Rule Set
 registrations and bindings, repository properties with history, and ten
