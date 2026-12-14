@@ -1,0 +1,17 @@
+id: REQ-0103
+name: Keep the Current Deployments, Release and Head at Ingest
+area: facts
+description: >-
+  In the transaction that stores a release fact, a deployment event or a head
+  observation, the ledger must record it as the current state of its
+  repository: the release as the newest release, the deployment event as the
+  current deployment of its repository, sender and target, and the
+  observation as the current head, each unless the current state holds one
+  that is newer under the ordering the reads apply to the history. The
+  history stays unchanged and complete.
+rationale: >-
+  The reads of deployments, the latest releases and the repository overview
+  then find the current state of each repository without searching its
+  history, and facts that commit out of order cannot replace a newer one.
+decisions:
+  - DEC-0008

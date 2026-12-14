@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use ledger::{config, database, http, policy_normalization};
+use ledger::{config, database, http, platform_facts, policy_normalization};
 use tokio::net::TcpListener;
 
 #[derive(Parser)]
@@ -12,7 +12,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Apply the embedded database migrations, normalize stored policy registrations, backfill the current attestations and exit
+    /// Apply the embedded database migrations, normalize stored policy registrations, backfill the current state and exit
     Migrate,
 }
 
@@ -54,6 +54,18 @@ async fn migrate() -> Result<()> {
     let repositories = database::backfill_current_attestations(&pool).await?;
     if repositories > 0 {
         tracing::info!(repositories, "the current attestations are backfilled");
+    }
+    let repositories = database::backfill_current_releases(&pool).await?;
+    if repositories > 0 {
+        tracing::info!(repositories, "the current releases are backfilled");
+    }
+    let repositories = database::backfill_current_deployments(&pool).await?;
+    if repositories > 0 {
+        tracing::info!(repositories, "the current deployments are backfilled");
+    }
+    let heads = platform_facts::backfill_current_heads(&pool).await?;
+    if heads > 0 {
+        tracing::info!(heads, "the current heads are backfilled");
     }
     Ok(())
 }

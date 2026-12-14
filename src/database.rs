@@ -38,6 +38,29 @@ macro_rules! keep_newest_attestation {
     };
 }
 
+// An older release never replaces a newer one, whatever the order in which they commit.
+macro_rules! keep_newest_release {
+    () => {
+        "on conflict (repository) do update set
+             version = excluded.version, commit_sha = excluded.commit_sha,
+             received_at = excluded.received_at
+         where (excluded.received_at, excluded.version) >
+               (repository_current_releases.received_at, repository_current_releases.version)"
+    };
+}
+
+// An older deployment event never replaces a newer one of the same repository and target.
+macro_rules! keep_newest_deployment {
+    () => {
+        "on conflict (repository, sender, target_name) do update set
+             deployment_event_id = excluded.deployment_event_id, version = excluded.version,
+             commit_sha = excluded.commit_sha, received_at = excluded.received_at
+         where (excluded.received_at, excluded.deployment_event_id) >
+               (repository_current_deployments.received_at,
+                repository_current_deployments.deployment_event_id)"
+    };
+}
+
 pub async fn connect(url: &str) -> Result<PgPool> {
     pool_options()
         .connect(url)
@@ -220,6 +243,78 @@ pub async fn backfill_current_attestations(pool: &PgPool) -> Result<usize> {
     }
 }
 
+/// Writes the newest release of every repository that the current releases do not hold yet or
+/// hold an older one of, in batches of repositories of one transaction each. Returns the number
+/// of repositories it went through.
+pub async fn backfill_current_releases(pool: &PgPool) -> Result<usize> {
+    let mut after = String::new();
+    let mut repositories = 0;
+    loop {
+        let batch: Vec<String> = sqlx::query_scalar(
+            "select distinct repository from release_facts where repository > $1
+             order by repository limit $2",
+        )
+        .bind(&after)
+        .bind(BACKFILL_BATCH)
+        .fetch_all(pool)
+        .await
+        .context("cannot read the repositories to backfill")?;
+        let Some(last) = batch.last() else {
+            return Ok(repositories);
+        };
+        after.clone_from(last);
+        sqlx::query(concat!(
+            "insert into repository_current_releases (repository, version, commit_sha, received_at)
+             select distinct on (repository) repository, version, commit_sha, received_at
+             from release_facts where repository = any($1)
+             order by repository, received_at desc, version desc ",
+            keep_newest_release!()
+        ))
+        .bind(&batch)
+        .execute(pool)
+        .await
+        .context("cannot backfill the current releases")?;
+        repositories += batch.len();
+    }
+}
+
+/// Writes the newest deployment event of every repository, sender and target that the current
+/// deployments do not hold yet or hold an older one of, in batches of repositories of one
+/// transaction each. Returns the number of repositories it went through.
+pub async fn backfill_current_deployments(pool: &PgPool) -> Result<usize> {
+    let mut after = String::new();
+    let mut repositories = 0;
+    loop {
+        let batch: Vec<String> = sqlx::query_scalar(
+            "select distinct repository from deployment_events where repository > $1
+             order by repository limit $2",
+        )
+        .bind(&after)
+        .bind(BACKFILL_BATCH)
+        .fetch_all(pool)
+        .await
+        .context("cannot read the repositories to backfill")?;
+        let Some(last) = batch.last() else {
+            return Ok(repositories);
+        };
+        after.clone_from(last);
+        sqlx::query(concat!(
+            "insert into repository_current_deployments
+                 (repository, sender, target_name, deployment_event_id, version, commit_sha, received_at)
+             select distinct on (repository, sender, target_name)
+                    repository, sender, target_name, id, version, commit_sha, received_at
+             from deployment_events where repository = any($1)
+             order by repository, sender, target_name, received_at desc, id desc ",
+            keep_newest_deployment!()
+        ))
+        .bind(&batch)
+        .execute(pool)
+        .await
+        .context("cannot backfill the current deployments")?;
+        repositories += batch.len();
+    }
+}
+
 pub(crate) async fn append_commit_links(
     pool: &PgPool,
     link: CommitLink,
@@ -242,6 +337,7 @@ pub(crate) async fn record_release(
     pool: &PgPool,
     fact: &ReleaseFact,
 ) -> Result<OutcomeKind, sqlx::Error> {
+    let mut transaction = pool.begin().await?;
     let inserted = sqlx::query(
         "insert into release_facts (repository, version, commit_sha, sender, auth_method) \
          values ($1, $2, $3, $4, $5) on conflict (repository, version) do nothing",
@@ -251,11 +347,23 @@ pub(crate) async fn record_release(
     .bind(&fact.commit)
     .bind(&fact.sender)
     .bind(fact.auth_method.as_str())
-    .execute(pool)
+    .execute(&mut *transaction)
     .await?;
     if inserted.rows_affected() == 1 {
+        sqlx::query(concat!(
+            "insert into repository_current_releases (repository, version, commit_sha, received_at)
+             select repository, version, commit_sha, received_at
+             from release_facts where repository = $1 and version = $2 ",
+            keep_newest_release!()
+        ))
+        .bind(&fact.repository)
+        .bind(&fact.version)
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
         return Ok(OutcomeKind::Created);
     }
+    transaction.rollback().await?;
 
     // A separate statement sees the winner even if the insert waited for it.
     let stored_commit: String = sqlx::query_scalar(
@@ -312,11 +420,17 @@ pub(crate) async fn record_deployment(
     let outcome = if unchanged {
         DeploymentOutcome::Unchanged
     } else {
-        sqlx::query(
-            "insert into deployment_events
-                 (sender, target_name, repository, version, commit_sha, auth_method)
-             values ($1, $2, $3, $4, $5, $6)",
-        )
+        sqlx::query(concat!(
+            "with event as (
+                 insert into deployment_events
+                     (sender, target_name, repository, version, commit_sha, auth_method)
+                 values ($1, $2, $3, $4, $5, $6)
+                 returning id, sender, target_name, repository, version, commit_sha, received_at)
+             insert into repository_current_deployments
+                 (repository, sender, target_name, deployment_event_id, version, commit_sha, received_at)
+             select repository, sender, target_name, id, version, commit_sha, received_at from event ",
+            keep_newest_deployment!()
+        ))
         .bind(&fact.sender)
         .bind(&fact.target)
         .bind(&fact.repository)
@@ -1503,11 +1617,11 @@ pub(crate) async fn release_page(
             ))
         }
         ReleaseList::Latest => release_page_query!(concat!(
-            "select distinct on (repository) * from release_facts
+            "select r.* from repository_current_releases c
+             join release_facts r using (repository, version)
              where (cardinality($1::text[]) = 0 or repository = any($1)) and repository in (",
             visible_repositories_sql!("$8", "$9"),
-            ")
-             order by repository, received_at desc, version desc"
+            ")"
         )),
     };
     let page = sqlx::query_as(query)
@@ -1577,12 +1691,13 @@ pub(crate) async fn deployment_page(
     // Select current events before the cursor, and resolve only the requested page.
     sqlx::query_as(commit_evidence_query!(
         concat!("current_events as (
-             select distinct on (sender, target_name, repository) *
-             from deployment_events
-             where ($1::text is null or repository = $1) and repository in (",
+             select c.deployment_event_id as id, c.sender, c.target_name, c.repository,
+                    c.version, c.commit_sha, e.auth_method, c.received_at
+             from repository_current_deployments c
+             join deployment_events e on e.id = c.deployment_event_id
+             where ($1::text is null or c.repository = $1) and c.repository in (",
              visible_repositories_sql!("$4", "$5"),
              ")
-             order by sender, target_name, repository, received_at desc, id desc
          ), page as (
              select * from current_events
              where ($2::bigint is null or (received_at, id) < (

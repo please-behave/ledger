@@ -14,7 +14,7 @@ scope:
   - >-
     Stores rule and Rule Set registrations append-only and verifies Rule Set members against stored rules.
   - >-
-    Stores release facts, deployment targets and deployment events, and resolves deployed versions through release facts at read time.
+    Stores release facts, deployment targets and deployment events, and resolves deployed versions through release facts at read time. Records each release, deployment event and head observation as the current state of its repository unless a newer one is, backfills the current state of earlier facts and serves the deployment lists, the latest releases and the overview from it.
   - >-
     Defines the table for current repository monitoring settings.
   - >-
@@ -158,3 +158,6 @@ requirements:
   - REQ-0100
   - REQ-0101
   - REQ-0102
+  - REQ-0103
+  - REQ-0104
+  - REQ-0105

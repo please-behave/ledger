@@ -10,6 +10,25 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::sync::LazyLock;
 
+// An older head observation never replaces a newer one of the same repository.
+macro_rules! keep_newest_head {
+    ($source:expr) => {
+        concat!(
+            "insert into repository_current_heads as current
+                 (platform, host, owner, name, branch, commit_sha, committed_at, observed_at)
+             select distinct on (platform, host, owner, name)
+                    platform, host, owner, name, branch, commit_sha, committed_at, observed_at ",
+            $source,
+            " order by platform, host, owner, name, observed_at desc, branch desc, commit_sha desc
+             on conflict (platform, host, owner, name) do update set
+                 branch = excluded.branch, commit_sha = excluded.commit_sha,
+                 committed_at = excluded.committed_at, observed_at = excluded.observed_at
+             where (excluded.observed_at, excluded.branch, excluded.commit_sha) >
+                   (current.observed_at, current.branch, current.commit_sha)"
+        )
+    };
+}
+
 static VALIDATOR: Contract = LazyLock::new(|| {
     let schema = parse_schema(include_str!(
         "../why/contracts/ingest/platform-sync.schema.json"
@@ -566,24 +585,28 @@ impl PlatformSync {
         connection: &mut PgConnection,
         owner: &str,
     ) -> Result<(), sqlx::Error> {
-        sqlx::query(
-            "insert into repository_head_observations
-                 (platform, host, owner, name, sender, branch, commit_sha, committed_at, observed_at)
-             select $1, $2, $3, head.name, $4, head.branch, head.commit_sha, head.committed_at,
-                    head.observed_at
-             from jsonb_to_recordset($5) as head(name text, branch text, commit_sha text,
-                 committed_at timestamptz, observed_at timestamptz)
-             where head.commit_sha is distinct from (
-                 select previous.commit_sha
-                 from repository_head_observations previous
-                 where (previous.platform, previous.host, previous.owner, previous.name,
-                        previous.branch) = ($1, $2, $3, head.name, head.branch)
-                   and previous.observed_at < head.observed_at
-                 order by previous.observed_at desc, previous.commit_sha desc
-                 limit 1
-             )
-             on conflict do nothing",
-        )
+        sqlx::query(concat!(
+            "with stored as (
+                 insert into repository_head_observations
+                     (platform, host, owner, name, sender, branch, commit_sha, committed_at, observed_at)
+                 select $1, $2, $3, head.name, $4, head.branch, head.commit_sha, head.committed_at,
+                        head.observed_at
+                 from jsonb_to_recordset($5) as head(name text, branch text, commit_sha text,
+                     committed_at timestamptz, observed_at timestamptz)
+                 where head.commit_sha is distinct from (
+                     select previous.commit_sha
+                     from repository_head_observations previous
+                     where (previous.platform, previous.host, previous.owner, previous.name,
+                            previous.branch) = ($1, $2, $3, head.name, head.branch)
+                       and previous.observed_at < head.observed_at
+                     order by previous.observed_at desc, previous.commit_sha desc
+                     limit 1
+                 )
+                 on conflict do nothing
+                 returning platform, host, owner, name, branch, commit_sha, committed_at, observed_at)
+             ",
+            keep_newest_head!("from stored")
+        ))
         .bind(&self.platform)
         .bind(&self.host)
         .bind(owner)
@@ -592,5 +615,53 @@ impl PlatformSync {
         .execute(connection)
         .await?;
         Ok(())
+    }
+}
+
+const BACKFILL_BATCH: i64 = 500;
+
+type HeadKey = (String, String, String, String);
+
+/// Writes the newest head observation of every repository that the current heads do not hold yet
+/// or hold an older one of, in batches of repositories of one transaction each. Returns the number
+/// of repositories it went through.
+pub async fn backfill_current_heads(pool: &PgPool) -> Result<usize> {
+    let mut after: HeadKey = Default::default();
+    let mut repositories = 0;
+    loop {
+        let batch: Vec<HeadKey> = sqlx::query_as(
+            "select distinct platform, host, owner, name from repository_head_observations
+             where (platform, host, owner, name) > ($1, $2, $3, $4)
+             order by platform, host, owner, name limit $5",
+        )
+        .bind(&after.0)
+        .bind(&after.1)
+        .bind(&after.2)
+        .bind(&after.3)
+        .bind(BACKFILL_BATCH)
+        .fetch_all(pool)
+        .await
+        .context("cannot read the repositories to backfill")?;
+        let Some(last) = batch.last() else {
+            return Ok(repositories);
+        };
+        sqlx::query(keep_newest_head!(
+            "from repository_head_observations
+             where (platform, host, owner, name) > ($1, $2, $3, $4)
+               and (platform, host, owner, name) <= ($5, $6, $7, $8)"
+        ))
+        .bind(&after.0)
+        .bind(&after.1)
+        .bind(&after.2)
+        .bind(&after.3)
+        .bind(&last.0)
+        .bind(&last.1)
+        .bind(&last.2)
+        .bind(&last.3)
+        .execute(pool)
+        .await
+        .context("cannot backfill the current heads")?;
+        repositories += batch.len();
+        after = last.clone();
     }
 }

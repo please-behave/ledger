@@ -48,10 +48,8 @@ repositories as (
     ) latest_check on true
     left join lateral (
         select branch, commit_sha as commit, committed_at, observed_at
-        from repository_head_observations
+        from repository_current_heads
         where (platform, host, owner, name) = (r.platform, r.host, r.owner, r.name)
-        order by observed_at desc, branch desc, commit_sha desc
-        limit 1
     ) head on true
     left join lateral (
         select h.observed_at, h.branch, h.commit_sha
@@ -74,16 +72,14 @@ repositories as (
     ) gap on true
     left join lateral (
         select version, commit_sha as commit, received_at
-        from release_facts
+        from repository_current_releases
         where repository = r.repository
-        order by received_at desc, version desc
-        limit 1
     ) release on true
     left join lateral (
         select sender as owner, target_name as name, received_at
-        from deployment_events
+        from repository_current_deployments
         where repository = r.repository
-        order by received_at desc, id desc
+        order by received_at desc, deployment_event_id desc
         limit 1
     ) deployment on true
 )

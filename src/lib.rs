@@ -5,7 +5,7 @@ mod contract;
 pub mod database;
 mod deployment_fact;
 pub mod http;
-mod platform_facts;
+pub mod platform_facts;
 mod policy_bindings;
 pub mod policy_normalization;
 mod policy_registration;

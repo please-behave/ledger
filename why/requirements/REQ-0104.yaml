@@ -1,0 +1,15 @@
+id: REQ-0104
+name: Backfill the Current Deployments, Releases and Heads
+area: operations
+description: >-
+  The `migrate` subcommand must, after it applied the migrations, record the
+  newest release of every repository, the newest deployment event of every
+  combination of repository, sender and target, and the newest head
+  observation of every repository that the stored facts hold, in batches of
+  one transaction each, without replacing a current state that is newer.
+  Running it again, and while facts arrive, must change nothing it should not.
+rationale: >-
+  Facts stored before the current state was kept have to take part in the
+  reads that use it, and an interrupted or repeated run must be safe.
+decisions:
+  - DEC-0008
