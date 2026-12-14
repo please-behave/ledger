@@ -10,10 +10,17 @@ decision: >-
   The ledger keeps the current state of each repository alongside the
   append-only history and updates it while it ingests: the newest attestation
   per execution points and context, the current deployment per target and
-  sender, the newest release and the current head. Reads use the current
-  state. Attestations and facts stay append-only and remain the source of
-  truth, and the current state can be rebuilt from them.
+  sender, the newest release and the current head. It also keeps the
+  completeness of each Rule Set bound in a repository's newest attestation
+  containing the check execution point: whether the bound version is
+  registered, whether the set is complete and which members did not pass. It
+  recomputes a repository's completeness when a newer such attestation is
+  stored, and the completeness of every repository that binds a set version
+  when that version is registered. Reads use the current state. Attestations
+  and facts stay append-only and remain the source of truth, and the current
+  state can be rebuilt from them.
 rationale: >-
   A read then costs in proportion to the repositories it returns instead of
-  the history behind them. Because the history stays authoritative, a defect
+  the history behind them, also for completeness, which policies evaluate on
+  as well. Because the history stays authoritative, a defect
   in the current state is repaired by rebuilding it and never loses evidence.
