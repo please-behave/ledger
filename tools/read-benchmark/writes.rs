@@ -1,0 +1,129 @@
+use anyhow::{Result, ensure};
+use axum::{Router, body, http::Request};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+use crate::dataset::{Dataset, Policy, identity};
+
+const RULES: &str = "github.com/benchmark/rules";
+const REF: &str = "refs/heads/main";
+
+/// A write that the benchmark times on its own, with the requests it issues one after the other.
+pub struct Operation {
+    pub label: String,
+    pub requests: Vec<(&'static str, Value)>,
+}
+
+/// The writes of ledger:REQ-0063 that keep state: the ingest of check attestations, which has a
+/// budget, and the change of the policies of an owner, which the benchmark reports.
+pub fn operations(data: &Dataset, bound: &Policy, repeats: usize) -> Vec<Operation> {
+    vec![
+        ingest(data, repeats),
+        binding_change(bound, repeats),
+        registration(bound, repeats),
+    ]
+}
+
+fn ingest(data: &Dataset, repeats: usize) -> Operation {
+    let requests = data
+        .repositories
+        .iter()
+        .take(repeats + 1)
+        .enumerate()
+        .map(|(number, repository)| {
+            let bindings: Vec<Value> = ["set-0", "set-1"]
+                .into_iter()
+                .map(|id| {
+                    json!({ "source": RULES, "path": "sets", "id": id, "version": "1.0",
+                            "execution_points": ["check"] })
+                })
+                .collect();
+            let body = json!({
+                "sender": "benchmark",
+                "attestation": {
+                    "schema_version": 1,
+                    "repository": identity(&repository.owner, &repository.name),
+                    "commit": format!("{:040x}", 0xfeed_0000_u64 + number as u64),
+                    "execution_points": ["check"],
+                    "overall": "PASS",
+                    "results": [],
+                    "rule_sets": bindings
+                }
+            });
+            ("/v1/attestations", body)
+        })
+        .collect();
+    Operation {
+        label: "ingest of a check attestation".to_owned(),
+        requests,
+    }
+}
+
+fn binding_change(bound: &Policy, repeats: usize) -> Operation {
+    let request = json!({
+        "sender": "cockpit",
+        "owner": { "platform": "github", "host": "github.com", "owner": bound.owner },
+        "policy": { "source": identity(&bound.owner, &bound.repository), "path": ".", "ref": REF },
+        "actor": "1", "actor_name": "Benchmark viewer"
+    });
+    Operation {
+        label: format!(
+            "policy binding change for all repositories of {}",
+            bound.owner
+        ),
+        requests: (0..=repeats)
+            .map(|number| {
+                let route = if number % 2 == 0 {
+                    "/v1/policy-bindings/remove"
+                } else {
+                    "/v1/policy-bindings"
+                };
+                (route, request.clone())
+            })
+            .collect(),
+    }
+}
+
+fn registration(bound: &Policy, repeats: usize) -> Operation {
+    let source = identity(&bound.owner, &bound.repository);
+    Operation {
+        label: format!(
+            "policy registration for the repositories of {}",
+            bound.owner
+        ),
+        requests: (0..=repeats)
+            .map(|number| {
+                let version = format!("1.{}", 11 + number);
+                let body = json!({
+                    "sender": source, "ref": REF,
+                    "policies": [{
+                        "source": source, "path": ".", "version": version,
+                        "commit": format!("{:040x}", 0xfeed_u64),
+                        "document": {
+                            "kind": "please-behave/policy", "format": 2, "version": version,
+                            "classes": bound.classes, "assignments": bound.assignments
+                        }
+                    }]
+                });
+                ("/v1/policy-registrations", body)
+            })
+            .collect(),
+    }
+}
+
+pub async fn send(router: &Router, route: &str, body: &Value) -> Result<()> {
+    let response = router
+        .clone()
+        .oneshot(
+            Request::post(route)
+                .header("content-type", "application/json")
+                .body(body::Body::from(body.to_string()))?,
+        )
+        .await?;
+    ensure!(
+        response.status().is_success(),
+        "POST {route} returned {}",
+        response.status()
+    );
+    Ok(())
+}

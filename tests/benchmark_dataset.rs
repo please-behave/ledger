@@ -232,3 +232,40 @@ fn a_scale_needs_even_results_and_no_more_owners_than_repositories() {
         assert!(scale.validate().is_err());
     }
 }
+
+#[test]
+fn the_scale_profile_requires_five_to_ten_rule_sets_of_a_repository_on_average() {
+    let data = Dataset::generate(7, &profile());
+    let mut required = 0;
+    for repository in &data.repositories {
+        let mut sets = HashSet::new();
+        for policy in data
+            .policies
+            .iter()
+            .filter(|policy| policy.owner == repository.owner)
+        {
+            for assignment in &policy.assignments {
+                let member = assignment
+                    .classes
+                    .iter()
+                    .any(|class| match &policy.classes[class] {
+                        Class::Attribute { name, values } => {
+                            values.contains(&repository.properties[name])
+                        }
+                        Class::Repositories { repositories } => {
+                            repositories.contains(&identity(&repository.owner, &repository.name))
+                        }
+                    });
+                if member {
+                    sets.insert(&assignment.rule_set.id);
+                }
+            }
+        }
+        required += sets.len();
+    }
+    let repositories = data.repositories.len();
+    assert!(
+        (5 * repositories..=10 * repositories).contains(&required),
+        "{required} Rule Sets in {repositories} repositories"
+    );
+}

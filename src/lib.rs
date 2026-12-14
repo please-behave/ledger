@@ -10,6 +10,7 @@ mod policy_bindings;
 mod policy_evaluation;
 pub mod policy_normalization;
 mod policy_registration;
+pub mod policy_requirements;
 mod registration;
 mod release_fact;
 mod repository_monitoring;

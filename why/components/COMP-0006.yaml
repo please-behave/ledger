@@ -16,6 +16,8 @@ scope:
   - >-
     Stores the current property values of each repository from platform syncs and appends their history when they change.
   - >-
+    Keeps the requirements of each repository and Rule Set that an active policy binding makes, every stage of the applying assignments and the check evidence, at the ingest of a check attestation, at a change of a binding, at the registration of a policy version and at a platform sync, with the scope of the evaluation, and backfills them from the stored state.
+  - >-
     Derives each repository's status on read from heartbeats, sampled heads and check evidence.
 out_of_scope:
   - description: Reading the thresholds from the environment.
@@ -29,6 +31,7 @@ must_not:
     Store a platform sync partially.
 files:
   - src/platform_facts.rs
+  - src/policy_requirements.rs
   - src/repository_overview.rs
   - src/repository_overview.sql
   - src/repository_monitoring.rs
@@ -55,3 +58,5 @@ requirements:
   - REQ-0097
   - REQ-0079
   - REQ-0080
+  - REQ-0110
+  - REQ-0111

@@ -16,7 +16,17 @@ decision: >-
   registered, whether the set is complete and which members did not pass. It
   recomputes a repository's completeness when a newer such attestation is
   stored, and the completeness of every repository that binds a set version
-  when that version is registered. Reads use the current state. Attestations
+  when that version is registered. It also keeps what the policy evaluation
+  needs of each repository and each Rule Set that a binding in force
+  requires: every stage of the applying assignments with its date, minimum
+  version and source, and whether the repository has check evidence. It
+  recomputes these rows, with the evaluation that reads use, for the
+  repository of a stored check attestation, for the repositories of an owner
+  when a binding changes or a platform sync changes them, and for the owners
+  that bind a policy when a version of it is registered. Which stage is in
+  force is decided when the rows are read, from the stage dates and the date
+  of the evaluation, so that a stage taking force needs no recomputation.
+  Reads use the current state. Attestations
   and facts stay append-only and remain the source of truth, and the current
   state can be rebuilt from them.
 rationale: >-

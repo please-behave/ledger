@@ -102,6 +102,7 @@ files:
   - migrations/20261214000005_index_attestation_results_by_status.sql
   - migrations/20261214000006_index_head_observations_by_commit.sql
   - migrations/20261214000007_create_current_observation_gaps.sql
+  - migrations/20261214000008_create_repository_policy_requirements.sql
 depends_on:
   - COMP-0003
   - COMP-0004

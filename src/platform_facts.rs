@@ -1,4 +1,5 @@
 use crate::contract::{Contract, is_valid, parse_schema};
+use crate::policy_requirements;
 use anyhow::{Context, Result, anyhow, ensure};
 use chrono::{DateTime, Utc};
 use serde::de::{self, MapAccess, Visitor};
@@ -370,8 +371,33 @@ impl PlatformSync {
                 .await?;
             self.store_properties(&mut transaction, owner).await?;
             self.store_heads(&mut transaction, owner).await?;
+            self.keep_policy_requirements(&mut transaction, owner)
+                .await?;
         }
         transaction.commit().await
+    }
+
+    // Last, so that the locks of the repositories come after those of the heads, as at ingest.
+    async fn keep_policy_requirements(
+        &self,
+        connection: &mut PgConnection,
+        owner: &str,
+    ) -> Result<(), sqlx::Error> {
+        let names: Vec<&str> = self
+            .inventory
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect();
+        policy_requirements::keep(
+            connection,
+            &policy_requirements::Selection::Named {
+                platform: &self.platform,
+                host: &self.host,
+                owner,
+                names: &names,
+            },
+        )
+        .await
     }
 
     async fn store_inventory(

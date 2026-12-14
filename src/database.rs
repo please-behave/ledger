@@ -4,6 +4,7 @@ use crate::deployment_fact::{DeploymentFact, DeploymentOutcome};
 use crate::platform_facts;
 use crate::policy_normalization;
 use crate::policy_registration::{Policy, PolicySource, version_parts};
+use crate::policy_requirements;
 use crate::registration::{Outcome, OutcomeKind, Rule};
 use crate::release_fact::ReleaseFact;
 use crate::rule_set_registration::{MemberFailure, RuleSet, SetOutcome};
@@ -216,6 +217,18 @@ pub async fn append_attestation(
     .await?;
     platform_facts::record_evidenced_heads(&mut transaction, id).await?;
     record_rule_set_completeness(&mut transaction, id).await?;
+    if attestation.commit.is_some()
+        && attestation
+            .execution_points
+            .iter()
+            .any(|point| point == "check")
+    {
+        policy_requirements::keep(
+            &mut transaction,
+            &policy_requirements::Selection::Repository(&attestation.repository),
+        )
+        .await?;
+    }
     transaction.commit().await?;
     Ok(id)
 }
@@ -763,6 +776,15 @@ pub(crate) async fn register_policy(
             branch_ref,
             &policy.version,
             &policy.document,
+        )
+        .await?;
+        policy_requirements::keep(
+            &mut transaction,
+            &policy_requirements::Selection::BoundTo {
+                source: &policy.source,
+                path: &policy.path,
+                reference: branch_ref,
+            },
         )
         .await?;
         OutcomeKind::Created

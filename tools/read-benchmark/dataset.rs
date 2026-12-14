@@ -306,24 +306,25 @@ fn class_id(number: u32) -> String {
     format!("class-{number:02}")
 }
 
+/// The classes of an owner are narrow, so that a repository falls under the 5 to 10 required Rule
+/// Sets that `ledger:REQ-0063` declares when each class holds ten of the 200 assignments: one
+/// tier, one language, a single team for each other even number and a short list of repositories
+/// for each odd number from 3.
 fn class_of(owner: &str, siblings: &[&Repository], number: u32) -> Class {
-    let variant = (number / 4) as usize;
-    match number % 4 {
+    match number {
         0 => Class::Attribute {
             name: "tier",
-            values: vec![TIERS[variant % TIERS.len()].to_owned()],
+            values: vec![TIERS[0].to_owned()],
         },
         1 => Class::Attribute {
-            name: "team",
-            values: (0..3)
-                .map(|offset| format!("team-{:02}", (number + offset) % TEAMS))
-                .collect(),
-        },
-        2 => Class::Attribute {
             name: "language",
-            values: vec![LANGUAGES[variant % LANGUAGES.len()].to_owned()],
+            values: vec![LANGUAGES[0].to_owned()],
         },
-        _ => Class::Repositories {
+        number if number % 2 == 0 => Class::Attribute {
+            name: "team",
+            values: vec![format!("team-{:02}", number % TEAMS)],
+        },
+        number => Class::Repositories {
             repositories: (0..siblings.len().min(LISTED_REPOSITORIES))
                 .map(|offset| {
                     identity(

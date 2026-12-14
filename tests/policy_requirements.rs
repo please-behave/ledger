@@ -1,0 +1,406 @@
+mod support {
+    pub mod envelope;
+    pub mod http_get_as;
+    pub mod http_post;
+    pub mod http_response;
+    pub mod migrated;
+    pub mod platform_sync;
+    pub mod postgres;
+}
+
+use chrono::{DateTime, Duration, NaiveDate, TimeDelta, Utc};
+use ledger::{http, policy_requirements};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use std::net::SocketAddr;
+use support::envelope::attestation_envelope;
+use support::http_get_as::get_as;
+use support::http_post::post;
+use support::migrated::migrated_pool;
+use support::platform_sync::{
+    access, inventory_entry, post_sync, post_sync_body, sync_body, sync_now, user,
+};
+use support::postgres::postgres;
+use tokio::net::TcpListener;
+
+const POLICY: &str = "github.com/governance/policies";
+const SETS: &str = "github.com/standards/sets";
+const REF: &str = "refs/heads/main";
+const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+type Row = (
+    String,
+    String,
+    bool,
+    String,
+    String,
+    String,
+    i32,
+    NaiveDate,
+    String,
+);
+
+// The scope of the evaluation, as the detail read of an owner's repository includes it, over every
+// repository of the inventory, joined with its stages and the evidence of its repository.
+const FRESH: &str = concat!(
+    "with repositories as (
+         select platform, host, owner, name, repository, archived, fork from repository_inventory
+     ), ",
+    include_str!("../src/policy_scope.sql"),
+    "
+     select distinct s.repository, s.rule_set_id,
+            exists (select 1 from repository_current_attestations as a
+                    where a.repository = s.repository and a.execution_points @> array['check']),
+            s.source, s.ref, p.version, s.position, t.stage_date, t.minimum_version
+     from scoped as s
+     join policy_registrations as p
+       on (p.source, p.path, p.ref, p.version_key) = (s.source, s.path, s.ref, s.version_key)
+     join policy_assignment_stages as t
+       on (t.source, t.path, t.ref, t.version_key, t.position)
+          = (s.source, s.path, s.ref, s.version_key, s.position)
+     order by 1, 2, 4, 5, 7, 8"
+);
+
+const KEPT: &str = "
+    select r.repository, r.rule_set_id, r.evidenced, s.policy_source, s.policy_ref,
+           s.policy_version, s.assignment, s.stage_date, s.minimum_version
+    from repository_policy_requirements as r
+    join repository_policy_requirement_stages as s
+      using (repository, rule_set_source, rule_set_path, rule_set_id)
+    order by 1, 2, 4, 5, 7, 8";
+
+fn day(offset: i64) -> String {
+    (Utc::now().date_naive() + TimeDelta::days(offset)).to_string()
+}
+
+struct World {
+    pool: PgPool,
+    address: SocketAddr,
+    syncs: i64,
+}
+
+impl World {
+    async fn start() -> (Self, support::postgres::Postgres) {
+        let database = postgres().await;
+        let pool = migrated_pool(&database).await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let address = listener.local_addr().expect("address");
+        tokio::spawn(http::run(listener, pool.clone()));
+        (
+            Self {
+                pool,
+                address,
+                syncs: 0,
+            },
+            database,
+        )
+    }
+
+    async fn submit(&self, route: &'static str, body: Value) -> (u16, String) {
+        let address = self.address;
+        tokio::task::spawn_blocking(move || post(address, route, &body.to_string()))
+            .await
+            .expect("write completes")
+    }
+
+    /// Each sync is later than the one before, so that it is applied.
+    fn next_sync_time(&mut self) -> DateTime<Utc> {
+        self.syncs += 1;
+        sync_now() - Duration::hours(1) + Duration::seconds(self.syncs)
+    }
+
+    /// A sync of the whole owner.
+    async fn sync(&mut self, owner: &str, repositories: &[Repository]) {
+        let completed_at = self.next_sync_time();
+        let entries: Vec<Value> = repositories
+            .iter()
+            .map(|repository| {
+                let mut entry = inventory_entry(
+                    repository.name,
+                    repository.archived,
+                    &access(
+                        "all",
+                        completed_at,
+                        &[user(1, "pull", false), user(5, "admin", true)],
+                    ),
+                );
+                entry["fork"] = json!(repository.fork);
+                entry["properties"] = repository.properties.clone();
+                entry
+            })
+            .collect();
+        let mut body = sync_body(&format!("{owner}/*"), completed_at, &entries, &[]);
+        body["owner_administrators"] =
+            json!({ "coverage": "known", "read_at": completed_at, "users": [5] });
+        let (status, receipt) = post_sync_body(self.address, &body).await;
+        assert_eq!(status, 204, "{receipt}");
+    }
+
+    async fn register(&self, version: &str, classes: Value, assignments: Value) {
+        let (status, body) = self
+            .submit(
+                "/v1/policy-registrations",
+                json!({
+                    "sender": POLICY, "ref": REF,
+                    "policies": [{
+                        "source": POLICY, "path": ".", "version": version, "commit": COMMIT,
+                        "document": {
+                            "kind": "please-behave/policy", "format": 2, "version": version,
+                            "classes": classes, "assignments": assignments
+                        }
+                    }]
+                }),
+            )
+            .await;
+        assert_eq!(status, 200, "{body}");
+    }
+
+    async fn binding(&self, route: &'static str) {
+        let (status, body) = self
+            .submit(
+                route,
+                json!({
+                    "sender": "cockpit",
+                    "owner": { "platform": "github", "host": "github.com", "owner": "acme" },
+                    "policy": { "source": POLICY, "path": ".", "ref": REF },
+                    "actor": "5", "actor_name": "Ada"
+                }),
+            )
+            .await;
+        assert_eq!(status, 204, "{body}");
+    }
+
+    async fn check(&self, repository: &str) {
+        let body = attestation_envelope(repository, &["check"], COMMIT, &[]).to_string();
+        let address = self.address;
+        let (status, body) =
+            tokio::task::spawn_blocking(move || post(address, "/v1/attestations", &body))
+                .await
+                .expect("the request finishes");
+        assert_eq!(status, 201, "{body}");
+    }
+
+    async fn kept(&self) -> Vec<Row> {
+        sqlx::query_as(KEPT)
+            .fetch_all(&self.pool)
+            .await
+            .expect("kept rows")
+    }
+
+    /// The kept rows equal a fresh evaluation of the current state, and there are `expected`.
+    async fn assert_kept_equals_fresh(&self, step: &str, expected: usize) -> Vec<Row> {
+        let fresh: Vec<Row> = sqlx::query_as(FRESH)
+            .fetch_all(&self.pool)
+            .await
+            .expect("fresh evaluation");
+        let kept = self.kept().await;
+        assert_eq!(kept, fresh, "{step}");
+        assert_eq!(kept.len(), expected, "{step}");
+        kept
+    }
+
+    async fn detail(&self, repository: &str) -> Vec<Value> {
+        let path = format!("/v1/repositories/policy?repository=github.com%2F{repository}");
+        let address = self.address;
+        let (status, body) =
+            tokio::task::spawn_blocking(move || get_as(address, &path, &[("X-Viewer-Id", "1")]))
+                .await
+                .expect("the read finishes");
+        assert_eq!(status, 200, "{body}");
+        let body: Value = serde_json::from_str(&body).expect("a JSON body");
+        body["sets"].as_array().expect("sets").clone()
+    }
+}
+
+struct Repository {
+    name: &'static str,
+    archived: bool,
+    fork: bool,
+    properties: Value,
+}
+
+fn repository(name: &'static str, tier: &str) -> Repository {
+    Repository {
+        name,
+        archived: false,
+        fork: false,
+        properties: json!({ "tier": tier }),
+    }
+}
+
+fn classes() -> Value {
+    json!({
+        "everyone": { "type": "all" },
+        "gold": { "type": "attribute", "name": "tier", "values": ["gold"] },
+        "listed": { "type": "repositories", "repositories": ["github.com/acme/fork"] }
+    })
+}
+
+fn assignment(set: &str, classes: &[&str], stages: &[(String, &str)]) -> Value {
+    json!({
+        "rule_set": { "source": SETS, "path": "sets", "id": set }, "classes": classes,
+        "stages": stages
+            .iter()
+            .map(|(date, minimum)| json!({ "date": date, "minimum_version": minimum }))
+            .collect::<Vec<_>>()
+    })
+}
+
+fn assignments(minimum: &str) -> Value {
+    json!([
+        assignment(
+            "base",
+            &["everyone"],
+            &[(day(-30), "1.0"), (day(-1), minimum), (day(30), "3.0")]
+        ),
+        assignment("gold", &["gold", "listed"], &[(day(-2), "1.0")]),
+        assignment("base", &["gold"], &[(day(-5), "1.5")]),
+    ])
+}
+
+fn repositories() -> Vec<Repository> {
+    vec![
+        repository("gold", "gold"),
+        repository("silver", "silver"),
+        Repository {
+            fork: true,
+            ..repository("fork", "gold")
+        },
+        Repository {
+            archived: true,
+            ..repository("archived", "gold")
+        },
+    ]
+}
+
+// @verifies REQ-0110: the kept requirements equal a fresh evaluation after each trigger.
+#[tokio::test]
+async fn the_kept_requirements_equal_a_fresh_evaluation_after_each_trigger() {
+    let (mut world, _database) = World::start().await;
+    world.sync("acme", &repositories()).await;
+    world
+        .assert_kept_equals_fresh("a sync without policy", 0)
+        .await;
+
+    world.register("1.0", classes(), assignments("2.0")).await;
+    world
+        .assert_kept_equals_fresh("a registration without binding", 0)
+        .await;
+
+    world.binding("/v1/policy-bindings").await;
+    // gold: base, gold; silver: base; fork: gold only because it is listed; archived: none.
+    let bound = world.assert_kept_equals_fresh("a binding", 9).await;
+    assert!(bound.iter().all(|row| !row.2), "there is no evidence yet");
+
+    world.check("github.com/acme/gold").await;
+    let attested = world
+        .assert_kept_equals_fresh("a check attestation", 9)
+        .await;
+    assert!(
+        attested
+            .iter()
+            .all(|row| row.2 == (row.0 == "github.com/acme/gold"))
+    );
+
+    world.register("1.1", classes(), assignments("2.5")).await;
+    let registered = world
+        .assert_kept_equals_fresh("a policy registration", 9)
+        .await;
+    assert!(registered.iter().all(|row| row.5 == "1.1"));
+    assert!(registered.iter().any(|row| row.8 == "2.5"));
+
+    let mut changed = repositories();
+    changed[1].properties = json!({ "tier": "gold" });
+    changed[2].fork = false;
+    changed[3].archived = false;
+    changed.push(repository("added", "gold"));
+    world.sync("acme", &changed).await;
+    world
+        .assert_kept_equals_fresh("a sync of properties, fork, archived and list", 25)
+        .await;
+
+    let completed_at = world.next_sync_time();
+    let archived = inventory_entry(
+        "gold",
+        true,
+        &access("all", completed_at, &[user(1, "pull", false)]),
+    );
+    post_sync(world.address, "acme/gold", completed_at, &[archived], &[]).await;
+    world
+        .assert_kept_equals_fresh("a sync of one repository that archives it", 20)
+        .await;
+
+    world.binding("/v1/policy-bindings/remove").await;
+    world.assert_kept_equals_fresh("an unbinding", 0).await;
+}
+
+// @verifies REQ-0110: a stage turns from announced to in force without a recomputation.
+#[tokio::test]
+async fn a_stage_in_force_follows_from_the_kept_stages_and_the_date() {
+    let (mut world, _database) = World::start().await;
+    world.sync("acme", &[repository("gold", "gold")]).await;
+    world.register("1.0", classes(), assignments("2.0")).await;
+    world.binding("/v1/policy-bindings").await;
+    let before = world.kept().await;
+
+    let in_force = |date: &str| {
+        let kept = before.clone();
+        let date: NaiveDate = date.parse().expect("date");
+        kept.iter()
+            .filter(|row| row.1 == "base" && row.7 <= date)
+            .fold(std::collections::BTreeMap::new(), |mut latest, row| {
+                let stage = latest.entry(row.6).or_insert((row.7, row.8.clone()));
+                if row.7 > stage.0 {
+                    *stage = (row.7, row.8.clone());
+                }
+                latest
+            })
+            .into_values()
+            .map(|(_, minimum)| minimum)
+            .max()
+            .expect("a stage in force")
+    };
+    let today = in_force(&day(0));
+    assert_eq!(today, "2.0");
+    assert_eq!(
+        world.detail("acme/gold").await[0]["minimum"]["version"],
+        today
+    );
+    assert_eq!(in_force(&day(31)), "3.0");
+    assert_eq!(world.kept().await, before, "reading recomputes nothing");
+    world
+        .assert_kept_equals_fresh("the date", before.len())
+        .await;
+}
+
+// @verifies REQ-0111: the backfill writes the kept requirements and changes nothing it should not.
+#[tokio::test]
+async fn the_backfill_writes_the_kept_requirements_and_can_run_again() {
+    let (mut world, _database) = World::start().await;
+    world.sync("acme", &repositories()).await;
+    world.register("1.0", classes(), assignments("2.0")).await;
+    world.binding("/v1/policy-bindings").await;
+    world.check("github.com/acme/gold").await;
+    let expected = world.kept().await;
+    assert_ne!(expected.len(), 0);
+
+    sqlx::query("delete from repository_policy_requirements")
+        .execute(&world.pool)
+        .await
+        .expect("forget the kept rows");
+    assert_eq!(world.kept().await.len(), 0);
+
+    let repositories = policy_requirements::backfill_policy_requirements(&world.pool)
+        .await
+        .expect("backfill");
+    assert_eq!(repositories, 4);
+    assert_eq!(world.kept().await, expected);
+    world
+        .assert_kept_equals_fresh("the backfill", expected.len())
+        .await;
+
+    policy_requirements::backfill_policy_requirements(&world.pool)
+        .await
+        .expect("backfill again");
+    assert_eq!(world.kept().await, expected);
+}

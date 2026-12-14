@@ -1,0 +1,28 @@
+id: REQ-0110
+name: Keep the Policy Requirements of Each Repository and Rule Set
+area: policies
+description: >-
+  In the transaction that stores a check attestation with a commit, that
+  changes a policy binding of an owner, that registers a policy version, or
+  that stores a platform sync, the ledger must replace the kept requirements
+  of the affected repositories with those of an evaluation of the current
+  state: the repositories of the stored attestation, the repositories of the
+  owner of the binding, the repositories of every owner that binds the
+  registered policy, and the repositories named in the sync. For each
+  repository and each Rule Set that an active binding requires, as
+  REQ-0108 evaluates the scope, the kept requirements must hold every
+  stage of every assignment that applies, with its date, minimum version and
+  source (policy source, directory, branch, policy version and assignment
+  position), and whether the repository has a check attestation. They must
+  hold no stage in force decision, so that a stage turning from announced to
+  in force at its date needs no change, and they must equal a fresh
+  evaluation of the scope after each of these changes. Concurrent changes of
+  one repository must leave the rows of the last one to commit.
+rationale: >-
+  The policy summary of every repository can then be read from the kept rows
+  at the scale profile, without evaluating the classes of every binding for
+  each repository at query time, while the evaluation stays one
+  implementation.
+decisions:
+  - DEC-0008
+  - why:DEC-0045

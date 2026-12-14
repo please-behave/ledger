@@ -199,6 +199,15 @@ impl BindingRequest {
         .bind(&self.actor_name)
         .execute(&mut *transaction)
         .await?;
+        crate::policy_requirements::keep(
+            &mut transaction,
+            &crate::policy_requirements::Selection::Owner {
+                platform: &owner.platform,
+                host: &owner.host,
+                owner: &owner.name,
+            },
+        )
+        .await?;
         transaction.commit().await?;
         Ok(Outcome::Accepted)
     }

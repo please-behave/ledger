@@ -1,0 +1,14 @@
+id: REQ-0111
+name: Backfill the Policy Requirements
+area: policies
+description: >-
+  The `migrate` subcommand must write the kept policy requirements of every
+  repository in the inventory from the stored policies, bindings, properties
+  and attestations, in batches of repositories of one transaction each, and
+  running it again, or while facts arrive, must change nothing it should not.
+  Starting an instance must not write them.
+rationale: >-
+  The rows exist for repositories that were stored before they were kept, and
+  the expand step of the schema change needs no downtime.
+decisions:
+  - DEC-0008

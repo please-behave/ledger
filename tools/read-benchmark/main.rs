@@ -1,5 +1,6 @@
 mod dataset;
 mod reads;
+mod writes;
 
 use anyhow::{Context, Result};
 use chrono::{TimeDelta, Utc};
@@ -147,11 +148,13 @@ async fn main() -> Result<()> {
     ledger::platform_facts::backfill_current_heads(&pool).await?;
     ledger::platform_facts::backfill_current_evidenced_heads(&pool).await?;
     ledger::platform_facts::backfill_current_observation_gaps(&pool).await?;
+    ledger::policy_requirements::backfill_policy_requirements(&pool).await?;
     // Analyze the fixture's tables without touching other schemas.
     sqlx::raw_sql(
         "analyze attestations, attestation_results, repository_current_attestations, repository_current_releases, \
          repository_current_deployments, repository_current_heads, repository_current_evidenced_heads, repository_current_observation_gaps, \
-         repository_current_rule_set_completeness, rule_registrations, rule_set_registrations, \
+         repository_current_rule_set_completeness, repository_policy_requirements, \
+         repository_policy_requirement_stages, rule_registrations, rule_set_registrations, \
          policy_registrations, policy_classes, policy_class_values, policy_assignments, \
          policy_assignment_classes, policy_assignment_stages, policy_binding_events, \
          release_facts, deployment_events, deployment_targets, repository_inventory, \
@@ -199,6 +202,7 @@ async fn main() -> Result<()> {
         .context("the fixture has no policies")?;
     let cases = reads::cases(&router, sample, policy).await?;
     let mut timings = measure(&router, cases, &args).await?;
+    let writes = write_operations(&router, &data, policy, &args).await?;
 
     // Enable PostgreSQL's EXPLAIN (ANALYZE, BUFFERS) instrumentation only for replay.
     sqlx::raw_sql(
@@ -225,7 +229,62 @@ async fn main() -> Result<()> {
         println!("\nEXPLAIN (ANALYZE, BUFFERS) via auto_explain: GET {uri}");
         reads::get(&router, uri).await?;
     }
+    if let Some((_, operation)) = writes.into_iter().max_by_key(|(median, _)| *median) {
+        println!(
+            "\nEXPLAIN (ANALYZE, BUFFERS) via auto_explain: {}",
+            operation.label
+        );
+        for (route, body) in &operation.requests[..1] {
+            writes::send(&router, route, body).await?;
+        }
+    }
     Ok(())
+}
+
+/// Times each request of the writes after one warm-up, as the reads are, and returns the median of
+/// each operation with its requests for the replay of the slowest.
+async fn write_operations(
+    router: &axum::Router,
+    data: &Dataset,
+    bound: &dataset::Policy,
+    args: &Args,
+) -> Result<Vec<(Duration, writes::Operation)>> {
+    println!(
+        "\nMedian ms     p95 ms  Write ({} timed requests after warm-up)",
+        args.repeats
+    );
+    let mut timings = Vec::new();
+    for operation in writes::operations(data, bound, args.repeats.get() as usize) {
+        let mut requests = operation.requests.iter();
+        let Some((route, body)) = requests.next() else {
+            continue;
+        };
+        if let Err(error) = writes::send(router, route, body).await {
+            let Some(limit) = args.timeout_seconds else {
+                return Err(error);
+            };
+            println!(
+                "{:>9}  {:>9}  {}  ({error:#}; cancelled after {limit} s)",
+                "over", "over", operation.label
+            );
+            continue;
+        }
+        let mut samples = Vec::new();
+        for (route, body) in requests {
+            let start = Instant::now();
+            writes::send(router, route, body).await?;
+            samples.push(start.elapsed());
+        }
+        let (median, p95) = summarize(&mut samples);
+        println!(
+            "{:9.3}  {:9.3}  {}",
+            milliseconds(median),
+            milliseconds(p95),
+            operation.label
+        );
+        timings.push((median, operation));
+    }
+    Ok(timings)
 }
 
 async fn measure(

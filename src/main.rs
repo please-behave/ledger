@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use ledger::{config, database, http, platform_facts, policy_normalization};
+use ledger::{config, database, http, platform_facts, policy_normalization, policy_requirements};
 use tokio::net::TcpListener;
 
 #[derive(Parser)]
@@ -78,6 +78,10 @@ async fn migrate() -> Result<()> {
     let repositories = database::backfill_current_rule_set_completeness(&pool).await?;
     if repositories > 0 {
         tracing::info!(repositories, "the rule set completeness is backfilled");
+    }
+    let repositories = policy_requirements::backfill_policy_requirements(&pool).await?;
+    if repositories > 0 {
+        tracing::info!(repositories, "the policy requirements are backfilled");
     }
     Ok(())
 }

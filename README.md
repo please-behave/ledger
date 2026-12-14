@@ -78,7 +78,8 @@ same seed and volume settings produce the same records and timestamps. The
 fixture includes passing and failing checks, uncovered heads, repositories
 without attestations, releases, three deployment targets, Rule Set
 registrations and bindings, repository properties with history, and ten
-versions of each bound policy with its classes, assignments and stages and the
+versions of each bound policy with its classes, assignments and stages, whose
+narrow classes put 5 to 10 Rule Sets on an average repository, and the
 owners' binding events. Every repository lists viewer 1, who issues the timed
 reads and is an administrator of every owner; the remaining access rows belong
 to the other viewers and to further collaborators. The benchmark extends the
@@ -89,4 +90,7 @@ serialization. It uses the cockpit's page sizes and follows real cursors where
 a first page is full. After one warm-up per request it reports the median and
 nearest-rank p95 in milliseconds. It replays the three requests with the highest
 medians and prints PostgreSQL's plans with actual execution statistics and
-buffer usage via `auto_explain`. The benchmark runs on demand.
+buffer usage via `auto_explain`. It then times the writes that keep policy
+state, the ingest of a check attestation, the change of a binding and the
+registration of a policy version for the repositories of the first owner, in the
+same way, and replays the slowest. The benchmark runs on demand.
