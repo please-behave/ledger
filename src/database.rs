@@ -16,7 +16,7 @@ use serde_json::value::RawValue;
 use sqlx::migrate::{Migrate, Migration, Migrator};
 use sqlx::postgres::PgPoolOptions;
 use sqlx::types::Json;
-use sqlx::{AssertSqlSafe, FromRow, PgPool, Postgres, Row, Transaction};
+use sqlx::{AssertSqlSafe, FromRow, PgConnection, PgPool, Postgres, Row, Transaction};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 use uuid::Uuid;
@@ -25,6 +25,8 @@ static MIGRATOR: Migrator = sqlx::migrate!();
 
 const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(2);
 const BACKFILL_BATCH: i64 = 500;
+// Each repository of a batch holds its locks until the batch commits.
+const COMPLETENESS_BACKFILL_BATCH: i64 = 50;
 
 // An older attestation never replaces a newer one, whatever the order in which they commit.
 macro_rules! keep_newest_attestation {
@@ -213,6 +215,7 @@ pub async fn append_attestation(
     .execute(&mut *transaction)
     .await?;
     platform_facts::record_evidenced_heads(&mut transaction, id).await?;
+    record_rule_set_completeness(&mut transaction, id).await?;
     transaction.commit().await?;
     Ok(id)
 }
@@ -703,6 +706,7 @@ pub(crate) async fn register_set(
     .execute(&mut *transaction)
     .await?;
     let outcome = if inserted.rows_affected() == 1 {
+        complete_registered_set(&mut transaction, set).await?;
         OutcomeKind::Created
     } else {
         let stored_digest: String = sqlx::query_scalar(concat!(
@@ -1285,16 +1289,6 @@ pub(crate) struct CompletedRuleSets {
 }
 
 macro_rules! rule_set_compliance_query {
-    ($binding_filter:expr, $select:expr) => {
-        rule_set_compliance_query!(
-            latest_check_per_repository!(),
-            $binding_filter,
-            $select
-        )
-    };
-    ($latest_check:expr, $binding_filter:expr, $select:expr) => {
-        rule_set_compliance_query!("", $latest_check, $binding_filter, $select)
-    };
     ($prefix:expr, $latest_check:expr, $binding_filter:expr, $select:expr) => {
         concat!(
             "with ",
@@ -1356,21 +1350,18 @@ pub(crate) async fn rule_set_compliance(
     version: Option<&str>,
     visible: Visibility,
 ) -> Result<Vec<RuleSetCompliance>, sqlx::Error> {
-    sqlx::query_as(rule_set_compliance_query!(
-        concat!(
-            "and (binding->>'source', binding->>'path', binding->>'id') = ($1, $2, $3)
-         and a.repository in (",
-            visible_repositories_sql!("$4", "$6"),
-            ")
-         and ($5::text is null or binding->>'version' in ($5, ",
-            alternate_version!("$5"),
-            "))"
-        ),
-        concat!(
-            "select repository, version, registered, complete, non_passing_members
-         from compliance order by repository, ",
-            version_key!("version")
-        )
+    sqlx::query_as(concat!(
+        "select repository, version, registered, complete, non_passing_members
+         from repository_current_rule_set_completeness
+         where (rule_set_source, rule_set_path, rule_set_id) = ($1, $2, $3)
+           and repository in (",
+        visible_repositories_sql!("$4", "$6"),
+        ")
+           and ($5::text is null or version in ($5, ",
+        alternate_version!("$5"),
+        "))
+         order by repository, ",
+        version_key!("version")
     ))
     .bind(source)
     .bind(path)
@@ -1386,24 +1377,204 @@ pub(crate) async fn completed_rule_sets(
     pool: &PgPool,
     visible: Visibility,
 ) -> Result<Vec<CompletedRuleSets>, sqlx::Error> {
-    sqlx::query_as(rule_set_compliance_query!(
-        "",
-        concat!(
-            "select repository, json_agg(json_build_object(
-             'source', source, 'path', path, 'id', id, 'version', version, 'name', name
-         ) order by source, path, id, ",
-            version_key!("version"),
-            ") as sets
-         from compliance where complete and repository in (",
-            visible_repositories_sql!("$1", "$2"),
-            ")
-         group by repository order by repository"
-        )
+    sqlx::query_as(concat!(
+        "select c.repository, json_agg(json_build_object(
+             'source', c.rule_set_source, 'path', c.rule_set_path, 'id', c.rule_set_id,
+             'version', c.version, 'name', coalesce(s.name, c.rule_set_id)
+         ) order by c.rule_set_source, c.rule_set_path, c.rule_set_id, ",
+        version_key!("c.version"),
+        ") as sets
+         from repository_current_rule_set_completeness c
+         join rule_set_registrations s
+           on (s.source, s.path, s.id) = (c.rule_set_source, c.rule_set_path, c.rule_set_id)
+          and s.version in (c.version, ",
+        alternate_version!("c.version"),
+        ")
+         where c.complete and c.repository in (",
+        visible_repositories_sql!("$1", "$2"),
+        ")
+         group by c.repository order by c.repository"
     ))
     .bind(visible.viewer)
     .bind(visible.max_age_seconds)
     .fetch_all(pool)
     .await
+}
+
+// A bound set is locked as its registration is, so an ingest and a registration of the same set
+// version commit one after the other and the second sees the first.
+const BOUND_SET_LOCK_KEYS: &str = concat!(
+    "select distinct jsonb_build_array('set'::text, binding->>'source', binding->>'path',
+                                      binding->>'id', ",
+    version_key!("binding->>'version'"),
+    ")::text as key
+     from attestations a
+     cross join lateral jsonb_array_elements(a.rule_sets) as binding
+     where a.id = $1 and binding->'execution_points' ? 'check'
+     order by key"
+);
+
+const STORE_COMPLETENESS: &str = rule_set_compliance_query!(
+    "",
+    "select repository, id, rule_sets from attestations where id = $1",
+    "",
+    "insert into repository_current_rule_set_completeness
+         (repository, rule_set_source, rule_set_path, rule_set_id, version, attestation_id,
+          registered, complete, non_passing_members)
+     select repository, source, path, id, version, attestation_id, registered, complete,
+            non_passing_members::jsonb
+     from compliance"
+);
+
+// Rows that were stored as unregistered bind the version exactly when its set and spelling match.
+const COMPLETE_REGISTERED_SET: &str = rule_set_compliance_query!(
+    "",
+    concat!(
+        "select a.repository, a.id, a.rule_sets from attestations a
+         where a.id in (
+             select attestation_id from repository_current_rule_set_completeness
+             where (rule_set_source, rule_set_path, rule_set_id) = ($1, $2, $3)
+               and not registered and version in ($4, ",
+        alternate_version!("$4::text"),
+        "))"
+    ),
+    concat!(
+        "and (binding->>'source', binding->>'path', binding->>'id') = ($1, $2, $3)
+         and binding->>'version' in ($4, ",
+        alternate_version!("$4::text"),
+        ")"
+    ),
+    "update repository_current_rule_set_completeness c
+     set registered = k.registered, complete = k.complete,
+         non_passing_members = k.non_passing_members::jsonb
+     from compliance k
+     where (c.repository, c.rule_set_source, c.rule_set_path, c.rule_set_id, c.version,
+            c.attestation_id) = (k.repository, k.source, k.path, k.id, k.version, k.attestation_id)"
+);
+
+/// Keeps the completeness of the Rule Sets bound in the newest check attestation of the
+/// repository of a stored attestation. It runs in the transaction that stores the attestation.
+pub(crate) async fn record_rule_set_completeness(
+    connection: &mut PgConnection,
+    attestation_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    let repository: Option<String> = sqlx::query_scalar(
+        "select repository from attestations
+         where id = $1 and commit_sha is not null and execution_points @> array['check']",
+    )
+    .bind(attestation_id)
+    .fetch_optional(&mut *connection)
+    .await?;
+    match repository {
+        Some(repository) => refresh_rule_set_completeness(connection, &repository).await,
+        None => Ok(()),
+    }
+}
+
+// Replaces the rows of a repository with those of its newest check attestation unless they are
+// of that attestation or of a newer one. The lock per repository makes whichever of two ingests
+// of the repository commits second see the other.
+async fn refresh_rule_set_completeness(
+    connection: &mut PgConnection,
+    repository: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("select pg_advisory_xact_lock(hashtextextended('completeness/' || $1, 0))")
+        .bind(repository)
+        .execute(&mut *connection)
+        .await?;
+    let newest: Option<Uuid> = sqlx::query_scalar(
+        "select attestation_id from repository_current_attestations
+         where repository = $1 and execution_points @> array['check']
+         order by received_at desc, attestation_id desc limit 1",
+    )
+    .bind(repository)
+    .fetch_optional(&mut *connection)
+    .await?;
+    let Some(newest) = newest else {
+        return Ok(());
+    };
+    let kept: bool = sqlx::query_scalar(
+        "select exists (
+             select 1 from repository_current_rule_set_completeness c
+             join attestations kept on kept.id = c.attestation_id
+             join attestations newest on newest.id = $2
+             where c.repository = $1
+               and (kept.received_at, kept.id) >= (newest.received_at, newest.id))",
+    )
+    .bind(repository)
+    .bind(newest)
+    .fetch_one(&mut *connection)
+    .await?;
+    if kept {
+        return Ok(());
+    }
+    let keys: Vec<String> = sqlx::query_scalar(BOUND_SET_LOCK_KEYS)
+        .bind(newest)
+        .fetch_all(&mut *connection)
+        .await?;
+    for key in keys {
+        sqlx::query("select pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(key)
+            .execute(&mut *connection)
+            .await?;
+    }
+    sqlx::query("delete from repository_current_rule_set_completeness where repository = $1")
+        .bind(repository)
+        .execute(&mut *connection)
+        .await?;
+    sqlx::query(STORE_COMPLETENESS)
+        .bind(newest)
+        .execute(connection)
+        .await?;
+    Ok(())
+}
+
+// Runs in the transaction that registers the version, which holds the lock of the set version.
+async fn complete_registered_set(
+    connection: &mut PgConnection,
+    set: &RuleSet,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(COMPLETE_REGISTERED_SET)
+        .bind(&set.source)
+        .bind(&set.path)
+        .bind(&set.id)
+        .bind(&set.version)
+        .execute(connection)
+        .await
+        .map(drop)
+}
+
+/// Keeps the completeness of every repository that holds none or only that of an older newest
+/// check attestation, in batches of repositories of one transaction each. Running it again, or
+/// while attestations arrive, changes nothing it should not. Returns the number of repositories
+/// it went through.
+pub async fn backfill_current_rule_set_completeness(pool: &PgPool) -> Result<usize> {
+    let mut after = String::new();
+    let mut repositories = 0;
+    loop {
+        let batch: Vec<String> = sqlx::query_scalar(
+            "select distinct repository from repository_current_attestations
+             where repository > $1 and execution_points @> array['check']
+             order by repository limit $2",
+        )
+        .bind(&after)
+        .bind(COMPLETENESS_BACKFILL_BATCH)
+        .fetch_all(pool)
+        .await
+        .context("cannot read the repositories to backfill")?;
+        let Some(last) = batch.last() else {
+            return Ok(repositories);
+        };
+        after.clone_from(last);
+        let mut transaction = pool.begin().await?;
+        for repository in &batch {
+            refresh_rule_set_completeness(&mut transaction, repository)
+                .await
+                .context("cannot backfill the rule set completeness")?;
+        }
+        transaction.commit().await?;
+        repositories += batch.len();
+    }
 }
 
 macro_rules! latest_commit_check_sql {

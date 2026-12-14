@@ -24,6 +24,8 @@ scope:
   - >-
     Defines the tables for the current attestations, deployments, release, head, evidenced head and Rule Set completeness of each repository and the indexes that serve their rebuild.
   - >-
+    Keeps the completeness of the Rule Sets bound in the newest check attestation of each repository at ingest and at Rule Set registration, backfills it from earlier attestations and serves the Rule Set compliance and the completed Rule Sets from it.
+  - >-
     Appends policy registrations with their normalized classes, assignments and stages in one transaction, backfills the rows of earlier registrations and reads their version history by source.
   - >-
     Appends owner-authorized policy binding changes and reads the active bindings and event history for a visible owner.
@@ -168,3 +170,4 @@ requirements:
   - REQ-0104
   - REQ-0105
   - REQ-0106
+  - REQ-0107
