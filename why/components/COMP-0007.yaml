@@ -32,6 +32,8 @@ scope:
   - >-
     Appends owner-authorized policy binding changes and reads the active bindings and event history for a visible owner.
   - >-
+    Evaluates the repositories visible to a viewer against the active policy bindings of their owners from the stored classes, assignments, stages, property values and Rule Set completeness, and serves the policy read of one repository from it.
+  - >-
     Serves the paged and filtered reads of attestations, rules, Rule Sets, releases, deployments and commit evidence.
   - >-
     Plans every statement of every pool connection with its actual parameter values.
@@ -52,6 +54,10 @@ must_not:
 files:
   - src/database.rs
   - src/policy_bindings.rs
+  - src/policy_evaluation.rs
+  - src/policy_scope.sql
+  - src/policy_evaluation.sql
+  - src/policy_evaluation_detail.sql
   - src/policy_normalization.rs
   - migrations/20261121000000_create_attestations.sql
   - migrations/20261122000000_add_rule_identity.sql
@@ -174,3 +180,5 @@ requirements:
   - REQ-0105
   - REQ-0106
   - REQ-0107
+  - REQ-0108
+  - REQ-0109

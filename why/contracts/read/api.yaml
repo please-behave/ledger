@@ -227,3 +227,12 @@ contracts:
       - REQ-0078
       - REQ-0087
       - REQ-0095
+  - id: CON-0037
+    name: Repository Policy
+    document: repository-policy.md
+    schema: repository-policy.schema.json
+    requirements:
+      - REQ-0063
+      - REQ-0078
+      - REQ-0080
+      - REQ-0109

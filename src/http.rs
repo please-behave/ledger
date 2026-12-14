@@ -7,6 +7,7 @@ use crate::platform_facts::PlatformSync;
 use crate::policy_bindings::{
     self, Action as BindingAction, BindingRequest, Outcome as BindingOutcome,
 };
+use crate::policy_evaluation;
 use crate::policy_registration::{PolicyRequest, PolicySource};
 use crate::registration::{JsonObject, Outcome, OutcomeKind, RegistrationRequest};
 use crate::release_fact::{ReleaseFact, valid_release_key_part};
@@ -67,6 +68,7 @@ fn router_with_policy_limits(
         .route("/v1/attestations/{id}", get(read))
         .route("/v1/commits/detail", get(commit_detail))
         .route("/v1/repositories/commit-evidence", get(commit_evidence))
+        .route("/v1/repositories/policy", get(repository_policy))
         .route(
             "/v1/repositories/overview",
             get(repository_overview).layer(Extension(config)),
@@ -814,6 +816,26 @@ async fn commit_evidence(
         None
     };
     Ok(Json(json!({ "evidence": evidence })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RepositoryQuery {
+    repository: String,
+}
+
+async fn repository_policy(
+    State(pool): State<PgPool>,
+    visible: Visible,
+    Query(query): Query<RepositoryQuery>,
+) -> Result<Json<Value>, StatusCode> {
+    if query.repository.is_empty() || query.repository.contains('\0') {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let sets = policy_evaluation::read(&pool, &query.repository, visible.0)
+        .await
+        .map_err(|error| read_failure(&error))?;
+    Ok(Json(json!({ "sets": sets.unwrap_or_else(|| json!([])) })))
 }
 
 #[derive(Deserialize)]

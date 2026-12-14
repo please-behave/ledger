@@ -29,6 +29,7 @@ pub async fn cases(
         uri("/v1/attestations/newest-by-point", scope),
         format!("/v1/attestations/{}", attestation.id),
         "/v1/repositories/overview".to_owned(),
+        uri("/v1/repositories/policy", scope),
         uri("/v1/repositories/commit-evidence", commit),
         uri("/v1/commits/detail", commit),
         uri(

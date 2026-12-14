@@ -1,0 +1,89 @@
+sets as (
+    select distinct repository, rule_set_source, rule_set_path, rule_set_id from scoped
+), future as (
+    select distinct s.repository, s.rule_set_source, s.rule_set_path, s.rule_set_id, t.stage_date
+    from scoped as s
+    join policy_assignment_stages as t
+      on (t.source, t.path, t.ref, t.version_key) = (s.source, s.path, s.ref, s.version_key)
+     and t.position = s.position
+    where t.stage_date > (statement_timestamp() at time zone 'utc')::date
+), effective as (
+    select f.*, merged.minimum_version, merged.minimum_version_key
+    from future as f
+    cross join lateral (
+        select t.minimum_version, t.minimum_version_key
+        from (
+            select distinct source, path, ref, version_key, position
+            from scoped as s
+            where (s.repository, s.rule_set_source, s.rule_set_path, s.rule_set_id)
+                  = (f.repository, f.rule_set_source, f.rule_set_path, f.rule_set_id)
+        ) as a
+        cross join lateral (
+            select minimum_version, minimum_version_key
+            from policy_assignment_stages as u
+            where (u.source, u.path, u.ref, u.version_key, u.position)
+                  = (a.source, a.path, a.ref, a.version_key, a.position)
+              and u.stage_date <= f.stage_date
+            order by u.stage_date desc
+            limit 1
+        ) as t
+        order by t.minimum_version_key desc
+        limit 1
+    ) as merged
+), announced as (
+    select e.*
+    from (
+        select e.*, q.minimum_version_key as in_force_key,
+               max(e.minimum_version_key) over (
+                   partition by e.repository, e.rule_set_source, e.rule_set_path, e.rule_set_id
+                   order by e.stage_date rows between unbounded preceding and 1 preceding
+               ) as earlier_key
+        from effective as e
+        left join requirements as q
+          on (q.repository, q.rule_set_source, q.rule_set_path, q.rule_set_id)
+             = (e.repository, e.rule_set_source, e.rule_set_path, e.rule_set_id)
+    ) as e
+    where e.minimum_version_key > coalesce(e.earlier_key, e.in_force_key, array[-1::numeric])
+), announced_readiness as (
+    select a.*,
+           exists (
+               select 1 from repository_current_attestations as t
+               where t.repository = a.repository and t.execution_points @> array['check']
+           ) and exists (
+               select 1
+               from repository_current_rule_set_completeness as c
+               where c.repository = a.repository
+                 and (c.rule_set_source, c.rule_set_path, c.rule_set_id)
+                     = (a.rule_set_source, a.rule_set_path, a.rule_set_id)
+                 and c.registered and c.complete
+                 and array[split_part(c.version, '.', 1)::numeric, split_part(c.version, '.', 2)::numeric,
+                           coalesce(nullif(split_part(c.version, '.', 3), '')::numeric, 0)]
+                     >= a.minimum_version_key
+           ) as ready
+    from announced as a
+), detail as (
+select coalesce(jsonb_agg(jsonb_build_object(
+    'set', jsonb_build_object('source', s.rule_set_source, 'path', s.rule_set_path, 'id', s.rule_set_id),
+    'minimum', case when e.outcome is not null then jsonb_build_object(
+        'version', e.minimum_version, 'date', e.stage_date::text,
+        'policy', jsonb_build_object('source', e.policy_source, 'path', e.policy_path,
+                                     'ref', e.policy_ref, 'version', e.policy_version),
+        'assignment', e.assignment) end,
+    'bound_version', e.bound_version,
+    'outcome', e.outcome,
+    'non_passing_members', coalesce(e.non_passing_members, '[]'::jsonb),
+    'announced', coalesce((
+        select jsonb_agg(jsonb_build_object(
+            'date', a.stage_date::text, 'minimum_version', a.minimum_version, 'ready', a.ready
+        ) order by a.stage_date)
+        from announced_readiness as a
+        where (a.repository, a.rule_set_source, a.rule_set_path, a.rule_set_id)
+              = (s.repository, s.rule_set_source, s.rule_set_path, s.rule_set_id)
+    ), '[]'::jsonb)
+) order by s.rule_set_source, s.rule_set_path, s.rule_set_id), '[]'::jsonb) as sets
+from sets as s
+left join evaluated as e
+  on (e.repository, e.rule_set_source, e.rule_set_path, e.rule_set_id)
+     = (s.repository, s.rule_set_source, s.rule_set_path, s.rule_set_id)
+)
+select case when exists (select 1 from repositories) then (select sets from detail) end

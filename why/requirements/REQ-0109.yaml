@@ -1,0 +1,18 @@
+id: REQ-0109
+name: Read the Required Rule Sets of a Repository
+area: policies
+description: >-
+  For a repository the viewer can see under why:DEC-0037, the ledger must
+  return each Rule Set a stage in force or an announced stage requires of it,
+  with the minimum version in force, its stage date and its source of policy
+  repository, directory, branch, version and assignment position, the bound
+  version, the outcome with its non-passing members and the announced stages
+  with their readiness, evaluated as REQ-0108 requires. A repository the viewer
+  cannot see, an unknown repository and an archived repository must return no
+  Rule Set.
+rationale: >-
+  A viewer sees which policies require what of a repository and what remains
+  to be done, with the same evaluation as the overview.
+decisions:
+  - why:DEC-0045
+  - why:DEC-0037

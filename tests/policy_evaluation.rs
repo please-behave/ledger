@@ -1,0 +1,535 @@
+mod support {
+    pub mod http_get_as;
+    pub mod http_response;
+    pub mod migrated;
+    pub mod postgres;
+}
+
+use chrono::{TimeDelta, Utc};
+use ledger::{http, policy_normalization};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use std::net::SocketAddr;
+use support::http_get_as::get_as;
+use support::migrated::migrated_pool;
+use support::postgres::postgres;
+use tokio::net::TcpListener;
+
+const POLICY: &str = "github.com/governance/policies";
+const REF: &str = "refs/heads/main";
+const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+const SETS: &str = "github.com/standards/sets";
+
+fn day(offset: i64) -> String {
+    (Utc::now().date_naive() + TimeDelta::days(offset)).to_string()
+}
+
+struct World {
+    pool: PgPool,
+    address: SocketAddr,
+    next: u32,
+}
+
+impl World {
+    async fn start() -> (Self, support::postgres::Postgres) {
+        let database = postgres().await;
+        let pool = migrated_pool(&database).await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let address = listener.local_addr().expect("address");
+        tokio::spawn(http::run(listener, pool.clone()));
+        (
+            Self {
+                pool,
+                address,
+                next: 1,
+            },
+            database,
+        )
+    }
+
+    /// A repository of `owner` that viewer 1 may see, with its property values.
+    async fn repository(&self, owner: &str, name: &str, archived: bool, fork: bool) {
+        sqlx::query(
+            "with inventory as (
+                 insert into repository_inventory
+                     (platform, host, owner, name, sender, default_branch, archived, fork,
+                      first_seen_at, last_seen_at)
+                 values ('github', 'github.com', $1, $2, 'test', 'main', $3, $4, now(), now())
+             ), access as (
+                 insert into repository_access (platform, host, owner, name, coverage, read_at)
+                 values ('github', 'github.com', $1, $2, 'all', now())
+             )
+             insert into repository_access_users
+                 (platform, host, owner, name, user_id, permission, administrator)
+             values ('github', 'github.com', $1, $2, 1, 'pull', false)",
+        )
+        .bind(owner)
+        .bind(name)
+        .bind(archived)
+        .bind(fork)
+        .execute(&self.pool)
+        .await
+        .expect("store the repository");
+    }
+
+    async fn properties(&self, owner: &str, name: &str, properties: Value, coverage: &str) {
+        sqlx::query(
+            "insert into repository_properties
+                 (platform, host, owner, name, properties, since, coverage)
+             values ('github', 'github.com', $1, $2, $3, now(), $4)",
+        )
+        .bind(owner)
+        .bind(name)
+        .bind(properties)
+        .bind(coverage)
+        .execute(&self.pool)
+        .await
+        .expect("store the properties");
+    }
+
+    /// The newest check attestation of the repository with the sets it binds as
+    /// `(id, version, registered, complete)`.
+    async fn check(&mut self, repository: &str, bound: &[(&str, &str, bool, bool)]) {
+        let id = format!("0192f0a0-0000-7000-8000-{:012}", self.next);
+        self.next += 1;
+        sqlx::query(
+            "with stored as (
+                 insert into attestations
+                     (id, sender, repository, commit_sha, execution_points, overall, schema_version, document)
+                 values ($1::uuid, 'ci', $2, $3, array['check'], 'PASS', 1, '{}')
+             )
+             insert into repository_current_attestations
+                 (repository, execution_points, attestation_id, sender, commit_sha, overall, received_at)
+             values ($2, array['check'], $1::uuid, 'ci', $3, 'PASS', now())",
+        )
+        .bind(&id)
+        .bind(repository)
+        .bind(COMMIT)
+        .execute(&self.pool)
+        .await
+        .expect("store the check attestation");
+        for (set, version, registered, complete) in bound {
+            let members = if *complete || !registered {
+                json!([])
+            } else {
+                json!([{ "source": SETS, "path": "checks", "id": "lint", "version": "1.0", "status": "FAIL" }])
+            };
+            sqlx::query(
+                "insert into repository_current_rule_set_completeness
+                     (repository, rule_set_source, rule_set_path, rule_set_id, version, attestation_id,
+                      registered, complete, non_passing_members)
+                 values ($1, $2, 'sets', $3, $4, $5::uuid, $6, $7, $8)",
+            )
+            .bind(repository)
+            .bind(SETS)
+            .bind(set)
+            .bind(version)
+            .bind(&id)
+            .bind(registered)
+            .bind(complete)
+            .bind(members)
+            .execute(&self.pool)
+            .await
+            .expect("store the completeness");
+        }
+    }
+
+    /// Registers a policy version and binds the policy to the owner.
+    async fn policy(&self, source: &str, version: &str, assignments: Value, classes: Value) {
+        sqlx::query(
+            "insert into policy_registrations
+                 (source, path, ref, version, commit_sha, document, digest, sender)
+             values ($1, '.', $2, $3, $4, $5, 'v2:sha256:' || md5($1 || $3), 'cockpit')",
+        )
+        .bind(source)
+        .bind(REF)
+        .bind(version)
+        .bind(COMMIT)
+        .bind(json!({
+            "kind": "please-behave/policy", "format": 2, "version": version,
+            "classes": classes, "assignments": assignments
+        }))
+        .execute(&self.pool)
+        .await
+        .expect("register the policy");
+        policy_normalization::backfill(&self.pool)
+            .await
+            .expect("normalize");
+    }
+
+    async fn bind(&self, owner: &str, source: &str, event: &str) {
+        sqlx::query(
+            "insert into policy_binding_events
+                 (platform, host, owner, source, path, ref, event, actor_id, actor_name)
+             values ('github', 'github.com', $1, $2, '.', $3, $4, 5, 'Ada')",
+        )
+        .bind(owner)
+        .bind(source)
+        .bind(REF)
+        .bind(event)
+        .execute(&self.pool)
+        .await
+        .expect("bind the policy");
+    }
+
+    async fn read(&self, path: String, viewer: &'static str) -> Value {
+        let address = self.address;
+        let (status, body) =
+            tokio::task::spawn_blocking(move || get_as(address, &path, &[("X-Viewer-Id", viewer)]))
+                .await
+                .expect("the read finishes");
+        assert_eq!(status, 200, "{body}");
+        serde_json::from_str(&body).expect("a JSON body")
+    }
+
+    async fn detail(&self, repository: &str, viewer: &'static str) -> Vec<Value> {
+        let body = self
+            .read(
+                format!("/v1/repositories/policy?repository=github.com%2F{repository}"),
+                viewer,
+            )
+            .await;
+        body["sets"].as_array().expect("sets").clone()
+    }
+}
+
+fn rule_set(id: &str) -> Value {
+    json!({ "source": SETS, "path": "sets", "id": id })
+}
+
+fn assignment(set: &str, classes: &[&str], stages: &[(String, &str)]) -> Value {
+    json!({
+        "rule_set": rule_set(set), "classes": classes,
+        "stages": stages
+            .iter()
+            .map(|(date, minimum)| json!({ "date": date, "minimum_version": minimum }))
+            .collect::<Vec<_>>()
+    })
+}
+
+fn everyone() -> Value {
+    json!({ "everyone": { "type": "all" } })
+}
+
+// @verifies REQ-0108, REQ-0109: every outcome is evaluated against the newest check attestation and an announced stage reports its readiness.
+#[tokio::test]
+async fn every_outcome_and_readiness_is_evaluated_against_the_newest_check_attestation() {
+    let (mut world, _database) = World::start().await;
+    for name in [
+        "evidence",
+        "missing",
+        "outdated",
+        "failing",
+        "unregistered",
+        "met",
+        "ready",
+    ] {
+        world.repository("acme", name, false, false).await;
+    }
+    world
+        .policy(
+            POLICY,
+            "1.0",
+            json!([assignment(
+                "base",
+                &["everyone"],
+                &[(day(-30), "1.0"), (day(-1), "2.0"), (day(30), "3.0")]
+            )]),
+            everyone(),
+        )
+        .await;
+    world.bind("acme", POLICY, "bound").await;
+    world.check("github.com/acme/missing", &[]).await;
+    world
+        .check("github.com/acme/outdated", &[("base", "1.5", true, true)])
+        .await;
+    world
+        .check("github.com/acme/failing", &[("base", "2.0", true, false)])
+        .await;
+    world
+        .check(
+            "github.com/acme/unregistered",
+            &[("base", "2.1", false, false)],
+        )
+        .await;
+    world
+        .check("github.com/acme/met", &[("base", "2.0.0", true, true)])
+        .await;
+    world
+        .check("github.com/acme/ready", &[("base", "3.1", true, true)])
+        .await;
+
+    for (name, outcome) in [
+        ("evidence", "no_evidence"),
+        ("failing", "failing"),
+        ("met", "met"),
+        ("missing", "missing"),
+        ("outdated", "outdated"),
+        ("ready", "met"),
+        ("unregistered", "failing"),
+    ] {
+        let sets = world.detail(&format!("acme/{name}"), "1").await;
+        assert_eq!(sets.len(), 1, "{name}");
+        assert_eq!(sets[0]["set"], rule_set("base"), "{name}");
+        assert_eq!(sets[0]["outcome"], outcome, "{name}");
+    }
+
+    let failing = &world.detail("acme/failing", "1").await[0];
+    assert_eq!(failing["outcome"], "failing");
+    assert_eq!(failing["bound_version"], "2.0");
+    assert_eq!(failing["non_passing_members"][0]["status"], "FAIL");
+    assert_eq!(
+        failing["minimum"],
+        json!({
+            "version": "2.0", "date": day(-1),
+            "policy": { "source": POLICY, "path": ".", "ref": REF, "version": "1.0" },
+            "assignment": 0
+        })
+    );
+    assert_eq!(
+        failing["announced"],
+        json!([{ "date": day(30), "minimum_version": "3.0", "ready": false }])
+    );
+    let met = &world.detail("acme/met", "1").await[0];
+    assert_eq!(met["outcome"], "met");
+    assert_eq!(met["announced"][0]["ready"], false);
+    let ready = &world.detail("acme/ready", "1").await[0];
+    assert_eq!(ready["announced"][0]["ready"], true);
+    let evidence = &world.detail("acme/evidence", "1").await[0];
+    assert_eq!(evidence["outcome"], "no_evidence");
+    assert_eq!(evidence["bound_version"], Value::Null);
+    assert_eq!(evidence["announced"][0]["ready"], false);
+    assert_eq!(
+        world.detail("acme/outdated", "1").await[0]["bound_version"],
+        "1.5"
+    );
+}
+
+// @verifies REQ-0108: a stage turns from announced to in force on its date.
+#[tokio::test]
+async fn a_stage_is_in_force_from_its_date_and_announced_before() {
+    let (mut world, _database) = World::start().await;
+    world.repository("acme", "app", false, false).await;
+    world.check("github.com/acme/app", &[]).await;
+    world
+        .policy(
+            POLICY,
+            "1.0",
+            json!([assignment("base", &["everyone"], &[(day(1), "1.0")])]),
+            everyone(),
+        )
+        .await;
+    world.bind("acme", POLICY, "bound").await;
+
+    let announced = &world.detail("acme/app", "1").await[0];
+    assert_eq!(announced["outcome"], Value::Null);
+    assert_eq!(announced["minimum"], Value::Null);
+    assert_eq!(
+        announced["announced"],
+        json!([{ "date": day(1), "minimum_version": "1.0", "ready": false }])
+    );
+
+    sqlx::query("update policy_assignment_stages set stage_date = $1::date")
+        .bind(day(0))
+        .execute(&world.pool)
+        .await
+        .expect("let the date arrive");
+    let in_force = &world.detail("acme/app", "1").await[0];
+    assert_eq!(in_force["outcome"], "missing");
+    assert_eq!(in_force["minimum"]["date"], day(0));
+    assert_eq!(in_force["announced"], json!([]));
+}
+
+// @verifies REQ-0108: property, list and all classes select repositories, and forks, archived repositories and unknown properties select nothing unless listed.
+#[tokio::test]
+async fn classes_select_repositories_by_property_list_and_all() {
+    let (world, _database) = World::start().await;
+    for (name, archived, fork, properties, coverage) in [
+        (
+            "critical",
+            false,
+            false,
+            json!({ "tier": "critical", "team": ["a", "b"] }),
+            "known",
+        ),
+        (
+            "plain",
+            false,
+            false,
+            json!({ "tier": "low", "flag": "true" }),
+            "known",
+        ),
+        ("unknown", false, false, json!({}), "unknown"),
+        (
+            "forked",
+            false,
+            true,
+            json!({ "tier": "critical" }),
+            "known",
+        ),
+        (
+            "archived",
+            true,
+            false,
+            json!({ "tier": "critical" }),
+            "known",
+        ),
+    ] {
+        world.repository("acme", name, archived, fork).await;
+        world.properties("acme", name, properties, coverage).await;
+    }
+    let stage = [(day(-1), "1.0")];
+    world
+        .policy(
+            POLICY,
+            "1.0",
+            json!([
+                assignment("everyone", &["everyone"], &stage),
+                assignment("tier", &["tiers"], &stage),
+                assignment("team", &["teams"], &stage),
+                assignment("flag", &["flagged"], &stage),
+                assignment("listed", &["listed"], &stage),
+                assignment("unmatched", &["other"], &stage),
+            ]),
+            json!({
+                "everyone": { "type": "all" },
+                "tiers": { "type": "attribute", "name": "tier", "values": ["low", "critical"] },
+                "teams": { "type": "attribute", "name": "team", "values": ["b", "z"] },
+                "flagged": { "type": "attribute", "name": "flag", "values": ["true"] },
+                "listed": {
+                    "type": "repositories",
+                    "repositories": ["github.com/acme/forked", "github.com/acme/archived",
+                                     "github.com/acme/unknown"]
+                },
+                "other": { "type": "attribute", "name": "tier", "values": ["Critical"] }
+            }),
+        )
+        .await;
+    world.bind("acme", POLICY, "bound").await;
+
+    let sets = |detail: Vec<Value>| -> Vec<String> {
+        detail
+            .iter()
+            .map(|set| set["set"]["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(
+        sets(world.detail("acme/critical", "1").await),
+        ["everyone", "team", "tier"]
+    );
+    assert_eq!(
+        sets(world.detail("acme/plain", "1").await),
+        ["everyone", "flag", "tier"]
+    );
+    assert_eq!(
+        sets(world.detail("acme/unknown", "1").await),
+        ["everyone", "listed"]
+    );
+    assert_eq!(sets(world.detail("acme/forked", "1").await), ["listed"]);
+    assert_eq!(world.detail("acme/archived", "1").await.len(), 0);
+}
+
+// @verifies REQ-0108, REQ-0109: several assignments and bindings of one set merge to the strictest minimum, the highest registered version applies and an unbound or foreign policy does not.
+#[tokio::test]
+async fn several_assignments_and_bindings_merge_to_the_strictest_minimum() {
+    let (mut world, _database) = World::start().await;
+    world.repository("acme", "app", false, false).await;
+    world.repository("other", "app", false, false).await;
+    world
+        .check("github.com/acme/app", &[("base", "2.0", true, true)])
+        .await;
+    let second = "github.com/governance/second";
+    let third = "github.com/governance/third";
+    world
+        .policy(
+            POLICY,
+            "1.0",
+            json!([
+                assignment("base", &["everyone"], &[(day(-9), "1.0"), (day(60), "9.0")]),
+                assignment("base", &["everyone"], &[(day(-5), "1.5")]),
+            ]),
+            everyone(),
+        )
+        .await;
+    world
+        .policy(
+            POLICY,
+            "1.1",
+            json!([
+                assignment("base", &["everyone"], &[(day(-9), "1.0"), (day(60), "9.0")]),
+                assignment("base", &["everyone"], &[(day(-5), "1.5")]),
+                assignment("base", &["everyone"], &[(day(-3), "2.0"), (day(10), "2.5")]),
+            ]),
+            everyone(),
+        )
+        .await;
+    world
+        .policy(
+            second,
+            "1.0",
+            json!([assignment("base", &["everyone"], &[(day(-20), "2.0")])]),
+            everyone(),
+        )
+        .await;
+    world
+        .policy(
+            third,
+            "1.0",
+            json!([assignment("base", &["everyone"], &[(day(-20), "7.0")])]),
+            everyone(),
+        )
+        .await;
+    world.bind("acme", POLICY, "bound").await;
+    world.bind("acme", second, "bound").await;
+    world.bind("acme", third, "bound").await;
+    world.bind("acme", third, "unbound").await;
+    world.bind("other", third, "bound").await;
+
+    let sets = world.detail("acme/app", "1").await;
+    assert_eq!(sets.len(), 1);
+    assert_eq!(sets[0]["outcome"], "met");
+    assert_eq!(sets[0]["minimum"]["version"], "2.0");
+    // The earliest of the equal minimums wins: the second policy has been in force the longest.
+    assert_eq!(sets[0]["minimum"]["date"], day(-20));
+    assert_eq!(sets[0]["minimum"]["policy"]["source"], second);
+    assert_eq!(
+        sets[0]["announced"],
+        json!([
+            { "date": day(10), "minimum_version": "2.5", "ready": false },
+            { "date": day(60), "minimum_version": "9.0", "ready": false }
+        ])
+    );
+
+    // The policy bound by the other owner applies to that owner's repositories only.
+    let other = world.detail("other/app", "1").await;
+    assert_eq!(other[0]["minimum"]["version"], "7.0");
+    assert_eq!(other[0]["outcome"], "no_evidence");
+}
+
+// @verifies REQ-0109: the read covers only repositories the viewer can see.
+#[tokio::test]
+async fn both_reads_are_scoped_to_the_viewer() {
+    let (world, _database) = World::start().await;
+    world.repository("acme", "app", false, false).await;
+    world
+        .policy(
+            POLICY,
+            "1.0",
+            json!([assignment("base", &["everyone"], &[(day(-1), "1.0")])]),
+            everyone(),
+        )
+        .await;
+    world.bind("acme", POLICY, "bound").await;
+    sqlx::query(
+        "insert into repository_access_users (platform, host, owner, name, user_id, permission, administrator)
+         values ('github', 'github.com', 'acme', 'app', 2, 'pull', false)",
+    )
+    .execute(&world.pool)
+    .await
+    .expect("list a second viewer");
+
+    assert_eq!(world.detail("acme/app", "1").await.len(), 1);
+    assert_eq!(world.detail("acme/app", "2").await.len(), 1);
+    assert_eq!(world.detail("acme/app", "3").await.len(), 0);
+    assert_eq!(world.detail("acme/missing", "1").await.len(), 0);
+}

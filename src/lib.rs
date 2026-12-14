@@ -7,6 +7,7 @@ mod deployment_fact;
 pub mod http;
 pub mod platform_facts;
 mod policy_bindings;
+mod policy_evaluation;
 pub mod policy_normalization;
 mod policy_registration;
 mod registration;
