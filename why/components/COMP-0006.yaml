@@ -20,6 +20,8 @@ scope:
   - >-
     Keeps the summary of each repository as a timeline of the dates at which its requirements change, in the transaction of the kept requirements, and backfills it with them.
   - >-
+    Reads the policy summary of each overview entry from the kept timeline.
+  - >-
     Derives each repository's status on read from heartbeats, sampled heads and check evidence.
 out_of_scope:
   - description: Reading the thresholds from the environment.
@@ -64,3 +66,4 @@ requirements:
   - REQ-0110
   - REQ-0111
   - REQ-0112
+  - REQ-0113

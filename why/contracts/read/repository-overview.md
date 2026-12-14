@@ -92,6 +92,21 @@ reached after the grace period. Step 1 starts at zero seconds overdue.
 `overdue_steps` is the number of configured step starts.
 See the [configuration defaults](../../../README.md#running).
 
+## Policy
+
+Each entry may include `policy`, the summary of the repository against the
+governance policies bound to its owner (why:DEC-0045). It is `null`
+when no Rule Set is in force for the repository, which includes an archived
+repository. Otherwise `outcome` is the worst outcome of the required Rule
+Sets, the first of `no_evidence`, `missing`, `outdated`, `failing` and `met`,
+and `reasons` lists each required Rule Set that is not met with its `set`
+(source, directory and identifier) and `outcome`, worst first, then by
+source, directory and identifier. `reasons` is empty for `met`. The outcomes
+are those of the [repository policy read](repository-policy.md), whose
+evaluation the summary shares. The summary is the newest kept row that applies at the time
+of the read, so that a stage takes force at its date without a recomputation. The field is optional in the schema, so adding
+it keeps the compatibility version.
+
 ## Latest reports
 
 `latest_release` selects the newest recorded release by receipt time,

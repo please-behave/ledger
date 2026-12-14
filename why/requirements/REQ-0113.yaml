@@ -1,0 +1,23 @@
+id: REQ-0113
+name: Summarize the Policy State of Each Repository in the Overview
+area: policies
+description: >-
+  Each entry of the repository overview must carry a `policy` summary of the
+  repository: the worst outcome in force and the Rule Sets that are not met.
+  The summary must be the row of the kept timeline of REQ-0112 that applies
+  at the time of the read, as REQ-0108 evaluates it. The worst outcome is the
+  first of `no_evidence`, `missing`, `outdated`, `failing` and `met` that a
+  required Rule Set has, and the reasons are the Rule Sets that are not met,
+  each with its outcome, worst first, then by Rule Set source, directory and
+  identifier. A repository with no Rule Set in force must have no summary.
+  The summary must cover only the entries the overview returns under
+  why:DEC-0037 and add no evaluation of the policies of the owner to the
+  read.
+rationale: >-
+  A viewer sees which repositories fall short of their governance policies
+  and why without reading each repository, and the overview stays within its
+  latency budget at the scale profile.
+decisions:
+  - DEC-0008
+  - why:DEC-0045
+  - why:DEC-0037

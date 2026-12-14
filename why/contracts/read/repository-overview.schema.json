@@ -46,6 +46,7 @@
         "heartbeat_completed_at": { "$ref": "#/$defs/optional_timestamp" },
         "latest_check": { "anyOf": [{ "$ref": "#/$defs/check" }, { "type": "null" }] },
         "head": { "anyOf": [{ "$ref": "#/$defs/head" }, { "type": "null" }] },
+        "policy": { "anyOf": [{ "$ref": "#/$defs/policy" }, { "type": "null" }] },
         "pending_since": { "$ref": "#/$defs/optional_timestamp" },
         "pending_age_seconds": { "type": ["integer", "null"], "minimum": 0 },
         "overdue_step": { "type": ["integer", "null"], "minimum": 1 },
@@ -101,6 +102,35 @@
         "committed_at": { "$ref": "#/$defs/timestamp" },
         "observed_at": { "$ref": "#/$defs/timestamp" },
         "direct_evidence": { "type": "boolean" }
+      }
+    },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["outcome", "reasons"],
+      "properties": {
+        "outcome": { "enum": ["no_evidence", "missing", "outdated", "failing", "met"] },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["set", "outcome"],
+            "properties": {
+              "set": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["source", "path", "id"],
+                "properties": {
+                  "source": { "type": "string" },
+                  "path": { "type": "string" },
+                  "id": { "type": "string" }
+                }
+              },
+              "outcome": { "enum": ["no_evidence", "missing", "outdated", "failing"] }
+            }
+          }
+        }
       }
     },
     "release": {

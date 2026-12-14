@@ -27,6 +27,7 @@ struct RepositoryEntry {
     heartbeat_completed_at: Option<DateTime<Utc>>,
     latest_check: Option<CheckVerdict>,
     head: Option<ObservedHead>,
+    policy: Option<PolicySummary>,
     pending_since: Option<DateTime<Utc>>,
     pending_age_seconds: Option<i64>,
     overdue_step: Option<usize>,
@@ -96,6 +97,25 @@ struct ObservedHead {
 }
 
 #[derive(Deserialize, Serialize)]
+struct PolicySummary {
+    outcome: String,
+    reasons: Vec<PolicyReason>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct PolicyReason {
+    set: RuleSetKey,
+    outcome: String,
+}
+
+#[derive(Deserialize, Serialize)]
+struct RuleSetKey {
+    source: String,
+    path: String,
+    id: String,
+}
+
+#[derive(Deserialize, Serialize)]
 struct Release {
     version: String,
     commit: String,
@@ -117,6 +137,7 @@ struct RepositoryFacts {
     completed_at: Option<DateTime<Utc>>,
     latest_check: Option<CheckVerdict>,
     head: Option<ObservedHead>,
+    policy: Option<PolicySummary>,
     first_uncovered_at: Option<DateTime<Utc>>,
     observed_heads_since_evidence: i64,
     latest_release: Option<Release>,
@@ -143,6 +164,7 @@ impl RepositoryFacts {
             heartbeat_completed_at: self.completed_at,
             latest_check: self.latest_check,
             head: self.head,
+            policy: self.policy,
             pending_since,
             pending_age_seconds,
             overdue_step,

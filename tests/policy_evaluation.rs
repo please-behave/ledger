@@ -6,7 +6,7 @@ mod support {
 }
 
 use chrono::{TimeDelta, Utc};
-use ledger::{http, policy_normalization};
+use ledger::{http, policy_normalization, policy_requirements};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::net::SocketAddr;
@@ -180,6 +180,28 @@ impl World {
                 .expect("the read finishes");
         assert_eq!(status, 200, "{body}");
         serde_json::from_str(&body).expect("a JSON body")
+    }
+
+    /// The `policy` summary of every entry of the overview, after the kept requirements and the
+    /// timeline are recomputed from the seeded state.
+    async fn summaries(&self, viewer: &'static str) -> Vec<(String, Value)> {
+        policy_requirements::backfill_policy_requirements(&self.pool)
+            .await
+            .expect("keep the requirements");
+        let body = self
+            .read("/v1/repositories/overview".to_owned(), viewer)
+            .await;
+        body["repositories"]
+            .as_array()
+            .expect("repositories")
+            .iter()
+            .map(|entry| {
+                (
+                    entry["repository"].as_str().expect("repository").to_owned(),
+                    entry["policy"].clone(),
+                )
+            })
+            .collect()
     }
 
     async fn detail(&self, repository: &str, viewer: &'static str) -> Vec<Value> {
@@ -532,4 +554,132 @@ async fn both_reads_are_scoped_to_the_viewer() {
     assert_eq!(world.detail("acme/app", "2").await.len(), 1);
     assert_eq!(world.detail("acme/app", "3").await.len(), 0);
     assert_eq!(world.detail("acme/missing", "1").await.len(), 0);
+}
+
+fn reason(set: &str, outcome: &str) -> Value {
+    json!({ "set": rule_set(set), "outcome": outcome })
+}
+
+// @verifies REQ-0113: the overview reports the worst outcome in force with the Rule Sets that are not met, and a stage in force from its date needs no recomputation.
+#[tokio::test]
+async fn the_overview_summarizes_the_worst_outcome_in_force_from_the_kept_timeline() {
+    let (mut world, _database) = World::start().await;
+    for (owner, name, archived) in [
+        ("acme", "silent", false),
+        ("acme", "partial", false),
+        ("acme", "complete", false),
+        ("acme", "retired", true),
+        ("other", "free", false),
+    ] {
+        world.repository(owner, name, archived, false).await;
+    }
+    world
+        .policy(
+            POLICY,
+            "1.0",
+            json!([
+                assignment("base", &["everyone"], &[(day(-5), "1.0")]),
+                assignment("extra", &["everyone"], &[(day(-5), "1.0")]),
+                assignment("later", &["everyone"], &[(day(1), "1.0")])
+            ]),
+            everyone(),
+        )
+        .await;
+    world.bind("acme", POLICY, "bound").await;
+    world.check("github.com/acme/silent", &[]).await;
+    world
+        .check("github.com/acme/partial", &[("base", "1.0", true, true)])
+        .await;
+    world
+        .check(
+            "github.com/acme/complete",
+            &[("base", "1.0", true, true), ("extra", "1.2", true, true)],
+        )
+        .await;
+    world
+        .check("github.com/acme/retired", &[("base", "1.0", true, true)])
+        .await;
+    world.check("github.com/other/free", &[]).await;
+    // Drop the evidence of one repository, so that it has none.
+    sqlx::query(
+        "delete from repository_current_attestations where repository = 'github.com/acme/silent'",
+    )
+    .execute(&world.pool)
+    .await
+    .expect("drop the evidence");
+
+    let summaries = world.summaries("1").await;
+    let summary = |name: &str| {
+        summaries
+            .iter()
+            .find(|(repository, _)| repository == &format!("github.com/{name}"))
+            .unwrap_or_else(|| panic!("{name} is in the overview"))
+            .1
+            .clone()
+    };
+    assert_eq!(
+        summary("acme/silent"),
+        json!({ "outcome": "no_evidence", "reasons": [
+            reason("base", "no_evidence"), reason("extra", "no_evidence")
+        ] })
+    );
+    assert_eq!(
+        summary("acme/partial"),
+        json!({ "outcome": "missing", "reasons": [reason("extra", "missing")] })
+    );
+    assert_eq!(
+        summary("acme/complete"),
+        json!({ "outcome": "met", "reasons": [] })
+    );
+    assert_eq!(summary("other/free"), Value::Null);
+    assert!(
+        summaries
+            .iter()
+            .all(|(name, _)| name != "github.com/acme/retired")
+    );
+
+    // Time passes: the row of today ages by two days and the row of the stage takes force a day ago.
+    sqlx::query(
+        "update repository_policy_summaries
+         set applies_from = case when applies_from > $1::date then $2::date else $3::date end",
+    )
+    .bind(day(0))
+    .bind(day(-1))
+    .bind(day(-2))
+    .execute(&world.pool)
+    .await
+    .expect("let the date arrive");
+    let arrived = world
+        .read("/v1/repositories/overview".to_owned(), "1")
+        .await;
+    let partial = arrived["repositories"]
+        .as_array()
+        .expect("repositories")
+        .iter()
+        .find(|entry| entry["repository"] == "github.com/acme/partial")
+        .expect("partial");
+    assert_eq!(
+        partial["policy"],
+        json!({ "outcome": "missing", "reasons": [
+            reason("extra", "missing"), reason("later", "missing")
+        ] })
+    );
+}
+
+// @verifies REQ-0113: the summary of a repository the viewer cannot see is not read.
+#[tokio::test]
+async fn the_overview_summary_covers_only_visible_repositories() {
+    let (world, _database) = World::start().await;
+    world.repository("acme", "app", false, false).await;
+    world
+        .policy(
+            POLICY,
+            "1.0",
+            json!([assignment("base", &["everyone"], &[(day(-1), "1.0")])]),
+            everyone(),
+        )
+        .await;
+    world.bind("acme", POLICY, "bound").await;
+    assert_eq!(world.summaries("1").await.len(), 1);
+    assert_eq!(world.summaries("3").await.len(), 0);
 }

@@ -10,6 +10,9 @@ repositories as (
            case when head.commit is not null then
                to_jsonb(head) || jsonb_build_object('direct_evidence', coalesce(gap.observed_heads_since_evidence, 0) = 0)
            end as head,
+           case when policy.outcome is not null then
+               jsonb_build_object('outcome', policy.outcome, 'reasons', policy.reasons)
+           end as policy,
            gap.first_uncovered_at, coalesce(gap.observed_heads_since_evidence, 0) as observed_heads_since_evidence,
            to_jsonb(release) as latest_release, to_jsonb(deployment) as latest_deployment,
            coalesce(monitoring.mode, 'full') as monitoring, monitoring.note as monitoring_note,
@@ -53,6 +56,14 @@ repositories as (
         from repository_current_heads
         where (platform, host, owner, name) = (r.platform, r.host, r.owner, r.name)
     ) head on true
+    left join lateral (
+        select outcome, reasons
+        from repository_policy_summaries
+        where repository = r.repository
+          and applies_from <= (statement_timestamp() at time zone 'utc')::date
+        order by applies_from desc
+        limit 1
+    ) policy on true
     left join repository_current_observation_gaps gap
         on (gap.platform, gap.host, gap.owner, gap.name) = (r.platform, r.host, r.owner, r.name)
     left join lateral (
