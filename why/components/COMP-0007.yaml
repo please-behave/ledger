@@ -89,6 +89,7 @@ files:
   - migrations/20261214000002_index_attestation_results_by_rule_identity.sql
   - migrations/20261214000003_create_current_evidenced_heads.sql
   - migrations/20261214000004_create_current_rule_set_completeness.sql
+  - migrations/20261214000005_index_attestation_results_by_status.sql
 depends_on:
   - COMP-0003
   - COMP-0004
