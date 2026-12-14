@@ -1,0 +1,17 @@
+id: REQ-0100
+name: Keep the Newest Attestation of Each Combination at Ingest
+area: attestations
+description: >-
+  In the transaction that appends an attestation with a commit, the ledger
+  must record it as the current attestation of its repository, execution
+  points and context, unless the current attestation of that combination was
+  received later or at the same instant with a greater identifier. An
+  attestation without a commit never becomes a current attestation. The
+  history stays unchanged and complete.
+rationale: >-
+  The reads of the latest attestations, of Rule Set compliance and of the
+  repository overview then find each repository's newest attestation without
+  searching its history, and attestations that commit out of order cannot
+  replace a newer one.
+decisions:
+  - DEC-0008

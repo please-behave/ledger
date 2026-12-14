@@ -6,7 +6,9 @@ scope:
   - >-
     Applies the forward-only migrations and reports whether the schema the build requires is present.
   - >-
-    Appends attestations with their results and rule set bindings in one transaction and never updates them.
+    Appends attestations with their results and rule set bindings in one transaction and never updates them, recording each as the current attestation of its combination unless a newer one is.
+  - >-
+    Backfills the current attestations of earlier attestations and serves the newest attestation of each combination to the latest, compliance and overview reads from them.
   - >-
     Appends commit links and resolves them for attestation history, attestation detail and commit detail.
   - >-
@@ -153,3 +155,6 @@ requirements:
   - REQ-0095
   - REQ-0098
   - REQ-0099
+  - REQ-0100
+  - REQ-0101
+  - REQ-0102

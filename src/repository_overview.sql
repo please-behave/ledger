@@ -40,10 +40,10 @@ repositories as (
           and scope in (r.owner || '/*', r.owner || '/' || r.name)
     ) heartbeat on true
     left join lateral (
-        select id, commit_sha as commit, overall, received_at
-        from attestations
+        select attestation_id as id, commit_sha as commit, overall, received_at
+        from repository_current_attestations
         where repository = r.repository and execution_points @> array['check']
-        order by received_at desc, id desc
+        order by received_at desc, attestation_id desc
         limit 1
     ) latest_check on true
     left join lateral (

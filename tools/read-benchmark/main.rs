@@ -139,9 +139,10 @@ async fn main() -> Result<()> {
         .context("cannot seed the benchmark schema")?;
     transaction.commit().await?;
     let normalized = ledger::policy_normalization::backfill(&pool).await?;
+    ledger::database::backfill_current_attestations(&pool).await?;
     // Analyze the fixture's tables without touching other schemas.
     sqlx::raw_sql(
-        "analyze attestations, attestation_results, rule_registrations, rule_set_registrations, \
+        "analyze attestations, attestation_results, repository_current_attestations, rule_registrations, rule_set_registrations, \
          policy_registrations, policy_classes, policy_class_values, policy_assignments, \
          policy_assignment_classes, policy_assignment_stages, policy_binding_events, \
          release_facts, deployment_events, deployment_targets, repository_inventory, \

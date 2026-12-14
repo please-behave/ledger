@@ -1,0 +1,16 @@
+id: REQ-0101
+name: Backfill the Current Attestations
+area: operations
+description: >-
+  The `migrate` subcommand must, after it applied the migrations, record the
+  newest attestation with a commit of every combination of repository,
+  execution points and context that the stored attestations hold, in batches
+  of one transaction each, without replacing a current attestation that is
+  newer. Running it again, also on a database where all combinations are
+  recorded, and while attestations arrive, must change nothing it should not.
+rationale: >-
+  Attestations stored before the current attestations were kept have to take
+  part in the reads that use them, and an interrupted or repeated run must be
+  safe.
+decisions:
+  - DEC-0008

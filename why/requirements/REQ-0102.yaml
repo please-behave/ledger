@@ -1,0 +1,15 @@
+id: REQ-0102
+name: Read the Newest Attestations from the Current State
+area: attestations
+description: >-
+  The read of the latest attestations, the Rule Set compliance reads, the use
+  of a Rule Set by the newest check attestations and the latest check of the
+  repository overview must take the newest attestation of a combination from
+  the current attestations and answer exactly as when they search the
+  history, including after attestations arrived out of order and on a
+  database whose current attestations were backfilled.
+rationale: >-
+  The cost of these reads then grows with the repositories they return and no
+  longer with the history behind them, while their contracts stay unchanged.
+decisions:
+  - DEC-0008

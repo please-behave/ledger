@@ -23,6 +23,20 @@ use uuid::Uuid;
 static MIGRATOR: Migrator = sqlx::migrate!();
 
 const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(2);
+const BACKFILL_BATCH: i64 = 500;
+
+// An older attestation never replaces a newer one, whatever the order in which they commit.
+macro_rules! keep_newest_attestation {
+    () => {
+        "on conflict (repository, execution_points, (coalesce(context, ''))) do update set
+             attestation_id = excluded.attestation_id, sender = excluded.sender,
+             commit_sha = excluded.commit_sha, overall = excluded.overall,
+             received_at = excluded.received_at
+         where (excluded.received_at, excluded.attestation_id) >
+               (repository_current_attestations.received_at,
+                repository_current_attestations.attestation_id)"
+    };
+}
 
 pub async fn connect(url: &str) -> Result<PgPool> {
     pool_options()
@@ -152,8 +166,58 @@ pub async fn append_attestation(
         .execute(&mut *transaction)
         .await?;
     }
+    sqlx::query(concat!(
+        "insert into repository_current_attestations
+         (repository, execution_points, context, attestation_id, sender, commit_sha, overall, received_at)
+         select repository, execution_points, context, id, sender, commit_sha, overall, received_at
+         from attestations where id = $1 and commit_sha is not null ",
+        keep_newest_attestation!()
+    ))
+    .bind(id)
+    .execute(&mut *transaction)
+    .await?;
     transaction.commit().await?;
     Ok(id)
+}
+
+/// Writes the newest attestation with a commit of every repository, execution points and context
+/// that the current state does not hold yet or holds an older one of, in batches of repositories
+/// of one transaction each. Running it again, or while attestations arrive, changes nothing it
+/// should not. Returns the number of repositories it went through.
+pub async fn backfill_current_attestations(pool: &PgPool) -> Result<usize> {
+    let mut after = String::new();
+    let mut repositories = 0;
+    loop {
+        let batch: Vec<String> = sqlx::query_scalar(
+            "select distinct repository from attestations
+             where repository > $1 and commit_sha is not null
+             order by repository limit $2",
+        )
+        .bind(&after)
+        .bind(BACKFILL_BATCH)
+        .fetch_all(pool)
+        .await
+        .context("cannot read the repositories to backfill")?;
+        let Some(last) = batch.last() else {
+            return Ok(repositories);
+        };
+        after.clone_from(last);
+        sqlx::query(concat!(
+            "insert into repository_current_attestations
+             (repository, execution_points, context, attestation_id, sender, commit_sha, overall, received_at)
+             select distinct on (repository, execution_points, coalesce(context, ''))
+                    repository, execution_points, context, id, sender, commit_sha, overall, received_at
+             from attestations
+             where repository = any($1) and commit_sha is not null
+             order by repository, execution_points, coalesce(context, ''), received_at desc, id desc ",
+            keep_newest_attestation!()
+        ))
+        .bind(&batch)
+        .execute(pool)
+        .await
+        .context("cannot backfill the current attestations")?;
+        repositories += batch.len();
+    }
 }
 
 pub(crate) async fn append_commit_links(
@@ -772,10 +836,12 @@ const READ_RULE_MEMBERSHIPS: &str = concat!(
 
 macro_rules! latest_check_per_repository {
     () => {
-        "select distinct on (repository) repository, id, rule_sets
-         from attestations
-         where execution_points @> array['check']
-         order by repository, received_at desc, id desc"
+        "select newest.repository, newest.id, a.rule_sets
+         from (select distinct on (repository) repository, attestation_id as id
+               from repository_current_attestations
+               where execution_points @> array['check']
+               order by repository, received_at desc, attestation_id desc) newest
+         join attestations a on a.id = newest.id"
     };
 }
 
@@ -1667,11 +1733,11 @@ pub async fn latest_attestations(
 ) -> Result<Vec<Summary>, sqlx::Error> {
     sqlx::query_as(summary_query!(
         concat!(
-            "(select distinct on (repository, execution_points, context) * from attestations \
-              where commit_sha is not null and repository in (",
+            "(select attestation_id as id, received_at, sender, repository, commit_sha, \
+                     execution_points, overall, context \
+              from repository_current_attestations where repository in (",
             visible_repositories_sql!("$1", "$2"),
-            ") \
-              order by repository, execution_points, context nulls first, received_at desc, id desc) a \
+            ")) a \
              order by a.repository, a.execution_points, a.context nulls first"
         ),
         ", a.context"

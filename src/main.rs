@@ -12,7 +12,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Apply the embedded database migrations, normalize stored policy registrations and exit
+    /// Apply the embedded database migrations, normalize stored policy registrations, backfill the current attestations and exit
     Migrate,
 }
 
@@ -50,6 +50,10 @@ async fn migrate() -> Result<()> {
     let normalized = policy_normalization::backfill(&pool).await?;
     if normalized > 0 {
         tracing::info!(normalized, "the stored policy registrations are normalized");
+    }
+    let repositories = database::backfill_current_attestations(&pool).await?;
+    if repositories > 0 {
+        tracing::info!(repositories, "the current attestations are backfilled");
     }
     Ok(())
 }
