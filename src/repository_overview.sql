@@ -2,13 +2,15 @@ repositories as (
     select repository, platform, host, owner, name, archived
     from repository_inventory
     where (not archived or $1) and repository in (select repository from visible)
+    -- Sorting the narrow rows here lets the joins and the final sort below handle ordered input.
+    order by repository, platform
 ), overview as (
     select r.repository, r.platform, r.archived, heartbeat.completed_at,
            to_jsonb(latest_check) as latest_check,
            case when head.commit is not null then
-               to_jsonb(head) || jsonb_build_object('direct_evidence', gap.observed_heads_since_evidence = 0)
+               to_jsonb(head) || jsonb_build_object('direct_evidence', coalesce(gap.observed_heads_since_evidence, 0) = 0)
            end as head,
-           gap.first_uncovered_at, gap.observed_heads_since_evidence,
+           gap.first_uncovered_at, coalesce(gap.observed_heads_since_evidence, 0) as observed_heads_since_evidence,
            to_jsonb(release) as latest_release, to_jsonb(deployment) as latest_deployment,
            coalesce(monitoring.mode, 'full') as monitoring, monitoring.note as monitoring_note,
            monitoring.set_by as monitoring_set_by, monitoring.set_by_name as monitoring_set_by_name,
@@ -51,18 +53,8 @@ repositories as (
         from repository_current_heads
         where (platform, host, owner, name) = (r.platform, r.host, r.owner, r.name)
     ) head on true
-    left join lateral (
-        select observed_at, branch, commit_sha
-        from repository_current_evidenced_heads
-        where (platform, host, owner, name) = (r.platform, r.host, r.owner, r.name)
-    ) evidenced_head on true
-    left join lateral (
-        select min(observed_at) as first_uncovered_at, count(*) as observed_heads_since_evidence
-        from repository_head_observations
-        where (platform, host, owner, name) = (r.platform, r.host, r.owner, r.name)
-          and (evidenced_head.observed_at is null or (observed_at, branch, commit_sha) >
-              (evidenced_head.observed_at, evidenced_head.branch, evidenced_head.commit_sha))
-    ) gap on true
+    left join repository_current_observation_gaps gap
+        on (gap.platform, gap.host, gap.owner, gap.name) = (r.platform, r.host, r.owner, r.name)
     left join lateral (
         select version, commit_sha as commit, received_at
         from repository_current_releases

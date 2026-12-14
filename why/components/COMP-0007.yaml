@@ -14,7 +14,7 @@ scope:
   - >-
     Stores rule and Rule Set registrations append-only and verifies Rule Set members against stored rules.
   - >-
-    Stores release facts, deployment targets and deployment events, and resolves deployed versions through release facts at read time. Records each release, deployment event and head observation as the current state of its repository, and each check attestation or head observation as its newest evidenced head, unless a newer one is, backfills the current state of earlier facts and serves the deployment lists, the latest releases and the overview from it.
+    Stores release facts, deployment targets and deployment events, and resolves deployed versions through release facts at read time. Records each release, deployment event and head observation as the current state of its repository, and each check attestation or head observation as its newest evidenced head, unless a newer one is, with the observation gap behind it, backfills the current state of earlier facts and serves the deployment lists, the latest releases and the overview from it.
   - >-
     Defines the table for the observation gap of each repository, the head observations since its evidenced head.
   - >-

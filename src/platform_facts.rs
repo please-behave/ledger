@@ -50,6 +50,37 @@ macro_rules! keep_newest_evidenced_head {
     };
 }
 
+// The observation gap of a repository is its head observations after its evidenced head, or all of
+// them without one. It is recomputed from the history of the repository, so that it answers exactly
+// as a search of the history, whichever fact arrived first. The source gives each repository with
+// its evidenced head as `observed_at`, `branch` and `commit_sha`, null without one.
+macro_rules! keep_observation_gap {
+    ($repositories:expr) => {
+        concat!(
+            "insert into repository_current_observation_gaps
+                 (platform, host, owner, name, first_uncovered_at, observed_heads_since_evidence)
+             select r.platform, r.host, r.owner, r.name,
+                    gap.first_uncovered_at, gap.observed_heads_since_evidence
+             from (",
+            $repositories,
+            ") as r
+             cross join lateral (
+                 select min(observed.observed_at) as first_uncovered_at,
+                        count(*) as observed_heads_since_evidence
+                 from repository_head_observations as observed
+                 where (observed.platform, observed.host, observed.owner, observed.name) =
+                       (r.platform, r.host, r.owner, r.name)
+                   and (r.observed_at is null or
+                        (observed.observed_at, observed.branch, observed.commit_sha) >
+                        (r.observed_at, r.branch, r.commit_sha))
+             ) as gap
+             on conflict (platform, host, owner, name) do update set
+                 first_uncovered_at = excluded.first_uncovered_at,
+                 observed_heads_since_evidence = excluded.observed_heads_since_evidence"
+        )
+    };
+}
+
 static VALIDATOR: Contract = LazyLock::new(|| {
     let schema = parse_schema(include_str!(
         "../why/contracts/ingest/platform-sync.schema.json"
@@ -653,6 +684,21 @@ impl PlatformSync {
         .bind(owner)
         .bind(&self.sender)
         .bind(Json(&self.heads))
+        .execute(&mut *connection)
+        .await?;
+        sqlx::query(keep_observation_gap!(
+            "select $1::text as platform, $2::text as host, $3::text as owner, names.name,
+                    evidenced.observed_at, evidenced.branch, evidenced.commit_sha
+             from (select distinct head.name
+                   from jsonb_to_recordset($4) as head(name text)) as names
+             left join repository_current_evidenced_heads as evidenced
+                 on (evidenced.platform, evidenced.host, evidenced.owner, evidenced.name) =
+                    ($1, $2, $3, names.name)"
+        ))
+        .bind(&self.platform)
+        .bind(&self.host)
+        .bind(owner)
+        .bind(Json(&self.heads))
         .execute(connection)
         .await?;
         Ok(())
@@ -661,9 +707,9 @@ impl PlatformSync {
 
 const BACKFILL_BATCH: i64 = 500;
 
-/// Records the observations of the commit of a check attestation as evidenced heads. It runs in
-/// the transaction that stores the attestation. The lock per repository, which a sync takes too,
-/// makes whichever of the two commits second see the other.
+/// Records the observations of the commit of a check attestation as evidenced heads and, where one
+/// changes, the gap behind it. It runs in the transaction that stores the attestation. The lock per
+/// repository, which a sync takes too, makes whichever of the two commits second see the other.
 pub(crate) async fn record_evidenced_heads(
     connection: &mut PgConnection,
     attestation_id: Uuid,
@@ -675,11 +721,17 @@ pub(crate) async fn record_evidenced_heads(
     .bind(attestation_id)
     .execute(&mut *connection)
     .await?;
-    sqlx::query(keep_newest_evidenced_head!(
-        "from repository_head_observations as observed
-         where (repository, commit_sha) in (
-             select repository, commit_sha from attestations
-             where id = $1 and execution_points @> array['check'])"
+    sqlx::query(concat!(
+        "with changed as (",
+        keep_newest_evidenced_head!(
+            "from repository_head_observations as observed
+             where (repository, commit_sha) in (
+                 select repository, commit_sha from attestations
+                 where id = $1 and execution_points @> array['check'])"
+        ),
+        " returning platform, host, owner, name, branch, commit_sha, observed_at)
+         ",
+        keep_observation_gap!("select * from changed")
     ))
     .bind(attestation_id)
     .execute(connection)
@@ -700,6 +752,7 @@ pub async fn backfill_current_heads(pool: &PgPool) -> Result<usize> {
              where (platform, host, owner, name) > ($1, $2, $3, $4)
                and (platform, host, owner, name) <= ($5, $6, $7, $8)"
         ),
+        false,
     )
     .await
 }
@@ -720,13 +773,48 @@ pub async fn backfill_current_evidenced_heads(pool: &PgPool) -> Result<usize> {
                      and a.commit_sha = observed.commit_sha
                      and a.execution_points @> array['check'])"
         ),
+        false,
     )
     .await
 }
 
+/// Writes the observation gap of every repository from its evidenced head and its history, in
+/// batches of repositories of one transaction each. Run it after the evidenced heads are
+/// backfilled. It holds the lock of each repository of a batch, which ingest takes too, so that it
+/// never replaces a gap with one older than the facts that arrived meanwhile. Returns the number of
+/// repositories it went through.
+pub async fn backfill_current_observation_gaps(pool: &PgPool) -> Result<usize> {
+    backfill_by_repository(
+        pool,
+        keep_observation_gap!(
+            "select observed.platform, observed.host, observed.owner, observed.name,
+                    evidenced.observed_at, evidenced.branch, evidenced.commit_sha
+             from (select distinct platform, host, owner, name from repository_head_observations
+                   where (platform, host, owner, name) > ($1, $2, $3, $4)
+                     and (platform, host, owner, name) <= ($5, $6, $7, $8)) as observed
+             left join repository_current_evidenced_heads as evidenced
+                 on (evidenced.platform, evidenced.host, evidenced.owner, evidenced.name) =
+                    (observed.platform, observed.host, observed.owner, observed.name)"
+        ),
+        true,
+    )
+    .await
+}
+
+const LOCK_REPOSITORIES: &str = "select pg_advisory_xact_lock(
+         hashtextextended(host || '/' || owner || '/' || name, 0))
+     from (select distinct host, owner, name from repository_head_observations
+           where (platform, host, owner, name) > ($1, $2, $3, $4)
+             and (platform, host, owner, name) <= ($5, $6, $7, $8)
+           order by host, owner, name) as repositories";
+
 // The statement binds the repositories after the previous batch as $1 to $4 and up to the last
-// one of this batch as $5 to $8.
-async fn backfill_by_repository(pool: &PgPool, statement: &'static str) -> Result<usize> {
+// one of this batch as $5 to $8. With `lock` it runs under the lock of each repository of the batch.
+async fn backfill_by_repository(
+    pool: &PgPool,
+    statement: &'static str,
+    lock: bool,
+) -> Result<usize> {
     let mut after: HeadKey = Default::default();
     let mut repositories = 0;
     loop {
@@ -746,18 +834,26 @@ async fn backfill_by_repository(pool: &PgPool, statement: &'static str) -> Resul
         let Some(last) = batch.last() else {
             return Ok(repositories);
         };
-        sqlx::query(statement)
-            .bind(&after.0)
-            .bind(&after.1)
-            .bind(&after.2)
-            .bind(&after.3)
-            .bind(&last.0)
-            .bind(&last.1)
-            .bind(&last.2)
-            .bind(&last.3)
-            .execute(pool)
-            .await
-            .context("cannot backfill the current state of the heads")?;
+        let mut transaction = pool.begin().await?;
+        for statement in lock
+            .then_some(LOCK_REPOSITORIES)
+            .into_iter()
+            .chain([statement])
+        {
+            sqlx::query(statement)
+                .bind(&after.0)
+                .bind(&after.1)
+                .bind(&after.2)
+                .bind(&after.3)
+                .bind(&last.0)
+                .bind(&last.1)
+                .bind(&last.2)
+                .bind(&last.3)
+                .execute(&mut *transaction)
+                .await
+                .context("cannot backfill the current state of the heads")?;
+        }
+        transaction.commit().await?;
         repositories += batch.len();
         after = last.clone();
     }

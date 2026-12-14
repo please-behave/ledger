@@ -71,6 +71,10 @@ async fn migrate() -> Result<()> {
     if repositories > 0 {
         tracing::info!(repositories, "the current evidenced heads are backfilled");
     }
+    let repositories = platform_facts::backfill_current_observation_gaps(&pool).await?;
+    if repositories > 0 {
+        tracing::info!(repositories, "the observation gaps are backfilled");
+    }
     let repositories = database::backfill_current_rule_set_completeness(&pool).await?;
     if repositories > 0 {
         tracing::info!(repositories, "the rule set completeness is backfilled");

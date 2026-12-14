@@ -1,5 +1,5 @@
 id: REQ-0106
-name: Keep and Read the Newest Evidenced Head
+name: Keep and Read the Newest Evidenced Head and the Observation Gap
 area: facts
 description: >-
   In the transaction that stores a check attestation with a commit, and in the
@@ -7,16 +7,21 @@ description: >-
   newest observation of the repository whose commit has a check attestation in
   that repository as its evidenced head, unless the evidenced head already
   held is newer under the ordering by observation time, then branch, then
-  commit. The `migrate` subcommand must record the evidenced head of every
-  repository from the stored facts, in batches of one transaction each,
-  without replacing a newer one, and running it again, or while facts arrive,
-  must change nothing it should not. The evidenced head and the observation
-  gap of the repository overview must be taken from it and answer exactly as
-  when they search the history, whichever of attestation and observation
-  arrived first and in whatever order.
+  commit. In the same transactions it must record the observation gap of the
+  repository, the time of the first head observation after the evidenced head
+  under that ordering and their number, over all observations while there is
+  no evidenced head, whenever the evidenced head or the observations change.
+  The `migrate` subcommand must record the evidenced head and then the
+  observation gap of every repository from the stored facts, in batches of one
+  transaction each, without replacing a newer evidenced head, and running it
+  again, or while facts arrive, must change nothing it should not. The
+  evidenced head and the observation gap of the repository overview must be
+  taken from them and answer exactly as when they search the history,
+  whichever of attestation and observation arrived first and in whatever
+  order, also when both are ingested at the same time.
 rationale: >-
-  The overview then finds the evidenced head of each repository without
-  searching its observations for one with evidence, and its cost grows with
+  The overview then finds the evidenced head and the gap of each repository
+  without searching its observations for them, and its cost grows with
   the repositories it returns and no longer with the history behind them,
   while its contract stays unchanged.
 decisions:

@@ -29,7 +29,7 @@ use tokio::net::TcpListener;
 async fn rebuild_current_state(pool: &PgPool) {
     sqlx::query(
         "truncate repository_current_releases, repository_current_deployments, repository_current_heads, \
-         repository_current_evidenced_heads",
+         repository_current_evidenced_heads, repository_current_observation_gaps",
     )
     .execute(pool)
     .await
@@ -46,6 +46,9 @@ async fn rebuild_current_state(pool: &PgPool) {
     ledger::platform_facts::backfill_current_evidenced_heads(pool)
         .await
         .expect("evidenced heads");
+    ledger::platform_facts::backfill_current_observation_gaps(pool)
+        .await
+        .expect("observation gaps");
 }
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
