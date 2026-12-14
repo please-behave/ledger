@@ -11,7 +11,7 @@ mod support {
 use chrono::{DateTime, Duration, NaiveDate, TimeDelta, Utc};
 use ledger::{http, policy_requirements};
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{PgPool, types::Json};
 use std::net::SocketAddr;
 use support::envelope::attestation_envelope;
 use support::http_get_as::get_as;
@@ -68,6 +68,41 @@ const KEPT: &str = "
     join repository_policy_requirement_stages as s
       using (repository, rule_set_source, rule_set_path, rule_set_id)
     order by 1, 2, 4, 5, 7, 8";
+
+type Summary = (String, String, Json<Value>);
+
+// The summary of each repository at a date, from a fresh evaluation of the scope at that date.
+const FRESH_SUMMARY: &str = concat!(
+    "with repositories as (
+         select platform, host, owner, name, repository, archived, fork from repository_inventory
+     ), ",
+    include_str!("../src/policy_scope.sql"),
+    ", evaluation_date as (select $1::date as day), ",
+    include_str!("../src/policy_evaluation.sql"),
+    ", ",
+    include_str!("../src/policy_outcome.sql"),
+    "
+     select repository,
+            case when bool_or(outcome = 'no_evidence') then 'no_evidence'
+                 when bool_or(outcome = 'missing') then 'missing'
+                 when bool_or(outcome = 'outdated') then 'outdated'
+                 when bool_or(outcome = 'failing') then 'failing' else 'met' end,
+            coalesce(jsonb_agg(jsonb_build_object(
+                'set', jsonb_build_object('source', rule_set_source, 'path', rule_set_path, 'id', rule_set_id),
+                'outcome', outcome
+            ) order by array_position(array['no_evidence', 'missing', 'outdated', 'failing'], outcome),
+                       rule_set_source, rule_set_path, rule_set_id) filter (where outcome <> 'met'), '[]'::jsonb)
+     from evaluated
+     group by repository
+     order by repository"
+);
+
+// The newest kept row of each repository that applies at the date.
+const KEPT_SUMMARY: &str = "
+    select distinct on (repository) repository, outcome, reasons
+    from repository_policy_summaries
+    where applies_from <= $1::date
+    order by repository, applies_from desc";
 
 fn day(offset: i64) -> String {
     (Utc::now().date_naive() + TimeDelta::days(offset)).to_string()
@@ -196,7 +231,39 @@ impl World {
         let kept = self.kept().await;
         assert_eq!(kept, fresh, "{step}");
         assert_eq!(kept.len(), expected, "{step}");
+        self.assert_summaries_equal_fresh(step, &[0, 10, 31, 90])
+            .await;
         kept
+    }
+
+    /// The kept summary that applies at each date equals a fresh evaluation at that date.
+    async fn assert_summaries_equal_fresh(&self, step: &str, offsets: &[i64]) -> Vec<Vec<Summary>> {
+        let mut summaries = Vec::new();
+        for &offset in offsets {
+            let date = day(offset);
+            let fresh: Vec<Summary> = sqlx::query_as(FRESH_SUMMARY)
+                .bind(&date)
+                .fetch_all(&self.pool)
+                .await
+                .expect("fresh summary");
+            let kept: Vec<Summary> = sqlx::query_as(KEPT_SUMMARY)
+                .bind(&date)
+                .fetch_all(&self.pool)
+                .await
+                .expect("kept summary");
+            assert_eq!(
+                kept.iter()
+                    .map(|r| (&r.0, &r.1, &r.2.0))
+                    .collect::<Vec<_>>(),
+                fresh
+                    .iter()
+                    .map(|r| (&r.0, &r.1, &r.2.0))
+                    .collect::<Vec<_>>(),
+                "{step} at {date}"
+            );
+            summaries.push(kept);
+        }
+        summaries
     }
 
     async fn detail(&self, repository: &str) -> Vec<Value> {
@@ -403,4 +470,90 @@ async fn the_backfill_writes_the_kept_requirements_and_can_run_again() {
         .await
         .expect("backfill again");
     assert_eq!(world.kept().await, expected);
+}
+
+// @verifies REQ-0112: the kept summary that applies before and after a stage date equals a fresh evaluation at that date.
+#[tokio::test]
+async fn the_kept_summary_that_applies_at_a_date_equals_a_fresh_evaluation_at_it() {
+    let (mut world, _database) = World::start().await;
+    world
+        .sync(
+            "acme",
+            &[repository("gold", "gold"), repository("silver", "silver")],
+        )
+        .await;
+    world
+        .register(
+            "1.0",
+            classes(),
+            json!([
+                assignment("base", &["everyone"], &[(day(-3), "1.0")]),
+                assignment("later", &["gold"], &[(day(30), "1.0")]),
+                assignment(
+                    "stricter",
+                    &["everyone"],
+                    &[(day(-3), "1.0"), (day(60), "9.0")]
+                )
+            ]),
+        )
+        .await;
+    world.binding("/v1/policy-bindings").await;
+    world.check("github.com/acme/gold").await;
+
+    let at = world
+        .assert_summaries_equal_fresh("a binding and a check", &[-5, 0, 29, 30, 59, 60, 400])
+        .await;
+    let reasons = |dates: usize, repository: &str| -> usize {
+        at[dates]
+            .iter()
+            .find(|row| row.0.ends_with(repository))
+            .map_or(0, |row| row.2.0.as_array().expect("reasons").len())
+    };
+    assert_eq!(at[0].len(), 0, "nothing is in force before the first stage");
+    assert_eq!(reasons(1, "gold"), 2, "base and stricter");
+    assert_eq!(reasons(3, "gold"), 3, "later from its date");
+    assert_eq!(reasons(3, "silver"), 2);
+    let rows: i64 = sqlx::query_scalar("select count(*) from repository_policy_summaries where repository = 'github.com/acme/gold'")
+        .fetch_one(&world.pool)
+        .await
+        .expect("count");
+    assert_eq!(rows, 3, "today, and each later stage date once");
+
+    world.check("github.com/acme/silver").await;
+    world
+        .assert_summaries_equal_fresh("another check", &[0, 30, 60])
+        .await;
+    world.binding("/v1/policy-bindings/remove").await;
+    let unbound = world
+        .assert_summaries_equal_fresh("an unbinding", &[0, 60])
+        .await;
+    assert!(unbound.iter().all(Vec::is_empty));
+}
+
+// @verifies REQ-0112: the backfill writes the kept summaries and changes nothing it should not.
+#[tokio::test]
+async fn the_backfill_writes_the_kept_summaries_and_can_run_again() {
+    let (mut world, _database) = World::start().await;
+    world.sync("acme", &repositories()).await;
+    world.register("1.0", classes(), assignments("2.0")).await;
+    world.binding("/v1/policy-bindings").await;
+    world.check("github.com/acme/gold").await;
+    let dates = [0, 31];
+    let expected = world.assert_summaries_equal_fresh("before", &dates).await;
+    assert_ne!(expected[0].len(), 0);
+
+    sqlx::query("delete from repository_policy_summaries")
+        .execute(&world.pool)
+        .await
+        .expect("forget the kept summaries");
+    policy_requirements::backfill_policy_requirements(&world.pool)
+        .await
+        .expect("backfill");
+    policy_requirements::backfill_policy_requirements(&world.pool)
+        .await
+        .expect("backfill again");
+    let after = world
+        .assert_summaries_equal_fresh("the backfill", &dates)
+        .await;
+    assert_eq!(after, expected);
 }

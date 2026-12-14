@@ -154,7 +154,7 @@ async fn main() -> Result<()> {
         "analyze attestations, attestation_results, repository_current_attestations, repository_current_releases, \
          repository_current_deployments, repository_current_heads, repository_current_evidenced_heads, repository_current_observation_gaps, \
          repository_current_rule_set_completeness, repository_policy_requirements, \
-         repository_policy_requirement_stages, rule_registrations, rule_set_registrations, \
+         repository_policy_requirement_stages, repository_policy_summaries, rule_registrations, rule_set_registrations, \
          policy_registrations, policy_classes, policy_class_values, policy_assignments, \
          policy_assignment_classes, policy_assignment_stages, policy_binding_events, \
          release_facts, deployment_events, deployment_targets, repository_inventory, \

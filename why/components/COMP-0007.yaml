@@ -58,6 +58,7 @@ files:
   - src/policy_scope.sql
   - src/policy_evaluation.sql
   - src/policy_evaluation_detail.sql
+  - src/policy_outcome.sql
   - src/policy_normalization.rs
   - migrations/20261121000000_create_attestations.sql
   - migrations/20261122000000_add_rule_identity.sql
@@ -103,6 +104,7 @@ files:
   - migrations/20261214000006_index_head_observations_by_commit.sql
   - migrations/20261214000007_create_current_observation_gaps.sql
   - migrations/20261214000008_create_repository_policy_requirements.sql
+  - migrations/20261214000009_create_repository_policy_summaries.sql
 depends_on:
   - COMP-0003
   - COMP-0004

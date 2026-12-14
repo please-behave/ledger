@@ -1,0 +1,27 @@
+id: REQ-0112
+name: Keep the Policy Summary of Each Repository as a Timeline
+area: policies
+description: >-
+  Together with the kept requirements of REQ-0110, in the same transaction and
+  on the same triggers, the ledger must replace the kept summary timeline of
+  the affected repositories. For each repository with a Rule Set in force or
+  announced it must hold one row for today and one for each later date at
+  which a stage of one of its requirements takes force, each with the date
+  from which it applies, the worst outcome and the Rule Sets that are not met
+  with their outcome, worst first, evaluated with the stages in force on that
+  date as REQ-0108 evaluates them, from the kept completeness. The worst
+  outcome is the first of `no_evidence`, `missing`, `outdated`, `failing` and
+  `met` that a required Rule Set has. A repository has no row for a date
+  before any Rule Set is in force for it. The row that applies at a date is
+  the newest row whose date is not later, served by an index on repository and
+  date, and it must equal a fresh evaluation at that date after each trigger
+  and after the backfill. The `migrate` subcommand must write the timeline
+  with the kept requirements, in the same batches, and starting an instance
+  must not write it.
+rationale: >-
+  A stage taking force needs neither a recomputation nor a scheduler, and the
+  policy summary of every visible repository is read with one lookup each at
+  the scale profile, while the evaluation stays one implementation.
+decisions:
+  - DEC-0008
+  - why:DEC-0045

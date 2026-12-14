@@ -25,7 +25,12 @@ decision: >-
   when a binding changes or a platform sync changes them, and for the owners
   that bind a policy when a version of it is registered. Which stage is in
   force is decided when the rows are read, from the stage dates and the date
-  of the evaluation, so that a stage taking force needs no recomputation.
+  of the evaluation, so that a stage taking force needs no recomputation. It
+  also keeps the policy summary of each repository as a timeline: the worst
+  outcome and the Rule Sets that are not met for today and for each later
+  date at which a stage takes force, recomputed with the kept requirements.
+  A read takes the newest row that applies at its date, so that it needs
+  neither the evaluation nor a scheduler.
   Reads use the current state. Attestations
   and facts stay append-only and remain the source of truth, and the current
   state can be rebuilt from them.

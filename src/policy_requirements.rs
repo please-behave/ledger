@@ -6,6 +6,8 @@ use sqlx::{PgConnection, PgPool, postgres::PgArguments, query::Query};
 // assignment that applies, and whether the repository has check evidence. Which stage is in force
 // is decided at read time from the stage dates. The statement is the `repositories` CTE of the
 // selected repositories followed by that file, so that no second implementation of the scope exists.
+// The summary timeline of `policy_timeline.sql` is replaced by further statements from the stages
+// just written, with the outcome of `policy_outcome.sql`.
 
 const BATCH: i64 = 200;
 
@@ -123,25 +125,66 @@ macro_rules! delete_statement {
     };
 }
 
+macro_rules! delete_summaries_statement {
+    ($predicate:expr) => {
+        concat!(
+            "delete from repository_policy_summaries
+             where repository in (select repository from repository_inventory where ",
+            $predicate,
+            ")"
+        )
+    };
+}
+
+// The summary of each date from which a repository's requirements change, from the outcome of
+// `policy_outcome.sql`: the worst outcome in the order below and the Rule Sets that are not met.
+macro_rules! summarize_statement {
+    ($predicate:expr) => {
+        concat!(
+            "with repositories as (select repository from repository_inventory where ",
+            $predicate,
+            "), ",
+            include_str!("policy_timeline.sql"),
+            ", ",
+            include_str!("policy_outcome.sql"),
+            "
+             insert into repository_policy_summaries (repository, applies_from, outcome, reasons)
+             select e.repository, e.applies_from, (array_agg(e.outcome order by o.rank))[1],
+                    coalesce(jsonb_agg(jsonb_build_object(
+                        'set', jsonb_build_object('source', e.rule_set_source,
+                                                  'path', e.rule_set_path, 'id', e.rule_set_id),
+                        'outcome', e.outcome
+                    ) order by o.rank, e.rule_set_source, e.rule_set_path, e.rule_set_id)
+                    filter (where e.outcome <> 'met'), '[]'::jsonb)
+             from evaluated as e
+             join (values ('no_evidence', 1), ('missing', 2), ('outdated', 3), ('failing', 4), ('met', 5))
+                  as o(outcome, rank) on o.outcome = e.outcome
+             group by e.repository, e.applies_from"
+        )
+    };
+}
+
 macro_rules! statements {
     ($predicate:expr) => {
         [
             lock_statement!($predicate),
             delete_statement!($predicate),
             keep_statement!($predicate),
+            delete_summaries_statement!($predicate),
+            summarize_statement!($predicate),
         ]
     };
 }
 
-const REPOSITORY: [&str; 3] = statements!("repository = $1");
-const OWNER: [&str; 3] = statements!("(platform, host, owner) = ($1, $2, $3)");
-const NAMED: [&str; 3] = statements!("(platform, host, owner) = ($1, $2, $3) and name = any($4)");
-const BOUND_TO: [&str; 3] = statements!(
+const REPOSITORY: [&str; 5] = statements!("repository = $1");
+const OWNER: [&str; 5] = statements!("(platform, host, owner) = ($1, $2, $3)");
+const NAMED: [&str; 5] = statements!("(platform, host, owner) = ($1, $2, $3) and name = any($4)");
+const BOUND_TO: [&str; 5] = statements!(
     "(platform, host, owner) in (
          select platform, host, owner from policy_binding_events
          where (source, path, ref) = ($1, $2, $3))"
 );
-const BATCH_OF_REPOSITORIES: [&str; 3] = statements!(
+const BATCH_OF_REPOSITORIES: [&str; 5] = statements!(
     "(platform, host, owner, name) > ($1, $2, $3, $4)
      and (platform, host, owner, name) <= ($5, $6, $7, $8)"
 );
