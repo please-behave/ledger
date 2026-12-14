@@ -28,7 +28,8 @@ use tokio::net::TcpListener;
 // Tests that rewrite the history of facts rebuild the current state from it, as a backfill does.
 async fn rebuild_current_state(pool: &PgPool) {
     sqlx::query(
-        "truncate repository_current_releases, repository_current_deployments, repository_current_heads",
+        "truncate repository_current_releases, repository_current_deployments, repository_current_heads, \
+         repository_current_evidenced_heads",
     )
     .execute(pool)
     .await
@@ -42,6 +43,9 @@ async fn rebuild_current_state(pool: &PgPool) {
     ledger::platform_facts::backfill_current_heads(pool)
         .await
         .expect("heads");
+    ledger::platform_facts::backfill_current_evidenced_heads(pool)
+        .await
+        .expect("evidenced heads");
 }
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";

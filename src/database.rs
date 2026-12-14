@@ -1,6 +1,7 @@
 use crate::attestation::Envelope;
 use crate::commit_link::CommitLink;
 use crate::deployment_fact::{DeploymentFact, DeploymentOutcome};
+use crate::platform_facts;
 use crate::policy_normalization;
 use crate::policy_registration::{Policy, PolicySource, version_parts};
 use crate::registration::{Outcome, OutcomeKind, Rule};
@@ -211,6 +212,7 @@ pub async fn append_attestation(
     .bind(id)
     .execute(&mut *transaction)
     .await?;
+    platform_facts::record_evidenced_heads(&mut transaction, id).await?;
     transaction.commit().await?;
     Ok(id)
 }

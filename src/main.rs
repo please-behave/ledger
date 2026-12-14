@@ -67,6 +67,10 @@ async fn migrate() -> Result<()> {
     if heads > 0 {
         tracing::info!(heads, "the current heads are backfilled");
     }
+    let repositories = platform_facts::backfill_current_evidenced_heads(&pool).await?;
+    if repositories > 0 {
+        tracing::info!(repositories, "the current evidenced heads are backfilled");
+    }
     Ok(())
 }
 

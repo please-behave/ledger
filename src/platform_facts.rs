@@ -9,6 +9,7 @@ use sqlx::types::Json;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::sync::LazyLock;
+use uuid::Uuid;
 
 // An older head observation never replaces a newer one of the same repository.
 macro_rules! keep_newest_head {
@@ -23,6 +24,26 @@ macro_rules! keep_newest_head {
              on conflict (platform, host, owner, name) do update set
                  branch = excluded.branch, commit_sha = excluded.commit_sha,
                  committed_at = excluded.committed_at, observed_at = excluded.observed_at
+             where (excluded.observed_at, excluded.branch, excluded.commit_sha) >
+                   (current.observed_at, current.branch, current.commit_sha)"
+        )
+    };
+}
+
+// An older evidenced head never replaces a newer one of the same repository. A head is evidenced
+// when a check attestation names its commit in the same repository.
+macro_rules! keep_newest_evidenced_head {
+    ($source:expr) => {
+        concat!(
+            "insert into repository_current_evidenced_heads as current
+                 (platform, host, owner, name, branch, commit_sha, observed_at)
+             select distinct on (platform, host, owner, name)
+                    platform, host, owner, name, branch, commit_sha, observed_at ",
+            $source,
+            " order by platform, host, owner, name, observed_at desc, branch desc, commit_sha desc
+             on conflict (platform, host, owner, name) do update set
+                 branch = excluded.branch, commit_sha = excluded.commit_sha,
+                 observed_at = excluded.observed_at
              where (excluded.observed_at, excluded.branch, excluded.commit_sha) >
                    (current.observed_at, current.branch, current.commit_sha)"
         )
@@ -585,6 +606,16 @@ impl PlatformSync {
         connection: &mut PgConnection,
         owner: &str,
     ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "select pg_advisory_xact_lock(hashtextextended($1 || '/' || $2 || '/' || name, 0))
+             from (select distinct head.name
+                   from jsonb_to_recordset($3) as head(name text) order by head.name) as names",
+        )
+        .bind(&self.host)
+        .bind(owner)
+        .bind(Json(&self.heads))
+        .execute(&mut *connection)
+        .await?;
         sqlx::query(concat!(
             "with stored as (
                  insert into repository_head_observations
@@ -603,9 +634,19 @@ impl PlatformSync {
                      limit 1
                  )
                  on conflict do nothing
-                 returning platform, host, owner, name, branch, commit_sha, committed_at, observed_at)
+                 returning platform, host, owner, name, branch, commit_sha, committed_at, observed_at),
+             heads as (",
+            keep_newest_head!("from stored"),
+            ")
              ",
-            keep_newest_head!("from stored")
+            keep_newest_evidenced_head!(
+                "from stored
+                 where exists (
+                     select 1 from attestations a
+                     where a.repository = stored.host || '/' || stored.owner || '/' || stored.name
+                       and a.commit_sha = stored.commit_sha
+                       and a.execution_points @> array['check'])"
+            )
         ))
         .bind(&self.platform)
         .bind(&self.host)
@@ -620,12 +661,72 @@ impl PlatformSync {
 
 const BACKFILL_BATCH: i64 = 500;
 
+/// Records the observations of the commit of a check attestation as evidenced heads. It runs in
+/// the transaction that stores the attestation. The lock per repository, which a sync takes too,
+/// makes whichever of the two commits second see the other.
+pub(crate) async fn record_evidenced_heads(
+    connection: &mut PgConnection,
+    attestation_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "select pg_advisory_xact_lock(hashtextextended(repository, 0))
+         from attestations where id = $1",
+    )
+    .bind(attestation_id)
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query(keep_newest_evidenced_head!(
+        "from repository_head_observations as observed
+         where (repository, commit_sha) in (
+             select repository, commit_sha from attestations
+             where id = $1 and execution_points @> array['check'])"
+    ))
+    .bind(attestation_id)
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
 type HeadKey = (String, String, String, String);
 
 /// Writes the newest head observation of every repository that the current heads do not hold yet
 /// or hold an older one of, in batches of repositories of one transaction each. Returns the number
 /// of repositories it went through.
 pub async fn backfill_current_heads(pool: &PgPool) -> Result<usize> {
+    backfill_by_repository(
+        pool,
+        keep_newest_head!(
+            "from repository_head_observations
+             where (platform, host, owner, name) > ($1, $2, $3, $4)
+               and (platform, host, owner, name) <= ($5, $6, $7, $8)"
+        ),
+    )
+    .await
+}
+
+/// Writes the newest evidenced head of every repository that the evidenced heads do not hold yet
+/// or hold an older one of, in batches of repositories of one transaction each. Returns the
+/// number of repositories it went through.
+pub async fn backfill_current_evidenced_heads(pool: &PgPool) -> Result<usize> {
+    backfill_by_repository(
+        pool,
+        keep_newest_evidenced_head!(
+            "from repository_head_observations as observed
+             where (platform, host, owner, name) > ($1, $2, $3, $4)
+               and (platform, host, owner, name) <= ($5, $6, $7, $8)
+               and exists (
+                   select 1 from attestations a
+                   where a.repository = observed.repository
+                     and a.commit_sha = observed.commit_sha
+                     and a.execution_points @> array['check'])"
+        ),
+    )
+    .await
+}
+
+// The statement binds the repositories after the previous batch as $1 to $4 and up to the last
+// one of this batch as $5 to $8.
+async fn backfill_by_repository(pool: &PgPool, statement: &'static str) -> Result<usize> {
     let mut after: HeadKey = Default::default();
     let mut repositories = 0;
     loop {
@@ -645,22 +746,18 @@ pub async fn backfill_current_heads(pool: &PgPool) -> Result<usize> {
         let Some(last) = batch.last() else {
             return Ok(repositories);
         };
-        sqlx::query(keep_newest_head!(
-            "from repository_head_observations
-             where (platform, host, owner, name) > ($1, $2, $3, $4)
-               and (platform, host, owner, name) <= ($5, $6, $7, $8)"
-        ))
-        .bind(&after.0)
-        .bind(&after.1)
-        .bind(&after.2)
-        .bind(&after.3)
-        .bind(&last.0)
-        .bind(&last.1)
-        .bind(&last.2)
-        .bind(&last.3)
-        .execute(pool)
-        .await
-        .context("cannot backfill the current heads")?;
+        sqlx::query(statement)
+            .bind(&after.0)
+            .bind(&after.1)
+            .bind(&after.2)
+            .bind(&after.3)
+            .bind(&last.0)
+            .bind(&last.1)
+            .bind(&last.2)
+            .bind(&last.3)
+            .execute(pool)
+            .await
+            .context("cannot backfill the current state of the heads")?;
         repositories += batch.len();
         after = last.clone();
     }

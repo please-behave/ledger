@@ -52,16 +52,9 @@ repositories as (
         where (platform, host, owner, name) = (r.platform, r.host, r.owner, r.name)
     ) head on true
     left join lateral (
-        select h.observed_at, h.branch, h.commit_sha
-        from repository_head_observations h
-        where (h.platform, h.host, h.owner, h.name) = (r.platform, r.host, r.owner, r.name)
-          and exists (
-            select 1 from attestations a
-            where a.repository = r.repository and a.commit_sha = h.commit_sha
-              and a.execution_points @> array['check']
-          )
-        order by h.observed_at desc, h.branch desc, h.commit_sha desc
-        limit 1
+        select observed_at, branch, commit_sha
+        from repository_current_evidenced_heads
+        where (platform, host, owner, name) = (r.platform, r.host, r.owner, r.name)
     ) evidenced_head on true
     left join lateral (
         select min(observed_at) as first_uncovered_at, count(*) as observed_heads_since_evidence

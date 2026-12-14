@@ -1,0 +1,23 @@
+id: REQ-0106
+name: Keep and Read the Newest Evidenced Head
+area: facts
+description: >-
+  In the transaction that stores a check attestation with a commit, and in the
+  transaction that stores a head observation, the ledger must record the
+  newest observation of the repository whose commit has a check attestation in
+  that repository as its evidenced head, unless the evidenced head already
+  held is newer under the ordering by observation time, then branch, then
+  commit. The `migrate` subcommand must record the evidenced head of every
+  repository from the stored facts, in batches of one transaction each,
+  without replacing a newer one, and running it again, or while facts arrive,
+  must change nothing it should not. The evidenced head and the observation
+  gap of the repository overview must be taken from it and answer exactly as
+  when they search the history, whichever of attestation and observation
+  arrived first and in whatever order.
+rationale: >-
+  The overview then finds the evidenced head of each repository without
+  searching its observations for one with evidence, and its cost grows with
+  the repositories it returns and no longer with the history behind them,
+  while its contract stays unchanged.
+decisions:
+  - DEC-0008
