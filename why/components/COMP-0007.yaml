@@ -22,7 +22,7 @@ scope:
   - >-
     Defines the tables for the current and historical property values of repositories and for the normalized classes, assignments and stages of policy registrations.
   - >-
-    Defines the tables for the current attestations, deployments, release and head of each repository and the indexes that serve their rebuild.
+    Defines the tables for the current attestations, deployments, release, head and evidenced head of each repository and the indexes that serve their rebuild.
   - >-
     Appends policy registrations with their normalized classes, assignments and stages in one transaction, backfills the rows of earlier registrations and reads their version history by source.
   - >-
@@ -87,6 +87,7 @@ files:
   - migrations/20261214000000_create_current_state_tables.sql
   - migrations/20261214000001_index_deployment_events_by_repository.sql
   - migrations/20261214000002_index_attestation_results_by_rule_identity.sql
+  - migrations/20261214000003_create_current_evidenced_heads.sql
 depends_on:
   - COMP-0003
   - COMP-0004
