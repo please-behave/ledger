@@ -106,6 +106,28 @@
               },
               "members": {
                 "$ref": "#/$defs/count"
+              },
+              "unknown": {
+                "$ref": "#/$defs/count"
+              }
+            },
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "attribute"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "unknown"
+              ]
+            },
+            "else": {
+              "not": {
+                "required": [
+                  "unknown"
+                ]
               }
             }
           }

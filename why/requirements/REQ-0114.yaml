@@ -6,7 +6,10 @@ description: >-
   ledger must return the policies the owner binds at their highest registered
   versions. For each policy it must return its classes, each with the number of
   visible repositories that belong to it, so that a class that selects nothing
-  is visible, and each assignment with its position, its Rule Set, its classes,
+  is visible, and for a property class also the number of visible repositories
+  that are neither archived nor forks and whose property values are unknown, so
+  that a class without members can be told apart from one whose members are
+  unknown, and each assignment with its position, its Rule Set, its classes,
   the stage in force with its date and minimum version, and the number of
   visible repositories in its scope. Against the minimum of that stage alone,
   and not merged with other assignments, it must return the number of those

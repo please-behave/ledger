@@ -21,6 +21,13 @@ belong to it as the [repository policy read](repository-policy.md#evaluation)
 decides. A class with no members, for example one that names a misspelled
 property, has `0`.
 
+A class of type `attribute` also has `unknown`: the number of visible,
+non-archived repositories of the owner that are not forks and whose property
+values are unknown ([platform sync](../ingest/platform-sync.md)). They match no
+property class, so the class may select more repositories than `members`
+counts once their values are known. The number is the same for every such class
+of the owner. Other classes have no `unknown`.
+
 ## Assignments
 
 `assignments` is ordered by position. Each has its `position` in the policy,

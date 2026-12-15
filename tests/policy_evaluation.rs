@@ -697,6 +697,12 @@ impl World {
         self.read(SUMMARY.to_owned(), viewer).await["policies"].clone()
     }
 
+    async fn classes_of(&self, owner: &str, viewer: &'static str) -> Value {
+        let path =
+            format!("/v1/policy-bindings/summary?platform=github&host=github.com&owner={owner}");
+        self.read(path, viewer).await["policies"][0]["classes"].clone()
+    }
+
     async fn listed(&self, filter: &str, viewer: &'static str) -> Vec<String> {
         let body = self
             .read(format!("/v1/repositories/overview?{filter}"), viewer)
@@ -782,7 +788,7 @@ async fn the_summary_counts_outcomes_readiness_and_class_members_per_assignment(
         policy["classes"],
         json!([
             { "id": "everyone", "type": "all", "members": 6 },
-            { "id": "nobody", "type": "attribute", "members": 0 }
+            { "id": "nobody", "type": "attribute", "members": 0, "unknown": 0 }
         ])
     );
     let assignments = policy["assignments"].as_array().expect("assignments");
@@ -881,6 +887,75 @@ async fn the_summary_counts_only_repositories_the_viewer_can_see() {
     assert_eq!(assignment["next"]["ready"], 1);
     assert_eq!(world.summary("2").await[0]["classes"][0]["members"], 1);
     assert_eq!(world.summary("3").await, json!([]));
+}
+
+// @verifies REQ-0114: a property class counts the visible repositories whose property values are unknown, without archived repositories and forks, and other classes carry no such count.
+#[tokio::test]
+async fn the_summary_counts_unknown_properties_per_attribute_class() {
+    let (world, _database) = World::start().await;
+    let critical = json!({ "tier": "critical" });
+    for (owner, name, archived, fork, coverage) in [
+        ("known", "app", false, false, Some("known")),
+        ("known", "lib", false, false, Some("known")),
+        ("unknown", "app", false, false, Some("unknown")),
+        ("unknown", "lib", false, false, Some("unknown")),
+        ("acme", "app", false, false, Some("known")),
+        ("acme", "lib", false, false, Some("unknown")),
+        ("acme", "tool", false, false, Some("unknown")),
+        ("acme", "old", true, false, Some("unknown")),
+        ("acme", "copy", false, true, Some("unknown")),
+        ("acme", "new", false, false, None),
+    ] {
+        world.repository(owner, name, archived, fork).await;
+        if let Some(coverage) = coverage {
+            let properties = if coverage == "known" {
+                critical.clone()
+            } else {
+                json!({})
+            };
+            world.properties(owner, name, properties, coverage).await;
+        }
+    }
+    world
+        .policy(
+            POLICY,
+            "1.0",
+            json!([assignment(
+                "tier",
+                &["tiers", "everyone", "listed"],
+                &[(day(-1), "1.0")]
+            )]),
+            json!({
+                "everyone": { "type": "all" },
+                "tiers": { "type": "attribute", "name": "tier", "values": ["critical"] },
+                "listed": { "type": "repositories", "repositories": ["github.com/acme/lib"] }
+            }),
+        )
+        .await;
+    for owner in ["known", "unknown", "acme"] {
+        world.bind(owner, POLICY, "bound").await;
+    }
+    sqlx::query(
+        "insert into repository_access_users (platform, host, owner, name, user_id, permission, administrator)
+         values ('github', 'github.com', 'acme', 'app', 2, 'pull', false),
+                ('github', 'github.com', 'acme', 'lib', 2, 'pull', false)",
+    )
+    .execute(&world.pool)
+    .await
+    .expect("list a second viewer on two repositories");
+    world.keep().await;
+
+    let classes = |everyone: u32, listed: u32, tiers: u32, unknown: u32| {
+        json!([
+            { "id": "everyone", "type": "all", "members": everyone },
+            { "id": "listed", "type": "repositories", "members": listed },
+            { "id": "tiers", "type": "attribute", "members": tiers, "unknown": unknown }
+        ])
+    };
+    assert_eq!(world.classes_of("known", "1").await, classes(2, 0, 2, 0));
+    assert_eq!(world.classes_of("unknown", "1").await, classes(2, 0, 0, 2));
+    assert_eq!(world.classes_of("acme", "1").await, classes(4, 1, 1, 2));
+    assert_eq!(world.classes_of("acme", "2").await, classes(2, 1, 1, 1));
 }
 
 // @verifies REQ-0115: the overview lists the repositories of an assignment, of one outcome against it when given, and rejects incomplete or unknown filters.

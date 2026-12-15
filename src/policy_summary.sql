@@ -1,7 +1,9 @@
 -- Requires the CTEs of `policy_scope.sql`, `policy_assignment_state.sql` and `policy_outcome.sql`
 -- for the visible repositories of one owner: the bound policies at their highest versions with
--- their classes and the member count of each, and each assignment with the stage in force, the
--- repositories in its scope, the outcomes against it and the readiness for its next stage.
+-- their classes and the member count of each, for an attribute class also the number of
+-- repositories it could select whose properties are unknown, and each assignment with the stage
+-- in force, the repositories in its scope, the outcomes against it and the readiness for its next
+-- stage.
 scope_counts as (
     select policy_source, policy_path, policy_ref, assignment, count(distinct repository) as repositories
     from assignment_stages
@@ -15,6 +17,12 @@ scope_counts as (
            count(*) filter (where outcome = 'met') as met
     from evaluated
     group by policy_source, policy_path, policy_ref, assignment
+), unknown_properties as (
+    select count(*) as repositories
+    from repositories as r
+    join repository_properties as p
+      on (p.platform, p.host, p.owner, p.name) = (r.platform, r.host, r.owner, r.name)
+    where not r.archived and not r.fork and p.coverage = 'unknown'
 ), readiness as (
     select policy_source, policy_path, policy_ref, assignment,
            count(*) filter (where ready) as ready, count(*) filter (where not ready) as not_ready
@@ -31,7 +39,9 @@ select coalesce(jsonb_agg(jsonb_build_object(
                 where (m.source, m.path, m.ref, m.version_key, m.class_id)
                       = (c.source, c.path, c.ref, c.version_key, c.class_id)
             )
-        ) order by c.class_id), '[]'::jsonb)
+        ) || case when c.type = 'attribute' then jsonb_build_object(
+            'unknown', (select repositories from unknown_properties)) else '{}'::jsonb end
+        order by c.class_id), '[]'::jsonb)
         from policy_classes as c
         where (c.source, c.path, c.ref, c.version_key) = (a.source, a.path, a.ref, a.version_key)
     ),
