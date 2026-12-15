@@ -4,11 +4,16 @@
 -- repositories it could select whose properties are unknown, and each assignment with the stage
 -- in force, the repositories in its scope, the outcomes against it and the readiness for its next
 -- stage.
-scope_counts as (
-    select policy_source, policy_path, policy_ref, assignment, count(distinct repository) as repositories
-    from assignment_stages
+-- The counts are materialized so that each is computed once for all assignments instead of once
+-- per bound policy, and the repositories in scope are made distinct by hashing instead of sorting.
+scope_counts as materialized (
+    select policy_source, policy_path, policy_ref, assignment, count(*) as repositories
+    from (
+        select distinct policy_source, policy_path, policy_ref, assignment, repository
+        from assignment_stages
+    ) as s
     group by policy_source, policy_path, policy_ref, assignment
-), outcome_counts as (
+), outcome_counts as materialized (
     select policy_source, policy_path, policy_ref, assignment,
            count(*) filter (where outcome = 'no_evidence') as no_evidence,
            count(*) filter (where outcome = 'missing') as missing,
@@ -23,7 +28,7 @@ scope_counts as (
     join repository_properties as p
       on (p.platform, p.host, p.owner, p.name) = (r.platform, r.host, r.owner, r.name)
     where not r.archived and not r.fork and p.coverage = 'unknown'
-), readiness as (
+), readiness as materialized (
     select policy_source, policy_path, policy_ref, assignment,
            count(*) filter (where ready) as ready, count(*) filter (where not ready) as not_ready
     from upcoming_readiness
