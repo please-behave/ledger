@@ -10,6 +10,12 @@ const TIERS: [&str; 3] = ["gold", "silver", "bronze"];
 const LANGUAGES: [&str; 5] = ["rust", "java", "python", "go", "typescript"];
 const TEAMS: u32 = 20;
 const LISTED_REPOSITORIES: usize = 10;
+/// One in this many assignments announces a third stage far enough ahead that it stays in the future.
+const FUTURE_STAGE_SHARE: u8 = 4;
+/// One in this many assignments of a class that lists repositories waives one of them until a date in the future.
+const WAIVER_SHARE: u8 = 3;
+const FUTURE_STAGE_DATE: &str = "2099-01-01";
+const WAIVER_EXPIRIES: [&str; 3] = ["2098-06-01", "2098-09-01", "2098-12-01"];
 
 /// The volumes of a fixture. The default is a small smoke run; the README lists the flags of the
 /// scale profile in ledger:REQ-0063.
@@ -123,6 +129,15 @@ pub struct Policy {
     pub repository: String,
     pub classes: BTreeMap<String, Class>,
     pub assignments: Vec<Assignment>,
+    pub waivers: Vec<Waiver>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Waiver {
+    pub repository: String,
+    pub rule_set: RuleSet,
+    pub reason: &'static str,
+    pub expires: &'static str,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -144,7 +159,7 @@ pub struct Assignment {
     pub stages: Vec<Stage>,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct RuleSet {
     pub source: &'static str,
     pub path: &'static str,
@@ -232,7 +247,7 @@ impl Dataset {
             });
         }
 
-        data.policies = policies(&data.repositories, scale);
+        data.policies = policies(seed, &data.repositories, scale);
         data
     }
 }
@@ -250,11 +265,13 @@ fn properties(hash: &[u8; 32]) -> BTreeMap<&'static str, String> {
 
 /// Binds the first repositories of each owner as policies. The owner's classes are spread over
 /// those policies, and the assignments over the policies that declare a class, because an
-/// assignment names classes of its own policy.
-fn policies(repositories: &[Repository], scale: &Scale) -> Vec<Policy> {
+/// assignment names classes of its own policy. A quarter of the assignments announce a third stage
+/// in 2099, and a third of those that use a class listing repositories waive one of them, with an
+/// expiry in 2098; both are drawn from the seed.
+fn policies(seed: u64, repositories: &[Repository], scale: &Scale) -> Vec<Policy> {
     let mut policies = Vec::new();
-    for owner in 0..scale.owners {
-        let owner = owner_name(owner);
+    for owner_index in 0..scale.owners {
+        let owner = owner_name(owner_index);
         let siblings: Vec<_> = repositories
             .iter()
             .filter(|repository| repository.owner == owner)
@@ -268,6 +285,7 @@ fn policies(repositories: &[Repository], scale: &Scale) -> Vec<Policy> {
                 repository: repository.name.clone(),
                 classes: BTreeMap::new(),
                 assignments: Vec::new(),
+                waivers: Vec::new(),
             })
             .collect();
         for class in 0..scale.classes_per_owner {
@@ -275,26 +293,57 @@ fn policies(repositories: &[Repository], scale: &Scale) -> Vec<Policy> {
                 .classes
                 .insert(class_id(class), class_of(&owner, &siblings, class));
         }
-        for number in 0..scale.assignments_per_owner as usize {
+        for draw_number in 0..scale.assignments_per_owner {
+            let number = draw_number as usize;
             let policy = &mut owner_policies[number % holders];
             let declared: Vec<_> = policy.classes.keys().cloned().collect();
-            policy.assignments.push(Assignment {
-                rule_set: RuleSet {
-                    source: "github.com/benchmark/rules",
-                    path: "sets",
-                    id: format!("set-{}", number * 7 % RULE_SETS as usize),
+            let class = declared[number / holders % declared.len()].clone();
+            let draw = hash(
+                seed,
+                "assignment",
+                owner_index * scale.assignments_per_owner + draw_number,
+            );
+            let mut stages = vec![
+                Stage {
+                    date: "2026-01-01",
+                    minimum_version: "1.0".to_owned(),
                 },
-                classes: vec![declared[number / holders % declared.len()].clone()],
-                stages: vec![
-                    Stage {
-                        date: "2026-01-01",
-                        minimum_version: "1.0".to_owned(),
-                    },
-                    Stage {
-                        date: "2026-03-01",
-                        minimum_version: format!("1.{}", 1 + number % 5),
-                    },
-                ],
+                Stage {
+                    date: "2026-03-01",
+                    minimum_version: format!("1.{}", 1 + number % 5),
+                },
+            ];
+            if draw[0].is_multiple_of(FUTURE_STAGE_SHARE) {
+                stages.push(Stage {
+                    date: FUTURE_STAGE_DATE,
+                    minimum_version: "1.6".to_owned(),
+                });
+            }
+            let rule_set = RuleSet {
+                source: "github.com/benchmark/rules",
+                path: "sets",
+                id: format!("set-{}", number * 7 % RULE_SETS as usize),
+            };
+            if let Some(Class::Repositories { repositories }) = policy.classes.get(&class)
+                && draw[1].is_multiple_of(WAIVER_SHARE)
+                && let Some(waived) = repositories.get(usize::from(draw[2]) % repositories.len())
+            {
+                let waiver = Waiver {
+                    repository: waived.clone(),
+                    rule_set: rule_set.clone(),
+                    reason: "Synthetic waiver for the read benchmark.",
+                    expires: WAIVER_EXPIRIES[usize::from(draw[3]) % WAIVER_EXPIRIES.len()],
+                };
+                if !policy.waivers.iter().any(|known| {
+                    (&known.repository, &known.rule_set) == (&waiver.repository, &waiver.rule_set)
+                }) {
+                    policy.waivers.push(waiver);
+                }
+            }
+            policy.assignments.push(Assignment {
+                rule_set,
+                classes: vec![class],
+                stages,
             });
         }
         policies.extend(owner_policies);

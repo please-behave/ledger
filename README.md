@@ -96,6 +96,12 @@ cargo run --locked --release --example read-benchmark -- \
   --seed 1 --repositories 1000 --attestations 20000 --repeats 20
 ```
 
+The generated policies look ahead: for a seed, a quarter of the assignments
+announce a third stage dated 2099-01-01, and a third of the assignments whose
+class lists repositories waive one of them with an expiry in 2098. Both shares
+are fixed and drawn from the seed, so the summary timeline of those
+repositories holds more than one row and the overview carries a next change.
+
 Further flags set the bound policies (`--bindings`), assignments
 (`--assignments`) and classes (`--classes`) per owner. With
 `--timeout-seconds` a read that runs longer is cancelled and reported as

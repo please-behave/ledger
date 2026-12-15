@@ -18,7 +18,7 @@ create temporary table fixture_policies on commit drop as
 select r.*, 'github.com/' || r.owner || '/' || r.repository as source
 from fixture
 cross join lateral jsonb_to_recordset(data->'policies') as r(
-    owner text, repository text, classes jsonb, assignments jsonb
+    owner text, repository text, classes jsonb, assignments jsonb, waivers jsonb
 );
 
 insert into repository_inventory
@@ -94,7 +94,8 @@ insert into policy_registrations
     (source, path, ref, version, commit_sha, document, digest, sender, registered_at)
 select p.source, '.', 'refs/heads/main', '1.' || n, r.head,
        jsonb_build_object('kind', 'please-behave/policy', 'format', 2, 'version', '1.' || n,
-                          'classes', p.classes, 'assignments', p.assignments),
+                          'classes', p.classes, 'assignments', p.assignments,
+                          'waivers', p.waivers),
        'v2:sha256:' || encode(sha256((p.source || '@1.' || n)::bytea), 'hex'),
        p.source, epoch - interval '1 day' * (10 - n)
 from fixture_policies p
