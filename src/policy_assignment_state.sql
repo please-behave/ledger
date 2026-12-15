@@ -1,15 +1,13 @@
--- Requires the CTEs `candidates` (column `repository`) and `selected` (columns `policy_source`,
--- `policy_path`, `policy_ref`, `assignment`). It reads the kept requirements and waivers and no
--- other policy state: per repository and selected assignment the stage in force today, so that
--- `requirements` follows `policy_outcome.sql` for the outcome against that assignment alone, and
--- the next stage with whether the repository is ready for it, as the detail read decides
--- readiness.
+-- Requires the CTEs `kept_stages` (the rows of `repository_policy_requirement_stages` of the
+-- repositories to evaluate) and `selected` (columns `policy_source`, `policy_path`, `policy_ref`,
+-- `assignment`). The caller reads the kept stages, because the cheap way depends on which side is
+-- narrow: a few repositories are read by key, one assignment of many repositories by a scan that
+-- keeps only its rows. It reads the kept requirements and waivers and no other policy state: per
+-- repository and selected assignment the stage in force today, so that `requirements` follows
+-- `policy_outcome.sql` for the outcome against that assignment alone, and the next stage with
+-- whether the repository is ready for it, as the detail read decides readiness.
 assignment_today as (
     select (statement_timestamp() at time zone 'utc')::date as day
-), kept_stages as materialized (
-    select s.*
-    from candidates as c
-    join repository_policy_requirement_stages as s on s.repository = c.repository
 ), assignment_stages as materialized (
     select s.repository, s.rule_set_source, s.rule_set_path, s.rule_set_id,
            s.policy_source, s.policy_path, s.policy_ref, s.assignment,

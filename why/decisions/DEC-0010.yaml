@@ -1,0 +1,18 @@
+id: DEC-0010
+name: Statements Are Not JIT Compiled
+context: >-
+  PostgreSQL compiles a statement just in time when its estimated cost passes
+  jit_above_cost. With an accurate estimate of the visible repositories,
+  reads that return many rows, such as the newest attestations and the
+  latest releases, pass that threshold. Each statement is planned with its
+  parameters (DEC-0009), so the compilation is repeated for every execution.
+  On the scale profile of REQ-0063 the newest attestations took 114 ms at the
+  95th percentile with JIT and 92 ms without, and the latest releases about
+  57 ms with JIT and 49 ms without; no read was faster with JIT.
+decision: >-
+  Every database connection of the ledger turns JIT compilation off.
+rationale: >-
+  The reads run tens to hundreds of milliseconds, where the compilation costs
+  more than the faster execution saves, and planning with the parameters
+  leaves no cached plan whose compilation could be reused. Turning it off per
+  connection keeps the database setting of other users of the server.

@@ -83,9 +83,11 @@ fn pool_options() -> PgPoolOptions {
 
 /// Plans every statement with its actual parameter values. The reads filter and page by
 /// parameters, so the generic plan PostgreSQL switches to after five executions of a
-/// prepared statement is orders of magnitude slower than the custom plan.
+/// prepared statement is orders of magnitude slower than the custom plan. JIT compilation is
+/// off: each statement is planned anew, so it would compile for every execution, which costs
+/// more than it saves on statements of this size.
 pub async fn configure_connection(connection: &mut sqlx::PgConnection) -> Result<(), sqlx::Error> {
-    sqlx::query("set plan_cache_mode = force_custom_plan")
+    sqlx::raw_sql("set plan_cache_mode = force_custom_plan; set jit = off")
         .execute(connection)
         .await
         .map(drop)

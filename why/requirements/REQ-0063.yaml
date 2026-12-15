@@ -22,6 +22,7 @@ rationale: >-
 decisions:
   - DEC-0008
   - DEC-0009
+  - DEC-0010
 test_exemption: >-
   The on-demand read benchmark of REQ-0116 verifies the budgets against a
   seeded local database independently of the automated test suite.

@@ -27,7 +27,10 @@ pub(crate) async fn may_sign_in(
 /// The repositories a viewer may read: those whose fresh stored access lists the viewer, and
 /// public ones of an owner for whose other repositories the viewer is listed. A repository that is
 /// not marked public is never visible through its owner. The two sets are united instead of
-/// or-ed, so that the planner can cost each of them.
+/// or-ed, so that the planner can cost each of them. The listed repositories are named from the
+/// access rows, whose foreign key guarantees the inventory row, and not joined to the inventory:
+/// the planner cannot estimate a join of the four identity columns with the access rows and
+/// would expect a twentieth of the visible repositories.
 macro_rules! visible_repositories_sql {
     ($viewer:literal, $max_age:literal) => {
         concat!(
@@ -41,9 +44,8 @@ macro_rules! visible_repositories_sql {
                    and access.read_at >= now() - make_interval(secs => ",
             $max_age,
             "))
-             select inventory.repository
-             from repository_inventory as inventory
-             join listed using (platform, host, owner, name)
+             select listed.host || '/' || listed.owner || '/' || listed.name as repository
+             from listed
              union
              select inventory.repository
              from (select distinct listed.platform, listed.host, listed.owner

@@ -328,8 +328,12 @@ pub(crate) async fn read(
             sqlx::query_as(concat!(
                 "with viewable as (",
                 visible_repositories_sql!("$2", "$3"),
-                "), candidates as (
-                     select repository from viewable
+                "), kept_stages as materialized (
+                     -- One assignment of all visible repositories: a scan keeps only its stages.
+                     select s.*
+                     from repository_policy_requirement_stages as s
+                     where (s.policy_source, s.policy_path, s.policy_ref, s.assignment) = ($4, $5, $6, $7)
+                       and s.repository in (select repository from viewable)
                  ), selected as (
                      select $4::text as policy_source, $5::text as policy_path,
                             $6::text as policy_ref, $7::integer as assignment

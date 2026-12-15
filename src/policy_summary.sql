@@ -9,7 +9,7 @@
 scope_counts as materialized (
     select policy_source, policy_path, policy_ref, assignment, count(*) as repositories
     from (
-        select distinct policy_source, policy_path, policy_ref, assignment, repository
+        select distinct repository, policy_source, policy_path, policy_ref, assignment
         from assignment_stages
     ) as s
     group by policy_source, policy_path, policy_ref, assignment
