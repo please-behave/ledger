@@ -1,6 +1,6 @@
 id: REQ-0063
 name: Read and Ingest Latency Budgets
-area: operations
+area: performance
 description: >-
   At the scale profile of one instance, the 95th percentile of every request
   must stay within its budget. The profile has 20 owners and 10,000
@@ -12,16 +12,16 @@ description: >-
   repository has 5 to 10 required Rule Sets. The budgets are 100 milliseconds
   for ingest, 500 milliseconds for the repository overview with the policy
   summary of the 10,000 visible repositories, and 250 milliseconds for every
-  other Read API endpoint. The seeded ledger read benchmark reports the
-  p95 of each read separately for each endpoint and each paging variant,
-  using the page sizes and cursors a consumer uses, at the profile and at the
-  3,000,000-row variant.
+  other Read API endpoint. The budgets are thresholds that give orientation:
+  they express the relative cost a request may have, and measured times
+  depend on the machine they are taken on.
 rationale: >-
   Governance policies must stay fast for the largest organization an
   instance serves, and a common budget per kind of request makes read
   performance regressions visible at that volume.
 decisions:
+  - DEC-0008
   - DEC-0009
 test_exemption: >-
-  The on-demand read benchmark verifies the budgets against a seeded local
-  database independently of the automated test suite.
+  The on-demand read benchmark of REQ-0116 verifies the budgets against a
+  seeded local database independently of the automated test suite.

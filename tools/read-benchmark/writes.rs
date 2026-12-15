@@ -1,16 +1,20 @@
 use anyhow::{Result, ensure};
 use axum::{Router, body, http::Request};
 use serde_json::{Value, json};
+use std::time::Duration;
 use tower::ServiceExt;
 
 use crate::dataset::{Dataset, Policy, identity};
 
 const RULES: &str = "github.com/benchmark/rules";
 const REF: &str = "refs/heads/main";
+const INGEST_BUDGET: Duration = Duration::from_millis(100);
 
 /// A write that the benchmark times on its own, with the requests it issues one after the other.
 pub struct Operation {
     pub label: String,
+    /// The budget of ledger:REQ-0063 for this operation, if it has one.
+    pub budget: Option<Duration>,
     pub requests: Vec<(&'static str, Value)>,
 }
 
@@ -55,6 +59,7 @@ fn ingest(data: &Dataset, repeats: usize) -> Operation {
         .collect();
     Operation {
         label: "ingest of a check attestation".to_owned(),
+        budget: Some(INGEST_BUDGET),
         requests,
     }
 }
@@ -71,6 +76,7 @@ fn binding_change(bound: &Policy, repeats: usize) -> Operation {
             "policy binding change for all repositories of {}",
             bound.owner
         ),
+        budget: None,
         requests: (0..=repeats)
             .map(|number| {
                 let route = if number % 2 == 0 {
@@ -91,6 +97,7 @@ fn registration(bound: &Policy, repeats: usize) -> Operation {
             "policy registration for the repositories of {}",
             bound.owner
         ),
+        budget: None,
         requests: (0..=repeats)
             .map(|number| {
                 let version = format!("1.{}", 11 + number);

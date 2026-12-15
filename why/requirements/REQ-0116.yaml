@@ -1,0 +1,24 @@
+id: REQ-0116
+name: Read Benchmark Against the Latency Budgets
+area: performance
+description: >-
+  The ledger must ship an on-demand read benchmark that seeds a local
+  PostgreSQL database deterministically at the scale profile of REQ-0063 and
+  at its variant with 3,000,000 access rows, so that the same seed and volumes
+  produce the same records. It must cancel a read that runs longer than a
+  timeout it is given and report that read as over budget. For each endpoint
+  and each paging variant, using the page sizes and cursors a consumer uses,
+  it must report the median, the 95th percentile and the factor of that
+  percentile to the budget of REQ-0063, and it must print the query plans of
+  the reads over budget. It must write its report outside the repository, and
+  no report or measured number is committed.
+rationale: >-
+  A repeatable benchmark with the factor to each budget makes a regression
+  at scale visible and shows where it comes from, while numbers measured on
+  one machine would mislead on another.
+decisions:
+  - DEC-0008
+  - DEC-0009
+test_exemption: >-
+  The benchmark needs a seeded database of the scale profile and runs on
+  demand, outside the automated test suite.

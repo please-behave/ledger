@@ -47,9 +47,17 @@ It is released as the container image `ghcr.io/please-behave/ledger`. Each relea
 
 ## Read benchmark
 
-Use a disposable PostgreSQL 17 or later database, with about 10 GB of free disk
-space per schema at the scale profile, using a role that can create
-schemas and load the PostgreSQL `auto_explain` module. From the repository root:
+The benchmark of [REQ-0116](why/requirements/REQ-0116.yaml) checks the latency
+budgets of [REQ-0063](why/requirements/REQ-0063.yaml), which rest on the
+decisions [DEC-0008](why/decisions/DEC-0008.yaml) and
+[DEC-0009](why/decisions/DEC-0009.yaml). The budgets give orientation, and
+times depend on the machine. The report is a snapshot: write it outside the
+repository, for example with `| tee` to a path outside it, and never commit it.
+
+Use a disposable PostgreSQL 17 or later database that runs locally in a
+container with its default settings, with about 10 GB of free disk space per schema at the scale profile,
+using a role that can create schemas and load the PostgreSQL `auto_explain`
+module. Run a release build from the repository root:
 
 ```sh
 cargo run --locked --release --example read-benchmark -- \
@@ -58,8 +66,7 @@ cargo run --locked --release --example read-benchmark -- \
 ```
 
 These are the default seed, volumes and repeat count, a small run for checking
-the tool. The scale profile of [REQ-0063](why/requirements/REQ-0063.yaml)
-takes these flags, with seven days of attestations at 50,000 a day. Add
+the tool. The scale profile of REQ-0063 takes these flags, with seven days of attestations at 50,000 a day. Add
 `--access-per-repository 300` for the variant with 3,000,000 access rows.
 
 ```sh
@@ -72,7 +79,8 @@ cargo run --locked --release --example read-benchmark -- \
 Further flags set the bound policies (`--bindings`), assignments
 (`--assignments`) and classes (`--classes`) per owner. With
 `--timeout-seconds` a read that runs longer is cancelled and reported as
-`over` instead of being timed, which keeps a run at the profile finite. The tool applies the
+`over` instead of being timed, which keeps a run at the profile finite; use it
+at the profile, for example with 30. The tool applies the
 ledger migrations in a new schema and keeps that schema for inspection. The
 same seed and volume settings produce the same records and timestamps. With
 `--schema` and the name that an earlier run printed, the tool benchmarks that
@@ -91,8 +99,10 @@ overview's heartbeat freshness window to cover the fixture's fixed timeline.
 The tool measures all read API routes in process, including response
 serialization. It uses the cockpit's page sizes and follows real cursors where
 a first page is full. After one warm-up per request it reports the median and
-nearest-rank p95 in milliseconds. It replays the three requests with the highest
-medians and prints PostgreSQL's plans with actual execution statistics and
+nearest-rank p95 in milliseconds and the factor of the p95 to the budget of its
+request: 100 ms for ingest, 500 ms for the repository overview and 250 ms for
+every other read. A factor above 1 is over budget. It replays the three reads
+over budget with the highest medians and prints PostgreSQL's plans with actual execution statistics and
 buffer usage via `auto_explain`. It then times the writes that keep policy
 state, the ingest of a check attestation, the change of a binding and the
 registration of a policy version for the repositories of the first owner, in the

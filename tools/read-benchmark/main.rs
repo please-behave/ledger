@@ -63,6 +63,26 @@ struct Args {
     timeout_seconds: Option<NonZeroU32>,
 }
 
+const OVERVIEW_BUDGET: Duration = Duration::from_millis(500);
+const READ_BUDGET: Duration = Duration::from_millis(250);
+
+/// The budget of ledger:REQ-0063 for a read: the repository overview has its own.
+fn read_budget(uri: &str) -> Duration {
+    if uri.starts_with("/v1/repositories/overview") {
+        OVERVIEW_BUDGET
+    } else {
+        READ_BUDGET
+    }
+}
+
+/// The p95 as a multiple of its budget, or a dash for an operation without one.
+fn budget_factor(p95: Duration, budget: Option<Duration>) -> String {
+    budget.map_or_else(
+        || "-".to_owned(),
+        |budget| format!("{:.2}", p95.as_secs_f64() / budget.as_secs_f64()),
+    )
+}
+
 fn at_least_one() -> clap::builder::RangedI64ValueParser<u32> {
     clap::value_parser!(u32).range(1..)
 }
@@ -196,7 +216,7 @@ async fn main() -> Result<()> {
         .first()
         .context("the fixture has no policies")?;
     let cases = reads::cases(&router, sample, policy).await?;
-    let mut timings = measure(&router, cases, &args).await?;
+    let mut over_budget = measure(&router, cases, &args).await?;
     let writes = write_operations(&router, &data, policy, &args).await?;
 
     // Enable PostgreSQL's EXPLAIN (ANALYZE, BUFFERS) instrumentation only for replay.
@@ -219,8 +239,9 @@ async fn main() -> Result<()> {
             metadata.target() == "sqlx::postgres::notice"
         }));
     tracing::subscriber::set_global_default(subscriber)?;
-    timings.sort_unstable_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
-    for (_, uri) in timings.iter().take(3) {
+    over_budget
+        .sort_unstable_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
+    for (_, uri) in over_budget.iter().take(3) {
         println!("\nEXPLAIN (ANALYZE, BUFFERS) via auto_explain: GET {uri}");
         reads::get(&router, uri).await?;
     }
@@ -245,7 +266,7 @@ async fn write_operations(
     args: &Args,
 ) -> Result<Vec<(Duration, writes::Operation)>> {
     println!(
-        "\nMedian ms     p95 ms  Write ({} timed requests after warm-up)",
+        "\nMedian ms     p95 ms  Budget x  Write ({} timed requests after warm-up)",
         args.repeats
     );
     let mut timings = Vec::new();
@@ -259,8 +280,8 @@ async fn write_operations(
                 return Err(error);
             };
             println!(
-                "{:>9}  {:>9}  {}  ({error:#}; cancelled after {limit} s)",
-                "over", "over", operation.label
+                "{:>9}  {:>9}  {:>8}  {}  ({error:#}; cancelled after {limit} s)",
+                "over", "over", "over", operation.label
             );
             continue;
         }
@@ -272,9 +293,10 @@ async fn write_operations(
         }
         let (median, p95) = summarize(&mut samples);
         println!(
-            "{:9.3}  {:9.3}  {}",
+            "{:9.3}  {:9.3}  {:>8}  {}",
             milliseconds(median),
             milliseconds(p95),
+            budget_factor(p95, operation.budget),
             operation.label
         );
         timings.push((median, operation));
@@ -287,9 +309,9 @@ async fn measure(
     cases: Vec<String>,
     args: &Args,
 ) -> Result<Vec<(Duration, String)>> {
-    let mut timings = Vec::with_capacity(cases.len());
+    let mut over_budget = Vec::new();
     println!(
-        "Median ms     p95 ms  Read ({} timed requests after warm-up)",
+        "Median ms     p95 ms  Budget x  Read ({} timed requests after warm-up)",
         args.repeats
     );
     for uri in cases {
@@ -298,8 +320,8 @@ async fn measure(
                 return Err(error);
             };
             println!(
-                "{:>9}  {:>9}  {uri}  ({error:#}; cancelled after {limit} s)",
-                "over", "over"
+                "{:>9}  {:>9}  {:>8}  {uri}  ({error:#}; cancelled after {limit} s)",
+                "over", "over", "over"
             );
             continue;
         }
@@ -310,15 +332,19 @@ async fn measure(
             samples.push(start.elapsed());
         }
         let (median, p95) = summarize(&mut samples);
+        let budget = read_budget(&uri);
         println!(
-            "{:9.3}  {:9.3}  {uri}",
+            "{:9.3}  {:9.3}  {:>8}  {uri}",
             milliseconds(median),
-            milliseconds(p95)
+            milliseconds(p95),
+            budget_factor(p95, Some(budget))
         );
-        timings.push((median, uri));
+        if p95 > budget {
+            over_budget.push((median, uri));
+        }
     }
 
-    Ok(timings)
+    Ok(over_budget)
 }
 
 fn summarize(samples: &mut [Duration]) -> (Duration, Duration) {
