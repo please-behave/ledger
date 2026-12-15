@@ -10,11 +10,7 @@ description: >-
   receipt time, then identifier; an older attestation must replace nothing. In
   the transaction that registers a Rule Set version, the ledger must recompute
   the rows that bind exactly that version and were stored as unregistered; a
-  conflicting registration changes nothing. The `migrate` subcommand must
-  write the rows of every repository from the stored attestations, in batches
-  of one transaction each, without replacing rows of the newest attestation,
-  and running it again, or while attestations arrive, must change nothing it
-  should not. The reads of the compliance of a Rule Set and of the completed
+  conflicting registration changes nothing. The reads of the compliance of a Rule Set and of the completed
   Rule Sets must be served from these rows and answer exactly as when they
   evaluate the newest check attestations, whichever of attestation and
   registration arrived first and in whatever order.

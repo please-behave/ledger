@@ -5,7 +5,7 @@ description: >-
   The deployment lists, the latest releases and the deployment, release and
   head of the repository overview must take them from the current state and
   answer exactly as when they search the history, including after facts
-  arrived out of order and on a database whose current state was backfilled.
+  arrived out of order.
 rationale: >-
   The cost of these reads then grows with the repositories they return and no
   longer with the history behind them, while their contracts stay unchanged.

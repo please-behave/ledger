@@ -13,3 +13,4 @@ rationale: >-
   reads that use it, and an interrupted or repeated run must be safe.
 decisions:
   - DEC-0008
+obsolete: true

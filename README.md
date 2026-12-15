@@ -105,7 +105,8 @@ ledger migrations in a new schema and keeps that schema for inspection. The
 same seed and volume settings produce the same records and timestamps. With
 `--schema` and the name that an earlier run printed, the tool benchmarks that
 schema again, with the same seed and volume settings, after it applies the
-migrations and the backfills of the current state, and skips the seeding.
+migrations and rebuilds the current state from the seeded facts, and skips the
+seeding.
 It first moves the seeded read times of the access rows and owner
 administrators, which the reads honour only for 24 hours, so that a schema
 seeded earlier is as fresh as right after seeding.

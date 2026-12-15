@@ -10,7 +10,7 @@ mod support {
     pub mod registered_rules;
 }
 
-use ledger::{database, http};
+use ledger::http;
 use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, PgPool};
 use std::net::SocketAddr;
@@ -216,56 +216,4 @@ async fn an_older_attestation_arriving_later_does_not_replace_the_kept_rows() {
     assert_eq!(rows[0]["complete"], false);
     assert_eq!(rows[0]["non_passing_members"][0]["status"], "FAIL");
     assert_eq!(read_json(address, COMPLETED).await, json!([]));
-}
-
-// @verifies REQ-0107: the backfill writes the rows of the newest check attestations from the history, can run again and replaces nothing that is current.
-#[tokio::test(flavor = "multi_thread")]
-async fn the_backfill_reproduces_the_kept_rows_and_runs_again() {
-    let postgres = postgres().await;
-    let pool = migrated_pool(&postgres).await;
-    let address = start_service(pool.clone()).await;
-    let members = seed_rules(&pool, 2).await;
-    attest(address, "github.com/o/early", &["PASS", "PASS"]).await;
-    register_set(address, &members, "Baseline").await;
-    attest(address, "github.com/o/complete", &["PASS", "PASS"]).await;
-    attest(address, "github.com/o/incomplete", &["PASS", "NOT_RUN"]).await;
-    let before = kept_rows(&pool).await;
-    let answers = (
-        read_json(address, COMPLIANCE).await,
-        read_json(address, COMPLETED).await,
-    );
-    assert_eq!(before.len(), 3);
-    sqlx::query("truncate repository_current_rule_set_completeness")
-        .execute(&pool)
-        .await
-        .expect("clear the kept rows");
-
-    assert_eq!(
-        database::backfill_current_rule_set_completeness(&pool)
-            .await
-            .expect("backfill"),
-        3
-    );
-
-    assert_eq!(kept_rows(&pool).await, before);
-    assert_eq!(
-        (
-            read_json(address, COMPLIANCE).await,
-            read_json(address, COMPLETED).await
-        ),
-        answers
-    );
-    sqlx::query("update repository_current_rule_set_completeness set complete = false")
-        .execute(&pool)
-        .await
-        .expect("mark the kept rows");
-    database::backfill_current_rule_set_completeness(&pool)
-        .await
-        .expect("again");
-    assert!(
-        kept_rows(&pool)
-            .await
-            .iter()
-            .all(|row| row["complete"] == false)
-    );
 }

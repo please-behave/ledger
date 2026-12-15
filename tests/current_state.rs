@@ -6,7 +6,7 @@ mod support {
     pub mod postgres;
 }
 
-use ledger::{database, http};
+use ledger::http;
 use serde_json::json;
 use sqlx::PgPool;
 use std::net::SocketAddr;
@@ -171,86 +171,4 @@ async fn a_sync_keeps_the_newest_head_whatever_the_order_of_observations() {
         current_heads(&pool).await,
         [("name".to_string(), OTHER_COMMIT.to_string())]
     );
-}
-
-// @verifies REQ-0104, REQ-0105: the backfill writes the newest release, deployment and head from history, can run again and replaces nothing newer.
-#[tokio::test(flavor = "multi_thread")]
-async fn the_backfill_reproduces_the_current_state_and_runs_again() {
-    let postgres = postgres().await;
-    let pool = migrated_pool(&postgres).await;
-    sqlx::raw_sql("insert into release_facts (repository, version, commit_sha, sender, auth_method, received_at)
-         values ('github.com/owner/name', '2.0.0', '0123456789abcdef0123456789abcdef01234567', 'ci', 'api_key', '2026-01-02T00:00:00Z'),
-                ('github.com/owner/name', '1.0.0', '0123456789abcdef0123456789abcdef01234567', 'ci', 'api_key', '2026-01-01T00:00:00Z'),
-                ('github.com/owner/other', '0.1.0', '0123456789abcdef0123456789abcdef01234567', 'ci', 'api_key', '2026-01-01T00:00:00Z');
-         insert into deployment_targets (owner, name) values ('ci', 'production'), ('ci', 'staging');
-         insert into deployment_events (sender, target_name, repository, version, auth_method, received_at)
-         values ('ci', 'production', 'github.com/owner/name', '2.0.0', 'api_key', '2026-01-02T00:00:00Z'),
-                ('ci', 'production', 'github.com/owner/name', '1.0.0', 'api_key', '2026-01-01T00:00:00Z'),
-                ('ci', 'staging', 'github.com/owner/name', '1.0.0', 'api_key', '2026-01-01T00:00:00Z');
-         insert into repository_head_observations
-             (platform, host, owner, name, sender, branch, commit_sha, committed_at, observed_at)
-         values ('github', 'github.com', 'owner', 'name', 's', 'main', '89abcdef0123456789abcdef0123456789abcdef', now(), '2026-01-01T00:00:00Z'),
-                ('github', 'github.com', 'owner', 'name', 's', 'main', '0123456789abcdef0123456789abcdef01234567', now(), '2026-01-02T00:00:00Z'),
-                ('github', 'github.com', 'owner', 'other', 's', 'main', '0123456789abcdef0123456789abcdef01234567', now(), '2026-01-01T00:00:00Z');")
-    .execute(&pool)
-    .await
-    .expect("store history");
-
-    assert_eq!(
-        database::backfill_current_releases(&pool)
-            .await
-            .expect("releases"),
-        2
-    );
-    assert_eq!(
-        database::backfill_current_deployments(&pool)
-            .await
-            .expect("deployments"),
-        1
-    );
-    assert_eq!(
-        ledger::platform_facts::backfill_current_heads(&pool)
-            .await
-            .expect("heads"),
-        2
-    );
-    let versions: Vec<String> = current_releases(&pool)
-        .await
-        .into_iter()
-        .map(|row| row.1)
-        .collect();
-    assert_eq!(versions, ["2.0.0", "0.1.0"].map(String::from)[..]);
-    let deployed: Vec<_> = current_deployments(&pool)
-        .await
-        .into_iter()
-        .map(|row| (row.1, row.2))
-        .collect();
-    assert_eq!(
-        deployed,
-        [
-            ("production".to_string(), Some("2.0.0".to_string())),
-            ("staging".to_string(), Some("1.0.0".to_string()))
-        ]
-    );
-    let heads = current_heads(&pool).await;
-    assert_eq!(heads.len(), 2);
-    assert!(heads.iter().all(|head| head.1 == COMMIT));
-
-    sqlx::query(
-        "update repository_current_releases set received_at = now() where version = '2.0.0'",
-    )
-    .execute(&pool)
-    .await
-    .expect("make a kept release newer than the history");
-    database::backfill_current_releases(&pool)
-        .await
-        .expect("again");
-    database::backfill_current_deployments(&pool)
-        .await
-        .expect("again");
-    ledger::platform_facts::backfill_current_heads(&pool)
-        .await
-        .expect("again");
-    assert_eq!(current_releases(&pool).await.len(), 2);
-    assert_eq!(current_heads(&pool).await, heads);
 }

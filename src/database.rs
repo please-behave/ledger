@@ -25,9 +25,6 @@ use uuid::Uuid;
 static MIGRATOR: Migrator = sqlx::migrate!();
 
 const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(2);
-const BACKFILL_BATCH: i64 = 500;
-// Each repository of a batch holds its locks until the batch commits.
-const COMPLETENESS_BACKFILL_BATCH: i64 = 50;
 
 // An older attestation never replaces a newer one, whatever the order in which they commit.
 macro_rules! keep_newest_attestation {
@@ -231,118 +228,6 @@ pub async fn append_attestation(
     }
     transaction.commit().await?;
     Ok(id)
-}
-
-/// Writes the newest attestation with a commit of every repository, execution points and context
-/// that the current state does not hold yet or holds an older one of, in batches of repositories
-/// of one transaction each. Running it again, or while attestations arrive, changes nothing it
-/// should not. Returns the number of repositories it went through.
-pub async fn backfill_current_attestations(pool: &PgPool) -> Result<usize> {
-    let mut after = String::new();
-    let mut repositories = 0;
-    loop {
-        let batch: Vec<String> = sqlx::query_scalar(
-            "select distinct repository from attestations
-             where repository > $1 and commit_sha is not null
-             order by repository limit $2",
-        )
-        .bind(&after)
-        .bind(BACKFILL_BATCH)
-        .fetch_all(pool)
-        .await
-        .context("cannot read the repositories to backfill")?;
-        let Some(last) = batch.last() else {
-            return Ok(repositories);
-        };
-        after.clone_from(last);
-        sqlx::query(concat!(
-            "insert into repository_current_attestations
-             (repository, execution_points, context, attestation_id, sender, commit_sha, overall, received_at)
-             select distinct on (repository, execution_points, coalesce(context, ''))
-                    repository, execution_points, context, id, sender, commit_sha, overall, received_at
-             from attestations
-             where repository = any($1) and commit_sha is not null
-             order by repository, execution_points, coalesce(context, ''), received_at desc, id desc ",
-            keep_newest_attestation!()
-        ))
-        .bind(&batch)
-        .execute(pool)
-        .await
-        .context("cannot backfill the current attestations")?;
-        repositories += batch.len();
-    }
-}
-
-/// Writes the newest release of every repository that the current releases do not hold yet or
-/// hold an older one of, in batches of repositories of one transaction each. Returns the number
-/// of repositories it went through.
-pub async fn backfill_current_releases(pool: &PgPool) -> Result<usize> {
-    let mut after = String::new();
-    let mut repositories = 0;
-    loop {
-        let batch: Vec<String> = sqlx::query_scalar(
-            "select distinct repository from release_facts where repository > $1
-             order by repository limit $2",
-        )
-        .bind(&after)
-        .bind(BACKFILL_BATCH)
-        .fetch_all(pool)
-        .await
-        .context("cannot read the repositories to backfill")?;
-        let Some(last) = batch.last() else {
-            return Ok(repositories);
-        };
-        after.clone_from(last);
-        sqlx::query(concat!(
-            "insert into repository_current_releases (repository, version, commit_sha, received_at)
-             select distinct on (repository) repository, version, commit_sha, received_at
-             from release_facts where repository = any($1)
-             order by repository, received_at desc, version desc ",
-            keep_newest_release!()
-        ))
-        .bind(&batch)
-        .execute(pool)
-        .await
-        .context("cannot backfill the current releases")?;
-        repositories += batch.len();
-    }
-}
-
-/// Writes the newest deployment event of every repository, sender and target that the current
-/// deployments do not hold yet or hold an older one of, in batches of repositories of one
-/// transaction each. Returns the number of repositories it went through.
-pub async fn backfill_current_deployments(pool: &PgPool) -> Result<usize> {
-    let mut after = String::new();
-    let mut repositories = 0;
-    loop {
-        let batch: Vec<String> = sqlx::query_scalar(
-            "select distinct repository from deployment_events where repository > $1
-             order by repository limit $2",
-        )
-        .bind(&after)
-        .bind(BACKFILL_BATCH)
-        .fetch_all(pool)
-        .await
-        .context("cannot read the repositories to backfill")?;
-        let Some(last) = batch.last() else {
-            return Ok(repositories);
-        };
-        after.clone_from(last);
-        sqlx::query(concat!(
-            "insert into repository_current_deployments
-                 (repository, sender, target_name, deployment_event_id, version, commit_sha, received_at)
-             select distinct on (repository, sender, target_name)
-                    repository, sender, target_name, id, version, commit_sha, received_at
-             from deployment_events where repository = any($1)
-             order by repository, sender, target_name, received_at desc, id desc ",
-            keep_newest_deployment!()
-        ))
-        .bind(&batch)
-        .execute(pool)
-        .await
-        .context("cannot backfill the current deployments")?;
-        repositories += batch.len();
-    }
 }
 
 pub(crate) async fn append_commit_links(
@@ -1496,7 +1381,7 @@ pub(crate) async fn record_rule_set_completeness(
 // Replaces the rows of a repository with those of its newest check attestation unless they are
 // of that attestation or of a newer one. The lock per repository makes whichever of two ingests
 // of the repository commits second see the other.
-async fn refresh_rule_set_completeness(
+pub async fn refresh_rule_set_completeness(
     connection: &mut PgConnection,
     repository: &str,
 ) -> Result<(), sqlx::Error> {
@@ -1564,39 +1449,6 @@ async fn complete_registered_set(
         .execute(connection)
         .await
         .map(drop)
-}
-
-/// Keeps the completeness of every repository that holds none or only that of an older newest
-/// check attestation, in batches of repositories of one transaction each. Running it again, or
-/// while attestations arrive, changes nothing it should not. Returns the number of repositories
-/// it went through.
-pub async fn backfill_current_rule_set_completeness(pool: &PgPool) -> Result<usize> {
-    let mut after = String::new();
-    let mut repositories = 0;
-    loop {
-        let batch: Vec<String> = sqlx::query_scalar(
-            "select distinct repository from repository_current_attestations
-             where repository > $1 and execution_points @> array['check']
-             order by repository limit $2",
-        )
-        .bind(&after)
-        .bind(COMPLETENESS_BACKFILL_BATCH)
-        .fetch_all(pool)
-        .await
-        .context("cannot read the repositories to backfill")?;
-        let Some(last) = batch.last() else {
-            return Ok(repositories);
-        };
-        after.clone_from(last);
-        let mut transaction = pool.begin().await?;
-        for repository in &batch {
-            refresh_rule_set_completeness(&mut transaction, repository)
-                .await
-                .context("cannot backfill the rule set completeness")?;
-        }
-        transaction.commit().await?;
-        repositories += batch.len();
-    }
 }
 
 macro_rules! latest_commit_check_sql {

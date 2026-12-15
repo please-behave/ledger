@@ -11,3 +11,4 @@ rationale: >-
   evaluation, and an interrupted or repeated run must be safe.
 decisions:
   - why:DEC-0044
+obsolete: true

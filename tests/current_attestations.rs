@@ -9,7 +9,7 @@ mod support {
     pub mod postgres;
 }
 
-use ledger::{database, http};
+use ledger::http;
 use serde_json::Value;
 use sqlx::PgPool;
 use std::net::SocketAddr;
@@ -74,37 +74,7 @@ async fn current(pool: &PgPool) -> Vec<(String, Vec<String>, Option<String>, Str
     .expect("read the current attestations")
 }
 
-async fn insert(
-    pool: &PgPool,
-    id: &str,
-    repository: &str,
-    point: &str,
-    context: Option<&str>,
-    commit: Option<&str>,
-    received_at: &str,
-) {
-    sqlx::query(
-        "insert into attestations
-         (id, received_at, sender, repository, commit_sha, execution_points, context, overall,
-          schema_version, document)
-         values ($1::uuid, $2::timestamptz, 'ci', $3, $4, array[$5], $6, 'PASS', 1, '{}')",
-    )
-    .bind(id)
-    .bind(received_at)
-    .bind(repository)
-    .bind(commit)
-    .bind(point)
-    .bind(context)
-    .execute(pool)
-    .await
-    .expect("insert the attestation");
-}
-
-fn id(number: u32) -> String {
-    format!("0192f0a0-0000-7000-8000-{number:012}")
-}
-
-// @verifies REQ-0100: the newest attestation with a commit of each combination is kept at ingest.
+// @verifies REQ-0100, REQ-0102: the newest attestation with a commit of each combination is kept at ingest and the latest read answers from it.
 #[tokio::test(flavor = "multi_thread")]
 async fn ingest_keeps_the_newest_attestation_of_each_combination() {
     let postgres = postgres().await;
@@ -151,113 +121,4 @@ async fn an_older_attestation_does_not_replace_a_newer_one() {
     ingest(address, envelope(REPOSITORY, &["check"], COMMIT, &["PASS"])).await;
 
     assert_eq!(current(&pool).await[0].3, first);
-}
-
-// @verifies REQ-0101, REQ-0102: the backfill writes the newest attestation with a commit, can run again, and the latest read answers from it.
-#[tokio::test(flavor = "multi_thread")]
-async fn the_backfill_reproduces_the_newest_attestations_and_runs_again() {
-    let postgres = postgres().await;
-    let pool = migrated_pool(&postgres).await;
-    let address = start_service(pool.clone()).await;
-    let other = "github.com/owner/other";
-    insert(
-        &pool,
-        &id(2),
-        REPOSITORY,
-        "build",
-        None,
-        Some(COMMIT),
-        "2026-01-02T00:00:00Z",
-    )
-    .await;
-    insert(
-        &pool,
-        &id(1),
-        REPOSITORY,
-        "build",
-        None,
-        Some(COMMIT),
-        "2026-01-01T00:00:00Z",
-    )
-    .await;
-    insert(
-        &pool,
-        &id(3),
-        REPOSITORY,
-        "build",
-        None,
-        None,
-        "2026-01-03T00:00:00Z",
-    )
-    .await;
-    insert(
-        &pool,
-        &id(4),
-        REPOSITORY,
-        "build",
-        Some("a"),
-        Some(COMMIT),
-        "2026-01-01T00:00:00Z",
-    )
-    .await;
-    insert(
-        &pool,
-        &id(6),
-        other,
-        "build",
-        None,
-        Some(COMMIT),
-        "2026-01-01T00:00:00Z",
-    )
-    .await;
-    insert(
-        &pool,
-        &id(5),
-        other,
-        "build",
-        None,
-        Some(COMMIT),
-        "2026-01-01T00:00:00Z",
-    )
-    .await;
-    insert(
-        &pool,
-        &id(7),
-        "github.com/owner/hooks",
-        "pre-commit",
-        None,
-        None,
-        "2026-01-01T00:00:00Z",
-    )
-    .await;
-
-    assert_eq!(
-        database::backfill_current_attestations(&pool)
-            .await
-            .expect("backfill"),
-        2
-    );
-    let filled = current(&pool).await;
-    assert_eq!(
-        filled.iter().map(|row| row.3.clone()).collect::<Vec<_>>(),
-        [id(2), id(4), id(6)]
-    );
-    assert_eq!(
-        latest(address)
-            .await
-            .into_iter()
-            .map(|row| row.1)
-            .collect::<Vec<_>>(),
-        [id(2), id(4), id(6)]
-    );
-
-    sqlx::query("update repository_current_attestations set received_at = now() where attestation_id = $1::uuid")
-        .bind(id(2))
-        .execute(&pool)
-        .await
-        .expect("make a kept attestation newer than the history");
-    database::backfill_current_attestations(&pool)
-        .await
-        .expect("backfill again");
-    assert_eq!(current(&pool).await, filled);
 }

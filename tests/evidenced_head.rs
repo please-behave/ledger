@@ -7,7 +7,7 @@ mod support {
     pub mod postgres;
 }
 
-use ledger::{http, platform_facts};
+use ledger::http;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::net::SocketAddr;
@@ -96,50 +96,4 @@ async fn the_evidenced_head_follows_attestations_and_observations_in_either_orde
     observe(address, &[observed(FIRST, 60)]).await;
     attest(address, &["check"], FIRST).await;
     assert_eq!(evidenced_head(&pool).await, [THIRD]);
-}
-
-// @verifies REQ-0106: the backfill writes the newest evidenced observation from the history, can run again and replaces nothing newer.
-#[tokio::test(flavor = "multi_thread")]
-async fn the_backfill_reproduces_the_evidenced_head_and_runs_again() {
-    let postgres = postgres().await;
-    let pool = migrated_pool(&postgres).await;
-    let address = start_service(pool.clone()).await;
-    attest(address, &["check"], FIRST).await;
-    attest(address, &["check"], SECOND).await;
-    observe(
-        address,
-        &[
-            observed(FIRST, 50),
-            observed(SECOND, 40),
-            observed(THIRD, 30),
-        ],
-    )
-    .await;
-    sqlx::query("truncate repository_current_evidenced_heads")
-        .execute(&pool)
-        .await
-        .expect("clear the evidenced heads");
-
-    assert_eq!(
-        platform_facts::backfill_current_evidenced_heads(&pool)
-            .await
-            .expect("backfill"),
-        1
-    );
-    assert_eq!(evidenced_head(&pool).await, [SECOND]);
-
-    sqlx::query("update repository_current_evidenced_heads set observed_at = now()")
-        .execute(&pool)
-        .await
-        .expect("make the kept head newer than the history");
-    platform_facts::backfill_current_evidenced_heads(&pool)
-        .await
-        .expect("again");
-    let newer: bool = sqlx::query_scalar(
-        "select observed_at > now() - interval '1 minute' from repository_current_evidenced_heads",
-    )
-    .fetch_one(&pool)
-    .await
-    .expect("read");
-    assert!(newer);
 }

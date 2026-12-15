@@ -9,7 +9,7 @@ mod support {
 }
 
 use chrono::{DateTime, Duration, NaiveDate, TimeDelta, Utc};
-use ledger::{http, policy_requirements};
+use ledger::http;
 use serde_json::{Value, json};
 use sqlx::{PgPool, types::Json};
 use std::net::SocketAddr;
@@ -491,38 +491,6 @@ async fn a_stage_in_force_follows_from_the_kept_stages_and_the_date() {
         .await;
 }
 
-// @verifies REQ-0111: the backfill writes the kept requirements and changes nothing it should not.
-#[tokio::test]
-async fn the_backfill_writes_the_kept_requirements_and_can_run_again() {
-    let (mut world, _database) = World::start().await;
-    world.sync("acme", &repositories()).await;
-    world.register("1.0", classes(), assignments("2.0")).await;
-    world.binding("/v1/policy-bindings").await;
-    world.check("github.com/acme/gold").await;
-    let expected = world.kept().await;
-    assert_ne!(expected.len(), 0);
-
-    sqlx::query("delete from repository_policy_requirements")
-        .execute(&world.pool)
-        .await
-        .expect("forget the kept rows");
-    assert_eq!(world.kept().await.len(), 0);
-
-    let repositories = policy_requirements::backfill_policy_requirements(&world.pool)
-        .await
-        .expect("backfill");
-    assert_eq!(repositories, 4);
-    assert_eq!(world.kept().await, expected);
-    world
-        .assert_kept_equals_fresh("the backfill", expected.len())
-        .await;
-
-    policy_requirements::backfill_policy_requirements(&world.pool)
-        .await
-        .expect("backfill again");
-    assert_eq!(world.kept().await, expected);
-}
-
 // @verifies REQ-0112: the kept summary that applies before and after a stage date equals a fresh evaluation at that date.
 #[tokio::test]
 async fn the_kept_summary_that_applies_at_a_date_equals_a_fresh_evaluation_at_it() {
@@ -579,34 +547,6 @@ async fn the_kept_summary_that_applies_at_a_date_equals_a_fresh_evaluation_at_it
         .assert_summaries_equal_fresh("an unbinding", &[0, 60])
         .await;
     assert!(unbound.iter().all(Vec::is_empty));
-}
-
-// @verifies REQ-0112: the backfill writes the kept summaries and changes nothing it should not.
-#[tokio::test]
-async fn the_backfill_writes_the_kept_summaries_and_can_run_again() {
-    let (mut world, _database) = World::start().await;
-    world.sync("acme", &repositories()).await;
-    world.register("1.0", classes(), assignments("2.0")).await;
-    world.binding("/v1/policy-bindings").await;
-    world.check("github.com/acme/gold").await;
-    let dates = [0, 31];
-    let expected = world.assert_summaries_equal_fresh("before", &dates).await;
-    assert_ne!(expected[0].len(), 0);
-
-    sqlx::query("delete from repository_policy_summaries")
-        .execute(&world.pool)
-        .await
-        .expect("forget the kept summaries");
-    policy_requirements::backfill_policy_requirements(&world.pool)
-        .await
-        .expect("backfill");
-    policy_requirements::backfill_policy_requirements(&world.pool)
-        .await
-        .expect("backfill again");
-    let after = world
-        .assert_summaries_equal_fresh("the backfill", &dates)
-        .await;
-    assert_eq!(after, expected);
 }
 
 fn waiver(repository: &str, set: &str, reason: &str, expires: &str) -> Value {

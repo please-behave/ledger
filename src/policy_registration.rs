@@ -97,7 +97,7 @@ pub(crate) struct Policy {
 }
 
 #[derive(Deserialize, Serialize)]
-pub(crate) struct PolicyDocument {
+pub struct PolicyDocument {
     kind: String,
     format: u64,
     #[serde(flatten)]

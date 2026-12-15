@@ -8,6 +8,7 @@ mod support {
     pub mod open_repositories;
     pub mod platform_sync;
     pub mod postgres;
+    pub mod rebuilt_current_state;
     pub mod registered_rules;
 }
 
@@ -22,34 +23,9 @@ use support::migrated::migrated_pool;
 use support::open_repositories::open_repositories;
 use support::platform_sync::{access, inventory_entry, post_sync, sync_now, user};
 use support::postgres::postgres;
+use support::rebuilt_current_state::rebuild_current_state;
 use support::registered_rules::seed_v2_check;
 use tokio::net::TcpListener;
-
-// Tests that rewrite the history of facts rebuild the current state from it, as a backfill does.
-async fn rebuild_current_state(pool: &PgPool) {
-    sqlx::query(
-        "truncate repository_current_releases, repository_current_deployments, repository_current_heads, \
-         repository_current_evidenced_heads, repository_current_observation_gaps",
-    )
-    .execute(pool)
-    .await
-    .expect("clear the current state");
-    database::backfill_current_releases(pool)
-        .await
-        .expect("releases");
-    database::backfill_current_deployments(pool)
-        .await
-        .expect("deployments");
-    ledger::platform_facts::backfill_current_heads(pool)
-        .await
-        .expect("heads");
-    ledger::platform_facts::backfill_current_evidenced_heads(pool)
-        .await
-        .expect("evidenced heads");
-    ledger::platform_facts::backfill_current_observation_gaps(pool)
-        .await
-        .expect("observation gaps");
-}
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
@@ -598,7 +574,9 @@ async fn commit_evidence_selects_the_newest_check_for_the_exact_pair() {
     .execute(&pool)
     .await
     .expect("fix receipt times to exercise both ordering keys");
-    rebuild_current_state(&pool).await;
+    rebuild_current_state(&pool)
+        .await
+        .expect("rebuild the current state");
 
     ingest(address, envelope(repository, &["pre-push"], COMMIT, &[])).await;
     let other = ingest(
@@ -679,7 +657,9 @@ async fn release_reads_page_by_receipt_and_show_late_evidence() {
     .execute(&pool)
     .await
     .expect("fix receipt times to exercise both ordering keys");
-    rebuild_current_state(&pool).await;
+    rebuild_current_state(&pool)
+        .await
+        .expect("rebuild the current state");
 
     ingest(
         address,
@@ -1033,7 +1013,9 @@ async fn deployment_read_pages_current_events_and_resolves_references_at_read_ti
         .execute(&pool)
         .await
         .expect("tie receipt times");
-    rebuild_current_state(&pool).await;
+    rebuild_current_state(&pool)
+        .await
+        .expect("rebuild the current state");
 
     // A release of the same version from another repository cannot resolve this one.
     record_release(address, "github.com/o/other", "v1", COMMIT).await;
@@ -2563,7 +2545,9 @@ async fn repository_overview_selects_reports_and_uses_covering_heartbeats() {
         .execute(&pool)
         .await
         .unwrap();
-    rebuild_current_state(&pool).await;
+    rebuild_current_state(&pool)
+        .await
+        .expect("rebuild the current state");
 
     let response = overview(address).await;
     assert_eq!(

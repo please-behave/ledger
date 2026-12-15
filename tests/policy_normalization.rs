@@ -5,7 +5,7 @@ mod support {
     pub mod postgres;
 }
 
-use ledger::{database, http, policy_normalization};
+use ledger::http;
 use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, PgPool};
 use std::collections::BTreeMap;
@@ -311,46 +311,4 @@ async fn a_created_registration_writes_a_row_per_waiver() {
             )
         ]
     );
-}
-
-// @verifies REQ-0099: the backfill fills earlier registrations in batches and can run twice.
-#[tokio::test]
-async fn the_backfill_normalizes_stored_registrations_and_is_idempotent() {
-    let postgres = postgres().await;
-    let pool = migrated_pool(&postgres).await;
-    let versions: Vec<String> = (0..205).map(|minor| format!("1.{minor}")).collect();
-    for version in &versions {
-        sqlx::query(
-            "insert into policy_registrations
-             (source, path, ref, version, commit_sha, document, digest, sender)
-             values ($1, '.', $2, $3, $4, $5, 'digest', $1)",
-        )
-        .bind(SOURCE)
-        .bind(REF)
-        .bind(version)
-        .bind(COMMIT)
-        .bind(sqlx::types::Json(document(version)))
-        .execute(&pool)
-        .await
-        .expect("a registration of the previous release");
-    }
-    assert_eq!(row_count(&pool).await, 0);
-
-    let first = policy_normalization::backfill(&pool)
-        .await
-        .expect("backfill");
-    let rows = row_count(&pool).await;
-    let second = policy_normalization::backfill(&pool)
-        .await
-        .expect("a second backfill");
-
-    assert_eq!((first, second), (205, 0));
-    assert_eq!(row_count(&pool).await, rows);
-    for version in [&versions[0], &versions[100], &versions[204]] {
-        assert_eq!(
-            stored_rows(&pool, version).await,
-            expected_rows(&document(version))
-        );
-    }
-    database::migrate(&pool).await.expect("migrate again");
 }

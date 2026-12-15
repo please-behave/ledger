@@ -12,3 +12,4 @@ rationale: >-
   the expand step of the schema change needs no downtime.
 decisions:
   - DEC-0008
+obsolete: true

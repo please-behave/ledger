@@ -1,17 +1,21 @@
 mod support {
     pub mod http_get_as;
     pub mod http_response;
+    pub mod kept_requirements;
     pub mod migrated;
+    pub mod normalized_policies;
     pub mod postgres;
 }
 
 use chrono::{TimeDelta, Utc};
-use ledger::{http, policy_normalization, policy_requirements};
+use ledger::http;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::net::SocketAddr;
 use support::http_get_as::get_as;
+use support::kept_requirements::keep_policy_requirements;
 use support::migrated::migrated_pool;
+use support::normalized_policies::normalize_policy_registrations;
 use support::postgres::postgres;
 use tokio::net::TcpListener;
 
@@ -165,7 +169,7 @@ impl World {
         .execute(&self.pool)
         .await
         .expect("register the policy");
-        policy_normalization::backfill(&self.pool)
+        normalize_policy_registrations(&self.pool)
             .await
             .expect("normalize");
     }
@@ -223,7 +227,7 @@ impl World {
     /// One policy field of every entry of the overview, after the kept requirements and the
     /// timeline are recomputed from the seeded state.
     async fn policy_fields(&self, field: &str, viewer: &'static str) -> Vec<(String, Value)> {
-        policy_requirements::backfill_policy_requirements(&self.pool)
+        keep_policy_requirements(&self.pool)
             .await
             .expect("keep the requirements");
         let body = self
@@ -730,7 +734,7 @@ const SUMMARY: &str = "/v1/policy-bindings/summary?platform=github&host=github.c
 
 impl World {
     async fn keep(&self) {
-        policy_requirements::backfill_policy_requirements(&self.pool)
+        keep_policy_requirements(&self.pool)
             .await
             .expect("keep the requirements");
     }

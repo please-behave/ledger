@@ -1,5 +1,11 @@
 mod dataset;
+#[path = "../../tests/support/kept_requirements.rs"]
+mod kept_requirements;
+#[path = "../../tests/support/normalized_policies.rs"]
+mod normalized_policies;
 mod reads;
+#[path = "../../tests/support/rebuilt_current_state.rs"]
+mod rebuilt_current_state;
 mod writes;
 
 use anyhow::{Context, Result};
@@ -27,7 +33,7 @@ struct Args {
     database_url: String,
     /// Benchmark an already seeded schema of an earlier run instead of creating and seeding one.
     /// The volumes and the seed must be those of the run that seeded it. The migrations and the
-    /// backfills of the current state still run.
+    /// rebuild of the current state still run.
     #[arg(long, value_parser = benchmark_schema)]
     schema: Option<String>,
     #[arg(long, default_value_t = 1)]
@@ -165,15 +171,9 @@ async fn main() -> Result<()> {
     } else {
         refresh_read_times(&pool).await?;
     }
-    let normalized = ledger::policy_normalization::backfill(&pool).await?;
-    ledger::database::backfill_current_attestations(&pool).await?;
-    ledger::database::backfill_current_releases(&pool).await?;
-    ledger::database::backfill_current_deployments(&pool).await?;
-    ledger::database::backfill_current_rule_set_completeness(&pool).await?;
-    ledger::platform_facts::backfill_current_heads(&pool).await?;
-    ledger::platform_facts::backfill_current_evidenced_heads(&pool).await?;
-    ledger::platform_facts::backfill_current_observation_gaps(&pool).await?;
-    ledger::policy_requirements::backfill_policy_requirements(&pool).await?;
+    let normalized = normalized_policies::normalize_policy_registrations(&pool).await?;
+    rebuilt_current_state::rebuild_current_state(&pool).await?;
+    kept_requirements::keep_policy_requirements(&pool).await?;
     analyze(&pool).await?;
     println!(
         "Seed {}: {} repositories of {} owners, {} attestations with {} results, \

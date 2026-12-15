@@ -14,3 +14,4 @@ rationale: >-
   safe.
 decisions:
   - DEC-0008
+obsolete: true

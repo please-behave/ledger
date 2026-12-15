@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use ledger::{config, database, http, platform_facts, policy_normalization, policy_requirements};
+use ledger::{config, database, http};
 use tokio::net::TcpListener;
 
 #[derive(Parser)]
@@ -12,7 +12,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Apply the embedded database migrations, normalize stored policy registrations, backfill the current state and exit
+    /// Apply the embedded database migrations and exit
     Migrate,
 }
 
@@ -47,42 +47,6 @@ async fn migrate() -> Result<()> {
         );
     }
     tracing::info!("the migrations are applied");
-    let normalized = policy_normalization::backfill(&pool).await?;
-    if normalized > 0 {
-        tracing::info!(normalized, "the stored policy registrations are normalized");
-    }
-    let repositories = database::backfill_current_attestations(&pool).await?;
-    if repositories > 0 {
-        tracing::info!(repositories, "the current attestations are backfilled");
-    }
-    let repositories = database::backfill_current_releases(&pool).await?;
-    if repositories > 0 {
-        tracing::info!(repositories, "the current releases are backfilled");
-    }
-    let repositories = database::backfill_current_deployments(&pool).await?;
-    if repositories > 0 {
-        tracing::info!(repositories, "the current deployments are backfilled");
-    }
-    let heads = platform_facts::backfill_current_heads(&pool).await?;
-    if heads > 0 {
-        tracing::info!(heads, "the current heads are backfilled");
-    }
-    let repositories = platform_facts::backfill_current_evidenced_heads(&pool).await?;
-    if repositories > 0 {
-        tracing::info!(repositories, "the current evidenced heads are backfilled");
-    }
-    let repositories = platform_facts::backfill_current_observation_gaps(&pool).await?;
-    if repositories > 0 {
-        tracing::info!(repositories, "the observation gaps are backfilled");
-    }
-    let repositories = database::backfill_current_rule_set_completeness(&pool).await?;
-    if repositories > 0 {
-        tracing::info!(repositories, "the rule set completeness is backfilled");
-    }
-    let repositories = policy_requirements::backfill_policy_requirements(&pool).await?;
-    if repositories > 0 {
-        tracing::info!(repositories, "the policy requirements are backfilled");
-    }
     Ok(())
 }
 

@@ -15,10 +15,7 @@ description: >-
   `waived` and `met` that a required Rule Set has. A repository has no row for a date
   before any Rule Set is in force for it. The row that applies at a date is
   the newest row whose date is not later, served by an index on repository and
-  date, and it must equal a fresh evaluation at that date after each trigger
-  and after the backfill. The `migrate` subcommand must write the timeline
-  with the kept requirements, in the same batches, and starting an instance
-  must not write it.
+  date, and it must equal a fresh evaluation at that date after each trigger.
 rationale: >-
   A stage taking force needs neither a recomputation nor a scheduler, and the
   policy summary of every visible repository is read with one lookup each at

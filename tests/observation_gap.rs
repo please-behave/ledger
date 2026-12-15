@@ -10,7 +10,7 @@ mod support {
 }
 
 use chrono::{DateTime, Duration, Utc};
-use ledger::{http, platform_facts};
+use ledger::http;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::net::SocketAddr;
@@ -207,42 +207,6 @@ async fn the_gap_survives_observations_that_arrive_out_of_order() {
 
     attest(address, &["check"], FIRST).await;
     assert_gap(address, &pool, THIRD, Some(observation_time(30)), 1).await;
-}
-
-// @verifies REQ-0106: the backfill of the gap reproduces what ingest kept, can run again and finds the gap of a repository whose facts predate it.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_backfilled_database_answers_as_one_kept_at_ingest() {
-    let postgres = postgres().await;
-    let pool = migrated_pool(&postgres).await;
-    let address = start_service(pool.clone()).await;
-    attest(address, &["check"], FIRST).await;
-    observe(
-        address,
-        &[
-            observed(FIRST, 50),
-            observed(SECOND, 40),
-            observed(THIRD, 30),
-        ],
-    )
-    .await;
-    assert_gap(address, &pool, THIRD, Some(observation_time(40)), 2).await;
-
-    sqlx::query("truncate repository_current_evidenced_heads, repository_current_observation_gaps")
-        .execute(&pool)
-        .await
-        .expect("clear the kept state");
-    platform_facts::backfill_current_evidenced_heads(&pool)
-        .await
-        .expect("evidenced heads");
-    for _ in 0..2 {
-        assert_eq!(
-            platform_facts::backfill_current_observation_gaps(&pool)
-                .await
-                .expect("gaps"),
-            1
-        );
-        assert_gap(address, &pool, THIRD, Some(observation_time(40)), 2).await;
-    }
 }
 
 // @verifies REQ-0106: the lock per repository makes an attestation and an observation that commit at the same time see each other, so that the evidenced head and the gap are as when one came after the other.

@@ -1,5 +1,4 @@
-use anyhow::{Context, Result};
-use sqlx::{PgConnection, PgPool, postgres::PgArguments, query::Query};
+use sqlx::{PgConnection, postgres::PgArguments, query::Query};
 
 // The kept requirements of a repository are the rows of the scope of `policy_scope.sql` that the
 // evaluation of `policy_evaluation.sql` starts from: per required Rule Set every stage of every
@@ -10,10 +9,8 @@ use sqlx::{PgConnection, PgPool, postgres::PgArguments, query::Query};
 // The summary timeline of `policy_timeline.sql` is replaced by further statements from the stages
 // just written, with the outcome of `policy_outcome.sql`.
 
-const BATCH: i64 = 200;
-
 /// The repositories whose kept requirements a change recomputes.
-pub(crate) enum Selection<'a> {
+pub enum Selection<'a> {
     Repository(&'a str),
     Owner {
         platform: &'a str,
@@ -205,15 +202,11 @@ const BOUND_TO: [&str; 5] = statements!(
          select platform, host, owner from policy_binding_events
          where (source, path, ref) = ($1, $2, $3))"
 );
-const BATCH_OF_REPOSITORIES: [&str; 5] = statements!(
-    "(platform, host, owner, name) > ($1, $2, $3, $4)
-     and (platform, host, owner, name) <= ($5, $6, $7, $8)"
-);
 
 /// Recomputes the kept requirements of the selected repositories from the current state. It runs
 /// in the transaction of the change, takes the lock of each repository in order, and sees what
 /// another transaction that holds it committed before.
-pub(crate) async fn keep(
+pub async fn keep(
     connection: &mut PgConnection,
     selection: &Selection<'_>,
 ) -> Result<(), sqlx::Error> {
@@ -230,48 +223,4 @@ pub(crate) async fn keep(
             .await?;
     }
     Ok(())
-}
-
-type Key = (String, String, String, String);
-
-/// Recomputes the kept requirements of every repository in the inventory, in batches of
-/// repositories of one transaction each. Running it again, or while facts arrive, changes
-/// nothing it should not, because each batch holds the lock of its repositories while it
-/// replaces their rows. Returns the number of repositories it went through.
-pub async fn backfill_policy_requirements(pool: &PgPool) -> Result<usize> {
-    let mut after: Key = Default::default();
-    let mut repositories = 0;
-    loop {
-        let batch: Vec<Key> = sqlx::query_as(
-            "select platform, host, owner, name from repository_inventory
-             where (platform, host, owner, name) > ($1, $2, $3, $4)
-             order by platform, host, owner, name limit $5",
-        )
-        .bind(&after.0)
-        .bind(&after.1)
-        .bind(&after.2)
-        .bind(&after.3)
-        .bind(BATCH)
-        .fetch_all(pool)
-        .await
-        .context("cannot read the repositories to backfill")?;
-        let Some(last) = batch.last() else {
-            return Ok(repositories);
-        };
-        let mut transaction = pool.begin().await?;
-        let bounds = [
-            &after.0, &after.1, &after.2, &after.3, &last.0, &last.1, &last.2, &last.3,
-        ];
-        for &statement in &BATCH_OF_REPOSITORIES {
-            bounds
-                .into_iter()
-                .fold(sqlx::query(statement), sqlx::query::Query::bind)
-                .execute(&mut *transaction)
-                .await
-                .context("cannot backfill the policy requirements")?;
-        }
-        transaction.commit().await?;
-        repositories += batch.len();
-        after = last.clone();
-    }
 }
