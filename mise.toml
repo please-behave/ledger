@@ -40,3 +40,7 @@ run = [
 [tasks.setup]
 description = "Fetch locked Cargo dependencies for CI and offline Git hooks"
 run = "cargo fetch --locked"
+
+[tasks.read-benchmark]
+description = "Run the read benchmark against a PostgreSQL container it starts and removes"
+run = "python3 tools/read-benchmark/run.py"

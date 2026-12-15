@@ -61,6 +61,13 @@ struct Args {
     /// Cancels a read that runs longer and reports it as over budget instead of timing it.
     #[arg(long)]
     timeout_seconds: Option<NonZeroU32>,
+    /// Measures only the reads of this route path, such as `/v1/policy-bindings/summary`, and no
+    /// writes. Repeat it for several routes.
+    #[arg(long = "read", value_name = "PATH")]
+    reads: Vec<String>,
+    /// Seeds the schema and exits without measuring.
+    #[arg(long)]
+    setup_only: bool,
 }
 
 const OVERVIEW_BUDGET: Duration = Duration::from_millis(500);
@@ -192,6 +199,9 @@ async fn main() -> Result<()> {
         scale.access_per_repository,
         data.policies.len(),
     );
+    if args.setup_only {
+        return Ok(());
+    }
 
     if let Some(seconds) = args.timeout_seconds {
         sqlx::query(AssertSqlSafe(format!(
@@ -215,9 +225,13 @@ async fn main() -> Result<()> {
         .policies
         .first()
         .context("the fixture has no policies")?;
-    let cases = reads::cases(&router, sample, policy).await?;
+    let cases = select_reads(reads::cases(&router, sample, policy).await?, &args.reads)?;
     let mut over_budget = measure(&router, cases, &args).await?;
-    let writes = write_operations(&router, &data, policy, &args).await?;
+    let writes = if args.reads.is_empty() {
+        write_operations(&router, &data, policy, &args).await?
+    } else {
+        Vec::new()
+    };
 
     // Enable PostgreSQL's EXPLAIN (ANALYZE, BUFFERS) instrumentation only for replay.
     sqlx::raw_sql(
@@ -255,6 +269,28 @@ async fn main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The reads whose route path is one of the named paths, or all reads when none is named.
+fn select_reads(cases: Vec<String>, paths: &[String]) -> Result<Vec<String>> {
+    let path = |uri: &str| uri.split_once('?').map_or(uri, |(path, _)| path).to_owned();
+    let routes: Vec<String> = cases.iter().map(|uri| path(uri)).collect();
+    if let Some(unknown) = paths.iter().find(|name| !routes.contains(name)) {
+        let mut known = routes.clone();
+        known.sort_unstable();
+        known.dedup();
+        anyhow::bail!(
+            "no read has the route {unknown}; the reads are {}",
+            known.join(", ")
+        );
+    }
+    if paths.is_empty() {
+        return Ok(cases);
+    }
+    Ok(cases
+        .into_iter()
+        .filter(|uri| paths.contains(&path(uri)))
+        .collect())
 }
 
 /// Times each request of the writes after one warm-up, as the reads are, and returns the median of

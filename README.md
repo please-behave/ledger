@@ -54,15 +54,14 @@ decisions [DEC-0008](why/decisions/DEC-0008.yaml) and
 times depend on the machine. The report is a snapshot: write it outside the
 repository, for example with `| tee` to a path outside it, and never commit it.
 
-Use a disposable PostgreSQL 17 or later database that runs locally in a
-container with its default settings, with about 10 GB of free disk space per schema at the scale profile,
-using a role that can create schemas and load the PostgreSQL `auto_explain`
-module. Run a release build from the repository root:
+Run it from the repository root with the task, which needs Docker and `zstd`.
+It builds a release, starts a PostgreSQL 17 container with its default
+settings, runs the benchmark against it and removes the container with its
+volume when the run ends, also when it fails or is interrupted. At the scale
+profile the volume needs about 13 GB of free disk space.
 
 ```sh
-cargo run --locked --release --example read-benchmark -- \
-  --database-url 'postgres://postgres:password@localhost:5432/ledger_benchmark' \
-  --seed 1 --repositories 1000 --attestations 20000 --repeats 20
+mise run read-benchmark -- --seed 1 --repositories 1000 --attestations 20000 --repeats 20
 ```
 
 These are the default seed, volumes and repeat count, a small run for checking
@@ -70,22 +69,44 @@ the tool. The scale profile of REQ-0063 takes these flags, with seven days of at
 `--access-per-repository 300` for the variant with 3,000,000 access rows.
 
 ```sh
-cargo run --locked --release --example read-benchmark -- \
-  --database-url 'postgres://postgres:password@localhost:5432/ledger_benchmark' \
+mise run read-benchmark -- \
   --repositories 10000 --attestations 350000 --results 20 --owners 20 \
   --viewers 200 --access-per-repository 30
+```
+
+Seeding the scale profile takes 10 to 20 minutes. When
+`LEDGER_BENCHMARK_CACHE` names a directory outside the repository, the task
+archives the seeded data directory there with `zstd` before the first
+measurement, under a name made of the profile flags given, the PostgreSQL
+major version and the last commit that changed the dataset generator
+(`dataset.rs` and `seed.sql`). A later run with the same name restores the
+archive instead of seeding. Nothing is cached while the generator has
+uncommitted changes. Each run applies the migrations with `ledger migrate` and
+runs `VACUUM ANALYZE` before it measures. With `--read` and a route path, such
+as `--read /v1/policy-bindings/summary`, a run measures only the reads of that
+route and no writes; repeat the flag for several routes.
+
+To benchmark a PostgreSQL 17 or later database of your own, use a role that
+can create schemas and load the PostgreSQL `auto_explain` module, and run the
+tool directly with the same flags and its URL:
+
+```sh
+cargo run --locked --release --example read-benchmark -- \
+  --database-url 'postgres://postgres:password@localhost:5432/ledger_benchmark' \
+  --seed 1 --repositories 1000 --attestations 20000 --repeats 20
 ```
 
 Further flags set the bound policies (`--bindings`), assignments
 (`--assignments`) and classes (`--classes`) per owner. With
 `--timeout-seconds` a read that runs longer is cancelled and reported as
 `over` instead of being timed, which keeps a run at the profile finite; use it
-at the profile, for example with 30. The tool applies the
+at the profile, for example with 30. Run directly, the tool applies the
 ledger migrations in a new schema and keeps that schema for inspection. The
 same seed and volume settings produce the same records and timestamps. With
 `--schema` and the name that an earlier run printed, the tool benchmarks that
 schema again, with the same seed and volume settings, after it applies the
-migrations and the backfills of the current state, and skips the seeding. The
+migrations and the backfills of the current state, and skips the seeding.
+With `--setup-only` it seeds the schema and exits without measuring. The
 fixture includes passing and failing checks, uncovered heads, repositories
 without attestations, releases, three deployment targets, Rule Set
 registrations and bindings, repository properties with history, and ten

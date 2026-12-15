@@ -20,3 +20,6 @@ ignore = [
 ".github/scripts/*.py" = ["BLE001"]
 # The same holds for the local test rule's entry point.
 ".please/rules/checks/python-tests/run.py" = ["BLE001"]
+# The benchmark task runs docker, git, cargo and zstd from the PATH with fixed argument lists and no shell,
+# and gives its disposable loopback-only container a synthetic password.
+"tools/read-benchmark/run.py" = ["S105", "S603", "S607"]
