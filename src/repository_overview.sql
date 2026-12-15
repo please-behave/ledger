@@ -1,69 +1,86 @@
 repositories as (
-    select repository, platform, host, owner, name, archived
+    -- The position orders the result. It is assigned to the narrow rows, so that the planner has no
+    -- reason to keep the order of the identities through the joins, which costs more than hashing.
+    select repository, platform, host, owner, name, archived,
+           row_number() over (order by repository, platform) as position
     from repository_inventory
     where (not archived or $1) and repository in (select repository from visible)
-    -- Sorting the narrow rows here lets the joins and the final sort below handle ordered input.
-    order by repository, platform
 ), overview as (
-    select r.repository, r.platform, r.archived, heartbeat.completed_at,
-           to_jsonb(latest_check) as latest_check,
-           case when head.commit is not null then
-               to_jsonb(head) || jsonb_build_object('direct_evidence', coalesce(gap.observed_heads_since_evidence, 0) = 0)
-           end as head,
-           case when policy.outcome is not null then
-               jsonb_build_object('outcome', policy.outcome, 'reasons', policy.reasons)
-           end as policy,
+    select r.position, r.repository, r.platform, r.archived, heartbeat.completed_at,
+           latest_check.id as check_id, latest_check.commit as check_commit,
+           latest_check.overall as check_overall, latest_check.received_at as check_received_at,
+           head.branch as head_branch, head.commit as head_commit,
+           head.committed_at as head_committed_at, head.observed_at as head_observed_at,
+           policy.outcome as policy_outcome, policy.reasons as policy_reasons,
            gap.first_uncovered_at, coalesce(gap.observed_heads_since_evidence, 0) as observed_heads_since_evidence,
-           to_jsonb(release) as latest_release, to_jsonb(deployment) as latest_deployment,
+           release.version as release_version, release.commit as release_commit,
+           release.received_at as release_received_at,
+           deployment.owner as deployment_owner, deployment.name as deployment_name,
+           deployment.received_at as deployment_received_at,
            coalesce(monitoring.mode, 'full') as monitoring, monitoring.note as monitoring_note,
            monitoring.set_by as monitoring_set_by, monitoring.set_by_name as monitoring_set_by_name,
            monitoring.set_at as monitoring_set_at,
-           exists (
-               select 1
-               from repository_access as access
-               join repository_access_users as person using (platform, host, owner, name)
-               where (access.platform, access.host, access.owner, access.name) = (r.platform, r.host, r.owner, r.name)
-                 and person.user_id = $2
-                 and person.administrator
-                 and access.read_at >= now() - make_interval(secs => $3)
-           ) as viewer_administers,
-           exists (
-               select 1
-               from owner_administrators as administrators
-               join owner_administrator_users as person using (platform, host, owner)
-               where (administrators.platform, administrators.host, administrators.owner) = (r.platform, r.host, r.owner)
-                 and administrators.coverage = 'known'
-                 and person.user_id = $2
-                 and administrators.read_at >= now() - make_interval(secs => $3)
-           ) as viewer_administers_owner
+           administered.name is not null as viewer_administers,
+           administered_owner.owner is not null as viewer_administers_owner
     from repositories r
     left join repository_monitoring monitoring on monitoring.repository = r.repository
+    left join (
+        select person.platform, person.host, person.owner, person.name
+        from repository_access as access
+        join repository_access_users as person using (platform, host, owner, name)
+        where person.user_id = $2
+          and person.administrator
+          and access.read_at >= now() - make_interval(secs => $3)
+    ) administered
+        on (administered.platform, administered.host, administered.owner, administered.name) = (r.platform, r.host, r.owner, r.name)
+    left join (
+        select administrators.platform, administrators.host, administrators.owner
+        from owner_administrators as administrators
+        join owner_administrator_users as person using (platform, host, owner)
+        where administrators.coverage = 'known'
+          and person.user_id = $2
+          and administrators.read_at >= now() - make_interval(secs => $3)
+    ) administered_owner
+        on (administered_owner.platform, administered_owner.host, administered_owner.owner) = (r.platform, r.host, r.owner)
     left join lateral (
         select max(completed_at) as completed_at
         from collector_heartbeats
         where platform = r.platform and host = r.host
           and scope in (r.owner || '/*', r.owner || '/' || r.name)
     ) heartbeat on true
-    left join lateral (
-        select attestation_id as id, commit_sha as commit, overall, received_at
-        from repository_current_attestations
-        where repository = r.repository and execution_points @> array['check']
-        order by received_at desc, attestation_id desc
-        limit 1
-    ) latest_check on true
+    -- The newest row of a repository is the one without a newer one, here and for the policy and
+    -- the deployment: an anti join can hash a kept table once, where a lateral subquery with a
+    -- limit probes it for every repository.
+    left join (
+        select newest.repository, newest.attestation_id::text as id, newest.commit_sha as commit,
+               newest.overall, newest.received_at
+        from repository_current_attestations newest
+        where newest.execution_points @> array['check']
+          and not exists (
+              select 1
+              from repository_current_attestations newer
+              where newer.repository = newest.repository
+                and newer.execution_points @> array['check']
+                and (newer.received_at, newer.attestation_id) > (newest.received_at, newest.attestation_id)
+          )
+    ) latest_check on latest_check.repository = r.repository
     left join lateral (
         select branch, commit_sha as commit, committed_at, observed_at
         from repository_current_heads
         where (platform, host, owner, name) = (r.platform, r.host, r.owner, r.name)
     ) head on true
-    left join lateral (
-        select outcome, reasons
-        from repository_policy_summaries
-        where repository = r.repository
-          and applies_from <= (statement_timestamp() at time zone 'utc')::date
-        order by applies_from desc
-        limit 1
-    ) policy on true
+    left join (
+        select newest.repository, newest.outcome, newest.reasons
+        from repository_policy_summaries newest
+        where newest.applies_from <= (statement_timestamp() at time zone 'utc')::date
+          and not exists (
+              select 1
+              from repository_policy_summaries newer
+              where newer.repository = newest.repository
+                and newer.applies_from > newest.applies_from
+                and newer.applies_from <= (statement_timestamp() at time zone 'utc')::date
+          )
+    ) policy on policy.repository = r.repository
     left join repository_current_observation_gaps gap
         on (gap.platform, gap.host, gap.owner, gap.name) = (r.platform, r.host, r.owner, r.name)
     left join lateral (
@@ -71,17 +88,19 @@ repositories as (
         from repository_current_releases
         where repository = r.repository
     ) release on true
-    left join lateral (
-        select sender as owner, target_name as name, received_at
-        from repository_current_deployments
-        where repository = r.repository
-        order by received_at desc, deployment_event_id desc
-        limit 1
-    ) deployment on true
+    left join (
+        select newest.repository, newest.sender as owner, newest.target_name as name, newest.received_at
+        from repository_current_deployments newest
+        where not exists (
+            select 1
+            from repository_current_deployments newer
+            where newer.repository = newest.repository
+              and (newer.received_at, newer.deployment_event_id) > (newest.received_at, newest.deployment_event_id)
+        )
+    ) deployment on deployment.repository = r.repository
 )
-select clock.now,
-       min(overview.completed_at) filter (where not overview.archived) over () as oldest_sync,
-       to_jsonb(overview) as facts
-from (select statement_timestamp() as now) clock
-left join overview on true
-order by overview.repository, overview.platform
+-- The columns stay plain: building one JSON document per repository and carrying it through the
+-- sort costs more than all lookups together.
+select statement_timestamp() as now, overview.*
+from overview
+order by overview.position

@@ -42,7 +42,7 @@ struct RepositoryEntry {
     administration: ViewerAdministration,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(FromRow, Serialize)]
 struct CurrentSetting {
     monitoring: String,
     monitoring_note: Option<String>,
@@ -51,7 +51,7 @@ struct CurrentSetting {
     monitoring_set_at: Option<DateTime<Utc>>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(FromRow, Serialize)]
 struct ViewerAdministration {
     viewer_administers: bool,
     viewer_administers_owner: bool,
@@ -79,7 +79,7 @@ impl RepositoryState {
     }
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Serialize)]
 struct CheckVerdict {
     id: String,
     commit: String,
@@ -87,7 +87,7 @@ struct CheckVerdict {
     received_at: DateTime<Utc>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Serialize)]
 struct ObservedHead {
     branch: String,
     commit: String,
@@ -96,7 +96,7 @@ struct ObservedHead {
     direct_evidence: bool,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Serialize)]
 struct PolicySummary {
     outcome: String,
     reasons: Vec<PolicyReason>,
@@ -119,45 +119,86 @@ struct RuleSetKey {
     id: String,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Serialize)]
 struct Release {
     version: String,
     commit: String,
     received_at: DateTime<Utc>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Serialize)]
 struct Deployment {
     owner: String,
     name: String,
     received_at: DateTime<Utc>,
 }
 
-#[derive(Deserialize)]
+#[derive(FromRow)]
 struct RepositoryFacts {
+    now: DateTime<Utc>,
     repository: String,
     platform: Option<String>,
     archived: bool,
     completed_at: Option<DateTime<Utc>>,
-    latest_check: Option<CheckVerdict>,
-    head: Option<ObservedHead>,
-    policy: Option<PolicySummary>,
+    check_id: Option<String>,
+    check_commit: Option<String>,
+    check_overall: Option<String>,
+    check_received_at: Option<DateTime<Utc>>,
+    head_branch: Option<String>,
+    head_commit: Option<String>,
+    head_committed_at: Option<DateTime<Utc>>,
+    head_observed_at: Option<DateTime<Utc>>,
+    policy_outcome: Option<String>,
+    policy_reasons: Option<Json<Vec<PolicyReason>>>,
     first_uncovered_at: Option<DateTime<Utc>>,
     observed_heads_since_evidence: i64,
-    latest_release: Option<Release>,
-    latest_deployment: Option<Deployment>,
-    #[serde(flatten)]
+    release_version: Option<String>,
+    release_commit: Option<String>,
+    release_received_at: Option<DateTime<Utc>>,
+    deployment_owner: Option<String>,
+    deployment_name: Option<String>,
+    deployment_received_at: Option<DateTime<Utc>>,
+    #[sqlx(flatten)]
     monitoring: CurrentSetting,
-    #[serde(flatten)]
+    #[sqlx(flatten)]
     administration: ViewerAdministration,
 }
 
 impl RepositoryFacts {
-    fn entry(self, now: DateTime<Utc>, config: &OverviewConfig) -> RepositoryEntry {
-        let last_evidence_at = self.latest_check.as_ref().map(|check| check.received_at);
+    fn entry(self, config: &OverviewConfig) -> RepositoryEntry {
+        let latest_check = self
+            .check_id
+            .zip(self.check_commit)
+            .zip(self.check_overall.zip(self.check_received_at))
+            .map(|((id, commit), (overall, received_at))| CheckVerdict {
+                id,
+                commit,
+                overall,
+                received_at,
+            });
+        let head = self
+            .head_branch
+            .zip(self.head_commit)
+            .zip(self.head_committed_at.zip(self.head_observed_at))
+            .map(
+                |((branch, commit), (committed_at, observed_at))| ObservedHead {
+                    branch,
+                    commit,
+                    committed_at,
+                    observed_at,
+                    direct_evidence: self.observed_heads_since_evidence == 0,
+                },
+            );
+        let last_evidence_at = latest_check.as_ref().map(|check| check.received_at);
         let pending_since = last_evidence_at.and(self.first_uncovered_at);
-        let pending_age_seconds = pending_since.map(|time| (now - time).num_seconds().max(0));
-        let (state, overdue_step) = self.status(now, config, pending_age_seconds);
+        let pending_age_seconds = pending_since.map(|time| (self.now - time).num_seconds().max(0));
+        let (state, overdue_step) = status(
+            stale(self.completed_at, self.now, config),
+            latest_check.as_ref(),
+            head.as_ref(),
+            pending_age_seconds,
+            config,
+        );
         RepositoryEntry {
             repository: self.repository,
             managed: self.platform.is_some(),
@@ -166,55 +207,68 @@ impl RepositoryFacts {
             state,
             status_token: state.token(),
             heartbeat_completed_at: self.completed_at,
-            latest_check: self.latest_check,
-            head: self.head,
-            policy: self.policy,
+            latest_check,
+            head,
+            policy: self
+                .policy_outcome
+                .zip(self.policy_reasons)
+                .map(|(outcome, Json(reasons))| PolicySummary { outcome, reasons }),
             pending_since,
             pending_age_seconds,
             overdue_step,
             overdue_steps: overdue_step.map(|_| config.overdue_step_seconds.len()),
             observed_heads_since_evidence: self.observed_heads_since_evidence,
             last_evidence_at,
-            latest_release: self.latest_release,
-            latest_deployment: self.latest_deployment,
+            latest_release: self
+                .release_version
+                .zip(self.release_commit)
+                .zip(self.release_received_at)
+                .map(|((version, commit), received_at)| Release {
+                    version,
+                    commit,
+                    received_at,
+                }),
+            latest_deployment: self
+                .deployment_owner
+                .zip(self.deployment_name)
+                .zip(self.deployment_received_at)
+                .map(|((owner, name), received_at)| Deployment {
+                    owner,
+                    name,
+                    received_at,
+                }),
             monitoring: self.monitoring,
             administration: self.administration,
         }
     }
+}
 
-    fn status(
-        &self,
-        now: DateTime<Utc>,
-        config: &OverviewConfig,
-        pending_age_seconds: Option<i64>,
-    ) -> (RepositoryState, Option<usize>) {
-        match (&self.latest_check, &self.head, pending_age_seconds) {
-            _ if stale(self.completed_at, now, config) => (RepositoryState::Unknown, None),
-            (None, _, _) => (RepositoryState::NeverIntegrated, None),
-            (_, None, _) => (RepositoryState::Unknown, None),
-            (_, Some(head), _) if head.direct_evidence => (RepositoryState::Current, None),
-            (_, _, Some(age)) if age >= config.grace_seconds => {
-                let overdue_seconds = age - config.grace_seconds;
-                let step = config
-                    .overdue_step_seconds
-                    .partition_point(|step| *step <= overdue_seconds);
-                (RepositoryState::Overdue, Some(step))
-            }
-            (_, _, Some(_)) => (RepositoryState::Pending, None),
-            _ => (RepositoryState::Unknown, None),
+fn status(
+    stale: bool,
+    latest_check: Option<&CheckVerdict>,
+    head: Option<&ObservedHead>,
+    pending_age_seconds: Option<i64>,
+    config: &OverviewConfig,
+) -> (RepositoryState, Option<usize>) {
+    match (latest_check, head, pending_age_seconds) {
+        _ if stale => (RepositoryState::Unknown, None),
+        (None, _, _) => (RepositoryState::NeverIntegrated, None),
+        (_, None, _) => (RepositoryState::Unknown, None),
+        (_, Some(head), _) if head.direct_evidence => (RepositoryState::Current, None),
+        (_, _, Some(age)) if age >= config.grace_seconds => {
+            let overdue_seconds = age - config.grace_seconds;
+            let step = config
+                .overdue_step_seconds
+                .partition_point(|step| *step <= overdue_seconds);
+            (RepositoryState::Overdue, Some(step))
         }
+        (_, _, Some(_)) => (RepositoryState::Pending, None),
+        _ => (RepositoryState::Unknown, None),
     }
 }
 
 fn stale(completed_at: Option<DateTime<Utc>>, now: DateTime<Utc>, config: &OverviewConfig) -> bool {
     completed_at.is_none_or(|time| now - time > config.heartbeat_staleness)
-}
-
-#[derive(FromRow)]
-struct OverviewRow {
-    now: DateTime<Utc>,
-    oldest_sync: Option<DateTime<Utc>>,
-    facts: Option<Json<RepositoryFacts>>,
 }
 
 /// The repositories in the scope of one policy assignment, and of those only the ones with an
@@ -234,7 +288,7 @@ pub(crate) async fn read(
     visible: Visibility,
     filter: Option<&AssignmentFilter>,
 ) -> Result<RepositoryOverview, sqlx::Error> {
-    let rows: Vec<OverviewRow> = match filter {
+    let rows: Vec<RepositoryFacts> = match filter {
         None => {
             sqlx::query_as(concat!(
                 "with visible as (",
@@ -282,16 +336,19 @@ pub(crate) async fn read(
             .await?
         }
     };
-    // The statement returns its metadata even when there are no repositories.
-    let snapshot = rows.first().ok_or(sqlx::Error::RowNotFound)?;
+    let oldest_sync = rows
+        .iter()
+        .filter(|facts| !facts.archived)
+        .filter_map(|facts| facts.completed_at)
+        .min();
     Ok(RepositoryOverview {
         heartbeat: Heartbeat {
-            completed_at: snapshot.oldest_sync,
-            stale: stale(snapshot.oldest_sync, snapshot.now, config),
+            completed_at: oldest_sync,
+            // Without a covering heartbeat the summary is stale at any time.
+            stale: rows
+                .first()
+                .is_none_or(|facts| stale(oldest_sync, facts.now, config)),
         },
-        repositories: rows
-            .into_iter()
-            .filter_map(|row| row.facts.map(|Json(facts)| facts.entry(row.now, config)))
-            .collect(),
+        repositories: rows.into_iter().map(|facts| facts.entry(config)).collect(),
     })
 }
