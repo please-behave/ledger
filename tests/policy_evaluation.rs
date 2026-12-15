@@ -217,6 +217,12 @@ impl World {
     /// The `policy` summary of every entry of the overview, after the kept requirements and the
     /// timeline are recomputed from the seeded state.
     async fn summaries(&self, viewer: &'static str) -> Vec<(String, Value)> {
+        self.policy_fields("policy", viewer).await
+    }
+
+    /// One policy field of every entry of the overview, after the kept requirements and the
+    /// timeline are recomputed from the seeded state.
+    async fn policy_fields(&self, field: &str, viewer: &'static str) -> Vec<(String, Value)> {
         policy_requirements::backfill_policy_requirements(&self.pool)
             .await
             .expect("keep the requirements");
@@ -230,7 +236,7 @@ impl World {
             .map(|entry| {
                 (
                     entry["repository"].as_str().expect("repository").to_owned(),
-                    entry["policy"].clone(),
+                    entry[field].clone(),
                 )
             })
             .collect()
@@ -1215,3 +1221,101 @@ async fn a_waiver_in_force_waives_its_repository_and_rule_set_until_it_expires()
         ["github.com/acme/forked", "github.com/acme/met"]
     );
 }
+
+// @verifies REQ-0113: the overview reports the next change of the summary with its date, outcome and reasons, for a stage the repository is ready or not ready for, an expiring waiver and a first stage still ahead, and none without a later change.
+#[tokio::test]
+async fn the_overview_reports_the_next_change_of_the_summary() {
+    let (mut world, _database) = World::start().await;
+    for (owner, name) in [
+        ("acme", "ready"),
+        ("acme", "unready"),
+        ("acme", "waived"),
+        ("steady", "settled"),
+        ("rollout", "first"),
+    ] {
+        world.repository(owner, name, false, false).await;
+    }
+    world
+        .waiving_policy(
+            POLICY,
+            "1.0",
+            json!([assignment(
+                "base",
+                &["everyone"],
+                &[(day(-5), "1.0"), (day(10), "2.0")]
+            )]),
+            everyone(),
+            json!([waiver("waived", "base", "Replaced soon.", &day(4))]),
+        )
+        .await;
+    world
+        .policy(
+            STEADY,
+            "1.0",
+            json!([assignment("base", &["everyone"], &[(day(-5), "1.0")])]),
+            everyone(),
+        )
+        .await;
+    world
+        .policy(
+            ROLLOUT,
+            "1.0",
+            json!([assignment("base", &["everyone"], &[(day(7), "1.0")])]),
+            everyone(),
+        )
+        .await;
+    world.bind("acme", POLICY, "bound").await;
+    world.bind("steady", STEADY, "bound").await;
+    world.bind("rollout", ROLLOUT, "bound").await;
+    world
+        .check("github.com/acme/ready", &[("base", "2.0", true, true)])
+        .await;
+    world
+        .check("github.com/acme/unready", &[("base", "1.0", true, true)])
+        .await;
+    world.check("github.com/acme/waived", &[]).await;
+    world
+        .check("github.com/steady/settled", &[("base", "1.0", true, true)])
+        .await;
+    world.check("github.com/rollout/first", &[]).await;
+
+    let summaries = world.summaries("1").await;
+    let next = world.policy_fields("policy_next", "1").await;
+    let field = |fields: &[(String, Value)], name: &str| {
+        fields
+            .iter()
+            .find(|(repository, _)| repository == &format!("github.com/{name}"))
+            .unwrap_or_else(|| panic!("{name} is in the overview"))
+            .1
+            .clone()
+    };
+    assert_eq!(
+        field(&next, "acme/ready"),
+        json!({ "date": day(10), "outcome": "met", "reasons": [] })
+    );
+    assert_eq!(
+        field(&next, "acme/unready"),
+        json!({ "date": day(10), "outcome": "outdated", "reasons": [reason("base", "outdated")] })
+    );
+    assert_eq!(
+        field(&summaries, "acme/waived"),
+        json!({ "outcome": "waived", "reasons": [waived("base", "Replaced soon.", &day(4))] })
+    );
+    assert_eq!(
+        field(&next, "acme/waived"),
+        json!({ "date": day(4), "outcome": "missing", "reasons": [reason("base", "missing")] })
+    );
+    assert_eq!(
+        field(&summaries, "steady/settled"),
+        json!({ "outcome": "met", "reasons": [] })
+    );
+    assert_eq!(field(&next, "steady/settled"), Value::Null);
+    assert_eq!(field(&summaries, "rollout/first"), Value::Null);
+    assert_eq!(
+        field(&next, "rollout/first"),
+        json!({ "date": day(7), "outcome": "missing", "reasons": [reason("base", "missing")] })
+    );
+}
+
+const STEADY: &str = "github.com/governance/steady";
+const ROLLOUT: &str = "github.com/governance/rollout";

@@ -11,12 +11,17 @@ description: >-
   are not met, each with its outcome and for a waived one the reason and
   expiry of its waiver, worst first, then by Rule Set source, directory and
   identifier. A repository with no Rule Set in force must have no summary.
+  Each entry must also carry the next change of the summary, the row of the
+  kept timeline with the earliest date after the read, with that date, its
+  worst outcome and its reasons, also when no Rule Set is in force yet, and
+  none when the timeline has no later row.
   The summary must cover only the entries the overview returns under
   why:DEC-0037 and add no evaluation of the policies of the owner to the
   read.
 rationale: >-
   A viewer sees which repositories fall short of their governance policies
-  and why without reading each repository, and the overview stays within its
+  and why, and which are not ready for an upcoming stage or waiver expiry,
+  without reading each repository, and the overview stays within its
   latency budget at the scale profile.
 decisions:
   - DEC-0008

@@ -12,6 +12,8 @@ repositories as (
            head.branch as head_branch, head.commit as head_commit,
            head.committed_at as head_committed_at, head.observed_at as head_observed_at,
            policy.outcome as policy_outcome, policy.reasons as policy_reasons,
+           policy_next.applies_from as policy_next_date, policy_next.outcome as policy_next_outcome,
+           policy_next.reasons as policy_next_reasons,
            gap.first_uncovered_at, coalesce(gap.observed_heads_since_evidence, 0) as observed_heads_since_evidence,
            release.version as release_version, release.commit as release_commit,
            release.received_at as release_received_at,
@@ -49,8 +51,8 @@ repositories as (
           and scope in (r.owner || '/*', r.owner || '/' || r.name)
     ) heartbeat on true
     -- The newest row of a repository is the one without a newer one, here and for the policy and
-    -- the deployment: an anti join can hash a kept table once, where a lateral subquery with a
-    -- limit probes it for every repository.
+    -- the deployment, and the next policy row is the one without a sooner one: an anti join can
+    -- hash a kept table once, where a lateral subquery with a limit probes it for every repository.
     left join (
         select newest.repository, newest.attestation_id::text as id, newest.commit_sha as commit,
                newest.overall, newest.received_at
@@ -81,6 +83,18 @@ repositories as (
                 and newer.applies_from <= (statement_timestamp() at time zone 'utc')::date
           )
     ) policy on policy.repository = r.repository
+    left join (
+        select soonest.repository, soonest.applies_from, soonest.outcome, soonest.reasons
+        from repository_policy_summaries soonest
+        where soonest.applies_from > (statement_timestamp() at time zone 'utc')::date
+          and not exists (
+              select 1
+              from repository_policy_summaries sooner
+              where sooner.repository = soonest.repository
+                and sooner.applies_from < soonest.applies_from
+                and sooner.applies_from > (statement_timestamp() at time zone 'utc')::date
+          )
+    ) policy_next on policy_next.repository = r.repository
     left join repository_current_observation_gaps gap
         on (gap.platform, gap.host, gap.owner, gap.name) = (r.platform, r.host, r.owner, r.name)
     left join lateral (

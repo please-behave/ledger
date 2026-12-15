@@ -108,6 +108,16 @@ evaluation the summary shares. The summary is the newest kept row that applies a
 of the read, so that a stage takes force and a waiver expires at its date without a recomputation. The field is optional in the schema, so adding
 it keeps the compatibility version.
 
+Each entry may also include `policy_next`, the next change of the summary:
+the kept row with the earliest date after the date of the read, with its
+`date` and the `outcome` and `reasons` of the summary from that date on, as
+`policy` describes them. A row starts at each date at which a stage takes
+force or a waiver expires. `policy_next` is present also when `policy` is
+`null` because no stage is in force yet, and `null` when the repository has
+no later row. An `outcome` other than `met` and `waived` means that the
+repository is not ready for the change (why:DEC-0046). The field is optional
+in the schema, so adding it keeps the compatibility version.
+
 ## Latest reports
 
 `latest_release` selects the newest recorded release by receipt time,

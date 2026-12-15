@@ -28,6 +28,7 @@ struct RepositoryEntry {
     latest_check: Option<CheckVerdict>,
     head: Option<ObservedHead>,
     policy: Option<PolicySummary>,
+    policy_next: Option<PolicyChange>,
     pending_since: Option<DateTime<Utc>>,
     pending_age_seconds: Option<i64>,
     overdue_step: Option<usize>,
@@ -102,6 +103,13 @@ struct PolicySummary {
     reasons: Vec<PolicyReason>,
 }
 
+#[derive(Serialize)]
+struct PolicyChange {
+    date: NaiveDate,
+    outcome: String,
+    reasons: Vec<PolicyReason>,
+}
+
 #[derive(Deserialize, Serialize)]
 struct PolicyReason {
     set: RuleSetKey,
@@ -150,6 +158,9 @@ struct RepositoryFacts {
     head_observed_at: Option<DateTime<Utc>>,
     policy_outcome: Option<String>,
     policy_reasons: Option<Json<Vec<PolicyReason>>>,
+    policy_next_date: Option<NaiveDate>,
+    policy_next_outcome: Option<String>,
+    policy_next_reasons: Option<Json<Vec<PolicyReason>>>,
     first_uncovered_at: Option<DateTime<Utc>>,
     observed_heads_since_evidence: i64,
     release_version: Option<String>,
@@ -213,6 +224,15 @@ impl RepositoryFacts {
                 .policy_outcome
                 .zip(self.policy_reasons)
                 .map(|(outcome, Json(reasons))| PolicySummary { outcome, reasons }),
+            policy_next: self
+                .policy_next_date
+                .zip(self.policy_next_outcome)
+                .zip(self.policy_next_reasons)
+                .map(|((date, outcome), Json(reasons))| PolicyChange {
+                    date,
+                    outcome,
+                    reasons,
+                }),
             pending_since,
             pending_age_seconds,
             overdue_step,
