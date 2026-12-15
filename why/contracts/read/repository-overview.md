@@ -120,3 +120,19 @@ The read leaves all stored data unchanged. Timestamps follow
 [why:DEC-0027](https://github.com/please-behave/why/blob/main/why/decisions/DEC-0027.yaml).
 Consumers must escape stored text for display and present attestations,
 releases and deployments as reported by their senders.
+
+## Policy assignment filter
+
+The query parameters `policy_source`, `policy_path`, `policy_ref` and
+`assignment` name an assignment of the
+[policy compliance summary](policy-summary.md) by the policy repository,
+directory, branch and the position of the assignment. With them the overview
+contains only the entries of the visible, non-archived repositories in the
+scope of that assignment. The optional `outcome` (`no_evidence`, `missing`,
+`outdated`, `failing` or `met`) narrows them to the repositories with that
+outcome against the stage in force of the assignment, the outcome the summary
+counts. A repository of an assignment of which no stage is in force has no
+outcome. Naming only part of the assignment, an outcome without an assignment,
+an unknown outcome or a negative position returns `400`. The heartbeat summary
+covers the returned entries. The parameters are optional, so adding them keeps
+the compatibility version.

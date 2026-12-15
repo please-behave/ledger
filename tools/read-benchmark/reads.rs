@@ -49,6 +49,17 @@ pub async fn cases(
         ("host", "github.com"),
         ("owner", bound.owner.as_str()),
     ];
+    reads.push(uri("/v1/policy-bindings/summary", binding_query));
+    reads.push(uri(
+        "/v1/repositories/overview",
+        [
+            ("policy_source", source.as_str()),
+            ("policy_path", "."),
+            ("policy_ref", "refs/heads/main"),
+            ("assignment", "0"),
+            ("outcome", "met"),
+        ],
+    ));
     let first = uri("/v1/policy-bindings", binding_query);
     let page: Value = serde_json::from_slice(&get(router, &first).await?)?;
     if let Some(before) = page["next_before"].as_str() {

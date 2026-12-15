@@ -1,0 +1,22 @@
+id: REQ-0115
+name: Filter the Repository Overview by Policy Assignment and Outcome
+area: policies
+description: >-
+  The repository overview must accept the query parameters `policy_source`,
+  `policy_path`, `policy_ref` and `assignment`, which name an assignment of
+  REQ-0114 by the policy repository, directory, branch and assignment position,
+  and the optional `outcome`, one of `no_evidence`, `missing`, `outdated`,
+  `failing` and `met`. With an assignment it must return only the entries of the
+  visible repositories in its scope and, with an outcome, only those whose
+  outcome against the stage in force of that assignment is that one, as REQ-0114
+  counts them, so that a count links to the repositories behind it. A request
+  that names only part of the assignment, an outcome without an assignment, an
+  unknown outcome or an invalid position must return `400`. Without these
+  parameters the overview must be unchanged and must add no evaluation to the
+  read.
+rationale: >-
+  A viewer follows each count of the policy summary to the repositories that
+  make it up.
+decisions:
+  - DEC-0008
+  - why:DEC-0037

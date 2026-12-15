@@ -178,6 +178,7 @@ contracts:
       - REQ-0080
       - REQ-0088
       - REQ-0113
+      - REQ-0115
   - id: CON-0026
     name: Commit Detail
     document: commit-detail.md
@@ -237,3 +238,12 @@ contracts:
       - REQ-0078
       - REQ-0080
       - REQ-0109
+  - id: CON-0038
+    name: Policy Compliance Summary
+    document: policy-summary.md
+    schema: policy-summary.schema.json
+    requirements:
+      - REQ-0063
+      - REQ-0078
+      - REQ-0080
+      - REQ-0114

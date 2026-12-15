@@ -213,23 +213,71 @@ struct OverviewRow {
     facts: Option<Json<RepositoryFacts>>,
 }
 
+/// The repositories in the scope of one policy assignment, and of those only the ones with an
+/// outcome against it.
+pub(crate) struct AssignmentFilter {
+    pub source: String,
+    pub path: String,
+    pub reference: String,
+    pub position: i32,
+    pub outcome: Option<String>,
+}
+
 pub(crate) async fn read(
     pool: &PgPool,
     config: &OverviewConfig,
     include_archived: bool,
     visible: Visibility,
+    filter: Option<&AssignmentFilter>,
 ) -> Result<RepositoryOverview, sqlx::Error> {
-    let rows: Vec<OverviewRow> = sqlx::query_as(concat!(
-        "with visible as (",
-        visible_repositories_sql!("$2", "$3"),
-        "), ",
-        include_str!("repository_overview.sql")
-    ))
-    .bind(include_archived)
-    .bind(visible.viewer)
-    .bind(visible.max_age_seconds)
-    .fetch_all(pool)
-    .await?;
+    let rows: Vec<OverviewRow> = match filter {
+        None => {
+            sqlx::query_as(concat!(
+                "with visible as (",
+                visible_repositories_sql!("$2", "$3"),
+                "), ",
+                include_str!("repository_overview.sql")
+            ))
+            .bind(include_archived)
+            .bind(visible.viewer)
+            .bind(visible.max_age_seconds)
+            .fetch_all(pool)
+            .await?
+        }
+        // The repositories of the assignment replace the visible ones, so the rest of the
+        // statement is the one of the unfiltered read.
+        Some(filter) => {
+            sqlx::query_as(concat!(
+                "with viewable as (",
+                visible_repositories_sql!("$2", "$3"),
+                "), candidates as (
+                     select repository from viewable
+                 ), selected as (
+                     select $4::text as policy_source, $5::text as policy_path,
+                            $6::text as policy_ref, $7::integer as assignment
+                 ), ",
+                include_str!("policy_assignment_state.sql"),
+                ", ",
+                include_str!("policy_outcome.sql"),
+                ", visible as (
+                     select repository from evaluated where outcome = $8
+                     union
+                     select repository from assignment_stages where $8::text is null
+                 ), ",
+                include_str!("repository_overview.sql")
+            ))
+            .bind(include_archived)
+            .bind(visible.viewer)
+            .bind(visible.max_age_seconds)
+            .bind(&filter.source)
+            .bind(&filter.path)
+            .bind(&filter.reference)
+            .bind(filter.position)
+            .bind(&filter.outcome)
+            .fetch_all(pool)
+            .await?
+        }
+    };
     // The statement returns its metadata even when there are no repositories.
     let snapshot = rows.first().ok_or(sqlx::Error::RowNotFound)?;
     Ok(RepositoryOverview {

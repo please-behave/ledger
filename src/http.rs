@@ -9,10 +9,11 @@ use crate::policy_bindings::{
 };
 use crate::policy_evaluation;
 use crate::policy_registration::{PolicyRequest, PolicySource};
+use crate::policy_summary;
 use crate::registration::{JsonObject, Outcome, OutcomeKind, RegistrationRequest};
 use crate::release_fact::{ReleaseFact, valid_release_key_part};
 use crate::repository_monitoring::{MonitoringAction, MonitoringOutcome, MonitoringRequest};
-use crate::repository_overview::{self, RepositoryOverview};
+use crate::repository_overview::{self, AssignmentFilter, RepositoryOverview};
 use crate::rule_set_registration::{RuleSetRequest, SetOutcome};
 use crate::target_registration::{TargetOutcome, TargetRequest};
 use crate::viewer_access::{self, Visibility};
@@ -85,6 +86,7 @@ fn router_with_policy_limits(
         .route("/v1/rule-sets/compliance", get(rule_set_compliance))
         .route("/v1/policy-registrations", get(policy_registrations))
         .route("/v1/policy-bindings", get(policy_bindings))
+        .route("/v1/policy-bindings/summary", get(policy_summary))
         .route(
             "/v1/repositories/completed-rule-sets",
             get(completed_rule_sets),
@@ -577,6 +579,38 @@ async fn policy_bindings(
         .map_err(|error| read_failure(&error))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OwnerQuery {
+    platform: String,
+    host: String,
+    owner: String,
+}
+
+async fn policy_summary(
+    State(pool): State<PgPool>,
+    visible: Visible,
+    Query(query): Query<OwnerQuery>,
+) -> Result<Json<Value>, StatusCode> {
+    let owner = policy_bindings::Owner {
+        platform: query.platform,
+        host: query.host,
+        name: query.owner,
+    };
+    match owner.is_valid() {
+        Ok(true) => {}
+        Ok(false) => return Err(StatusCode::BAD_REQUEST),
+        Err(error) => {
+            tracing::error!(%error, "cannot validate the policy summary owner");
+            return Err(StatusCode::INTERNAL_SERVER_ERROR);
+        }
+    }
+    let policies = policy_summary::read(&pool, &owner, visible.0)
+        .await
+        .map_err(|error| read_failure(&error))?;
+    Ok(Json(json!({ "policies": policies })))
+}
+
 async fn register_targets(
     State(pool): State<PgPool>,
     body: Bytes,
@@ -738,6 +772,47 @@ async fn read(
 struct OverviewQuery {
     #[serde(default)]
     include_archived: bool,
+    policy_source: Option<String>,
+    policy_path: Option<String>,
+    policy_ref: Option<String>,
+    assignment: Option<i32>,
+    outcome: Option<String>,
+}
+
+impl OverviewQuery {
+    /// The assignment filter: all of the policy repository, directory, branch and assignment
+    /// position or none of them, and an outcome only with an assignment.
+    fn filter(self) -> Result<Option<AssignmentFilter>, StatusCode> {
+        const OUTCOMES: [&str; 5] = ["no_evidence", "missing", "outdated", "failing", "met"];
+        let text = |value: &str| !value.is_empty() && !value.contains('\0');
+        match (
+            self.policy_source,
+            self.policy_path,
+            self.policy_ref,
+            self.assignment,
+        ) {
+            (None, None, None, None) if self.outcome.is_none() => Ok(None),
+            (Some(source), Some(path), Some(reference), Some(position))
+                if [&source, &path, &reference]
+                    .into_iter()
+                    .all(|value| text(value))
+                    && position >= 0
+                    && self
+                        .outcome
+                        .as_deref()
+                        .is_none_or(|outcome| OUTCOMES.contains(&outcome)) =>
+            {
+                Ok(Some(AssignmentFilter {
+                    source,
+                    path,
+                    reference,
+                    position,
+                    outcome: self.outcome,
+                }))
+            }
+            _ => Err(StatusCode::BAD_REQUEST),
+        }
+    }
 }
 
 async fn repository_overview(
@@ -746,7 +821,9 @@ async fn repository_overview(
     visible: Visible,
     Query(query): Query<OverviewQuery>,
 ) -> Result<Json<RepositoryOverview>, StatusCode> {
-    repository_overview::read(&pool, &config, query.include_archived, visible.0)
+    let include_archived = query.include_archived;
+    let filter = query.filter()?;
+    repository_overview::read(&pool, &config, include_archived, visible.0, filter.as_ref())
         .await
         .map(Json)
         .map_err(|error| read_failure(&error))

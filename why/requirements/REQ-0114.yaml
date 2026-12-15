@@ -1,0 +1,29 @@
+id: REQ-0114
+name: Summarize Policy Compliance per Owner and Assignment
+area: policies
+description: >-
+  For an owner whose repositories the viewer can see under why:DEC-0037, the
+  ledger must return the policies the owner binds at their highest registered
+  versions. For each policy it must return its classes, each with the number of
+  visible repositories that belong to it, so that a class that selects nothing
+  is visible, and each assignment with its position, its Rule Set, its classes,
+  the stage in force with its date and minimum version, and the number of
+  visible repositories in its scope. Against the minimum of that stage alone,
+  and not merged with other assignments, it must return the number of those
+  repositories per outcome of REQ-0108. For the next stage of the assignment,
+  which is not yet in force, it must return its date and minimum version and the
+  numbers of repositories that are ready for it and that are not, with readiness
+  as REQ-0109 defines it. The stage and the outcomes must be absent when no
+  stage of the assignment is in force, and the next stage when none follows. The
+  counts must be read from the kept requirements of REQ-0110 and the kept Rule
+  Set completeness, so that the read evaluates no policy of any repository, and
+  must cover only the visible repositories of the owner that are not archived.
+  An owner of whom the viewer sees no repository must have no policy.
+rationale: >-
+  An organization sees which repositories meet each assignment and which are
+  ready for its next stage without reading each repository, within the latency
+  budget at the scale profile.
+decisions:
+  - DEC-0008
+  - why:DEC-0045
+  - why:DEC-0037

@@ -683,3 +683,254 @@ async fn the_overview_summary_covers_only_visible_repositories() {
     assert_eq!(world.summaries("1").await.len(), 1);
     assert_eq!(world.summaries("3").await.len(), 0);
 }
+
+const SUMMARY: &str = "/v1/policy-bindings/summary?platform=github&host=github.com&owner=acme";
+
+impl World {
+    async fn keep(&self) {
+        policy_requirements::backfill_policy_requirements(&self.pool)
+            .await
+            .expect("keep the requirements");
+    }
+
+    async fn summary(&self, viewer: &'static str) -> Value {
+        self.read(SUMMARY.to_owned(), viewer).await["policies"].clone()
+    }
+
+    async fn listed(&self, filter: &str, viewer: &'static str) -> Vec<String> {
+        let body = self
+            .read(format!("/v1/repositories/overview?{filter}"), viewer)
+            .await;
+        let mut names: Vec<String> = body["repositories"]
+            .as_array()
+            .expect("repositories")
+            .iter()
+            .map(|entry| entry["repository"].as_str().expect("repository").to_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// Seeds the repositories of one outcome each, bound to a policy with an assignment of the
+    /// class `everyone` that has an announced stage, and one of a class that selects nothing.
+    async fn graded(&mut self) {
+        for name in ["evidence", "missing", "outdated", "failing", "met", "ready"] {
+            self.repository("acme", name, false, false).await;
+        }
+        self.policy(
+            POLICY,
+            "1.0",
+            json!([
+                assignment(
+                    "base",
+                    &["everyone"],
+                    &[(day(-30), "1.0"), (day(-1), "2.0"), (day(30), "3.0")]
+                ),
+                assignment("lonely", &["nobody"], &[(day(-1), "1.0")]),
+                assignment("later", &["everyone"], &[(day(5), "1.0")]),
+            ]),
+            json!({
+                "everyone": { "type": "all" },
+                "nobody": { "type": "attribute", "name": "tier", "values": ["misspelled"] }
+            }),
+        )
+        .await;
+        self.bind("acme", POLICY, "bound").await;
+        self.check("github.com/acme/missing", &[]).await;
+        self.check("github.com/acme/outdated", &[("base", "1.5", true, true)])
+            .await;
+        self.check("github.com/acme/failing", &[("base", "2.0", true, false)])
+            .await;
+        self.check("github.com/acme/met", &[("base", "2.0.0", true, true)])
+            .await;
+        self.check("github.com/acme/ready", &[("base", "3.1", true, true)])
+            .await;
+        self.keep().await;
+    }
+}
+
+fn filter(position: u32, outcome: Option<&str>) -> String {
+    let mut query = format!(
+        "policy_source=github.com%2Fgovernance%2Fpolicies&policy_path=.&policy_ref=refs%2Fheads%2Fmain&assignment={position}"
+    );
+    if let Some(outcome) = outcome {
+        query.push_str("&outcome=");
+        query.push_str(outcome);
+    }
+    query
+}
+
+// @verifies REQ-0114: the summary counts the repositories in scope, the outcomes against the stage in force and the readiness for the next stage per assignment, and each class with its members.
+#[tokio::test]
+async fn the_summary_counts_outcomes_readiness_and_class_members_per_assignment() {
+    let (mut world, _database) = World::start().await;
+    world.graded().await;
+
+    let policies = world.summary("1").await;
+    assert_eq!(policies.as_array().expect("policies").len(), 1);
+    let policy = &policies[0];
+    assert_eq!(
+        (
+            policy["source"].as_str(),
+            policy["path"].as_str(),
+            policy["ref"].as_str()
+        ),
+        (Some(POLICY), Some("."), Some(REF))
+    );
+    assert_eq!(policy["version"], "1.0");
+    assert_eq!(
+        policy["classes"],
+        json!([
+            { "id": "everyone", "type": "all", "members": 6 },
+            { "id": "nobody", "type": "attribute", "members": 0 }
+        ])
+    );
+    let assignments = policy["assignments"].as_array().expect("assignments");
+    assert_eq!(assignments.len(), 3);
+    assert_eq!(
+        assignments[0],
+        json!({
+            "position": 0, "set": rule_set("base"), "classes": ["everyone"],
+            "stage": { "date": day(-1), "minimum_version": "2.0" },
+            "repositories": 6,
+            "outcomes": { "no_evidence": 1, "missing": 1, "outdated": 1, "failing": 1, "met": 2 },
+            "next": { "date": day(30), "minimum_version": "3.0", "ready": 1, "not_ready": 5 }
+        })
+    );
+    assert_eq!(
+        assignments[1],
+        json!({
+            "position": 1, "set": rule_set("lonely"), "classes": ["nobody"],
+            "stage": { "date": day(-1), "minimum_version": "1.0" },
+            "repositories": 0,
+            "outcomes": { "no_evidence": 0, "missing": 0, "outdated": 0, "failing": 0, "met": 0 },
+            "next": null
+        })
+    );
+    assert_eq!(assignments[2]["stage"], Value::Null);
+    assert_eq!(assignments[2]["outcomes"], Value::Null);
+    assert_eq!(assignments[2]["repositories"], 6);
+    assert_eq!(
+        assignments[2]["next"],
+        json!({ "date": day(5), "minimum_version": "1.0", "ready": 0, "not_ready": 6 })
+    );
+}
+
+// @verifies REQ-0114: the outcomes are those against each assignment alone, the summary is one of the bound policies of the owner and follows the stage dates without a recomputation.
+#[tokio::test]
+async fn each_assignment_is_judged_against_its_own_stage_and_a_stage_takes_force_on_its_date() {
+    let (mut world, _database) = World::start().await;
+    world.repository("acme", "app", false, false).await;
+    world
+        .check("github.com/acme/app", &[("base", "1.5", true, true)])
+        .await;
+    world
+        .policy(
+            POLICY,
+            "1.0",
+            json!([
+                assignment("base", &["everyone"], &[(day(-1), "1.0")]),
+                assignment("base", &["everyone"], &[(day(-1), "2.0"), (day(2), "3.0")]),
+            ]),
+            everyone(),
+        )
+        .await;
+    world.bind("acme", POLICY, "bound").await;
+    world.keep().await;
+
+    let assignments = world.summary("1").await[0]["assignments"].clone();
+    assert_eq!(assignments[0]["outcomes"]["met"], 1);
+    assert_eq!(assignments[1]["outcomes"]["outdated"], 1);
+    assert_eq!(assignments[1]["next"]["not_ready"], 1);
+
+    sqlx::query(
+        "update policy_assignment_stages set stage_date = $1::date where minimum_version = '3.0'",
+    )
+    .bind(day(0))
+    .execute(&world.pool)
+    .await
+    .expect("let the date arrive");
+    sqlx::query("update repository_policy_requirement_stages set stage_date = $1::date where minimum_version = '3.0'")
+        .bind(day(0))
+        .execute(&world.pool)
+        .await
+        .expect("let the date arrive in the kept rows");
+    let arrived = world.summary("1").await[0]["assignments"][1].clone();
+    assert_eq!(arrived["stage"]["minimum_version"], "3.0");
+    assert_eq!(arrived["next"], Value::Null);
+    assert_eq!(arrived["outcomes"]["outdated"], 1);
+}
+
+// @verifies REQ-0114: the summary covers only repositories the viewer can see and tells an owner the viewer cannot see from none.
+#[tokio::test]
+async fn the_summary_counts_only_repositories_the_viewer_can_see() {
+    let (mut world, _database) = World::start().await;
+    world.graded().await;
+    sqlx::query(
+        "insert into repository_access_users (platform, host, owner, name, user_id, permission, administrator)
+         values ('github', 'github.com', 'acme', 'ready', 2, 'pull', false)",
+    )
+    .execute(&world.pool)
+    .await
+    .expect("list a second viewer on one repository");
+
+    let assignment = world.summary("2").await[0]["assignments"][0].clone();
+    assert_eq!(assignment["repositories"], 1);
+    assert_eq!(assignment["outcomes"]["met"], 1);
+    assert_eq!(assignment["outcomes"]["missing"], 0);
+    assert_eq!(assignment["next"]["ready"], 1);
+    assert_eq!(world.summary("2").await[0]["classes"][0]["members"], 1);
+    assert_eq!(world.summary("3").await, json!([]));
+}
+
+// @verifies REQ-0115: the overview lists the repositories of an assignment, of one outcome against it when given, and rejects incomplete or unknown filters.
+#[tokio::test]
+async fn the_overview_filters_by_assignment_and_outcome() {
+    let (mut world, _database) = World::start().await;
+    world.graded().await;
+    let repositories = |names: &[&str]| -> Vec<String> {
+        names
+            .iter()
+            .map(|name| format!("github.com/acme/{name}"))
+            .collect()
+    };
+
+    assert_eq!(
+        world.listed(&filter(0, None), "1").await,
+        repositories(&["evidence", "failing", "met", "missing", "outdated", "ready"])
+    );
+    assert_eq!(
+        world.listed(&filter(0, Some("met")), "1").await,
+        repositories(&["met", "ready"])
+    );
+    assert_eq!(
+        world.listed(&filter(0, Some("no_evidence")), "1").await,
+        repositories(&["evidence"])
+    );
+    assert_eq!(
+        world.listed(&filter(1, None), "1").await,
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        world.listed(&filter(0, Some("met")), "3").await,
+        Vec::<String>::new()
+    );
+    assert_eq!(world.listed("", "1").await.len(), 6);
+
+    for query in [
+        "assignment=0",
+        "outcome=met",
+        &filter(0, Some("great")),
+        &filter(0, Some("")),
+        "policy_source=&policy_path=.&policy_ref=refs%2Fheads%2Fmain&assignment=0",
+        "policy_source=a&policy_path=.&policy_ref=r&assignment=-1",
+    ] {
+        let address = world.address;
+        let path = format!("/v1/repositories/overview?{query}");
+        let (status, _) =
+            tokio::task::spawn_blocking(move || get_as(address, &path, &[("X-Viewer-Id", "1")]))
+                .await
+                .expect("the read finishes");
+        assert_eq!(status, 400, "{query}");
+    }
+}

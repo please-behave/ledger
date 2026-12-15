@@ -18,12 +18,16 @@ active as materialized (
         limit 1
     ) as p
     where e.event = 'bound'
-), members as materialized (
-    select r.repository, c.source, c.path, c.ref, c.version_key, c.class_id
+), bound_classes as materialized (
+    select a.platform, a.host, a.owner, c.source, c.path, c.ref, c.version_key, c.class_id,
+           c.type, c.attribute_name
     from active as a
     join policy_classes as c
       on (c.source, c.path, c.ref, c.version_key) = (a.source, a.path, a.ref, a.version_key)
-    join repositories as r on (r.platform, r.host, r.owner) = (a.platform, a.host, a.owner)
+), members as materialized (
+    select r.repository, c.source, c.path, c.ref, c.version_key, c.class_id
+    from bound_classes as c
+    join repositories as r on (r.platform, r.host, r.owner) = (c.platform, c.host, c.owner)
     where not r.archived
       and case c.type
           when 'repositories' then exists (

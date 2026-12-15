@@ -22,6 +22,8 @@ scope:
   - >-
     Reads the policy summary of each overview entry from the kept timeline.
   - >-
+    Narrows the overview to the repositories of one policy assignment and outcome against it, from the kept requirements.
+  - >-
     Derives each repository's status on read from heartbeats, sampled heads and check evidence.
 out_of_scope:
   - description: Reading the thresholds from the environment.
@@ -67,3 +69,4 @@ requirements:
   - REQ-0111
   - REQ-0112
   - REQ-0113
+  - REQ-0115

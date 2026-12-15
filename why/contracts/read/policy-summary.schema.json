@@ -1,0 +1,228 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Policy compliance summary",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "policies"
+  ],
+  "properties": {
+    "policies": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/policy"
+      }
+    }
+  },
+  "$defs": {
+    "count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "date": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    },
+    "set": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "path",
+        "id"
+      ],
+      "properties": {
+        "source": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        }
+      }
+    },
+    "stage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "date",
+        "minimum_version"
+      ],
+      "properties": {
+        "date": {
+          "$ref": "#/$defs/date"
+        },
+        "minimum_version": {
+          "type": "string"
+        }
+      }
+    },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "path",
+        "ref",
+        "version",
+        "classes",
+        "assignments"
+      ],
+      "properties": {
+        "source": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "ref": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "classes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "type",
+              "members"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "all",
+                  "attribute",
+                  "repositories"
+                ]
+              },
+              "members": {
+                "$ref": "#/$defs/count"
+              }
+            }
+          }
+        },
+        "assignments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/assignment"
+          }
+        }
+      }
+    },
+    "assignment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "position",
+        "set",
+        "classes",
+        "stage",
+        "repositories",
+        "outcomes",
+        "next"
+      ],
+      "properties": {
+        "position": {
+          "$ref": "#/$defs/count"
+        },
+        "set": {
+          "$ref": "#/$defs/set"
+        },
+        "classes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "stage": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/stage"
+            }
+          ]
+        },
+        "repositories": {
+          "$ref": "#/$defs/count"
+        },
+        "outcomes": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "no_evidence",
+                "missing",
+                "outdated",
+                "failing",
+                "met"
+              ],
+              "properties": {
+                "no_evidence": {
+                  "$ref": "#/$defs/count"
+                },
+                "missing": {
+                  "$ref": "#/$defs/count"
+                },
+                "outdated": {
+                  "$ref": "#/$defs/count"
+                },
+                "failing": {
+                  "$ref": "#/$defs/count"
+                },
+                "met": {
+                  "$ref": "#/$defs/count"
+                }
+              }
+            }
+          ]
+        },
+        "next": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "date",
+                "minimum_version",
+                "ready",
+                "not_ready"
+              ],
+              "properties": {
+                "date": {
+                  "$ref": "#/$defs/date"
+                },
+                "minimum_version": {
+                  "type": "string"
+                },
+                "ready": {
+                  "$ref": "#/$defs/count"
+                },
+                "not_ready": {
+                  "$ref": "#/$defs/count"
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}
