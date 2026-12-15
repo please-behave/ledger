@@ -106,6 +106,9 @@ same seed and volume settings produce the same records and timestamps. With
 `--schema` and the name that an earlier run printed, the tool benchmarks that
 schema again, with the same seed and volume settings, after it applies the
 migrations and the backfills of the current state, and skips the seeding.
+It first moves the seeded read times of the access rows and owner
+administrators, which the reads honour only for 24 hours, so that a schema
+seeded earlier is as fresh as right after seeding.
 With `--setup-only` it seeds the schema and exits without measuring. The
 fixture includes passing and failing checks, uncovered heads, repositories
 without attestations, releases, three deployment targets, Rule Set
@@ -120,9 +123,11 @@ overview's heartbeat freshness window to cover the fixture's fixed timeline.
 The tool measures all read API routes in process, including response
 serialization. It uses the cockpit's page sizes and follows real cursors where
 a first page is full. After one warm-up per request it reports the median and
-nearest-rank p95 in milliseconds and the factor of the p95 to the budget of its
-request: 100 ms for ingest, 500 ms for the repository overview and 250 ms for
-every other read. A factor above 1 is over budget. It replays the three reads
+nearest-rank p95 in milliseconds, the number of array elements in the response
+as its entries, and the factor of the p95 to the budget of its request. A run
+fails when a read returns no entries, apart from the overview filtered by one
+outcome, whose entries depend on the fixture. The budgets are 100 ms for
+ingest, 500 ms for the repository overview and 250 ms for every other read. A factor above 1 is over budget. It replays the three reads
 over budget with the highest medians and prints PostgreSQL's plans with actual execution statistics and
 buffer usage via `auto_explain`. It then times the writes that keep policy
 state, the ingest of a check attestation, the change of a binding and the

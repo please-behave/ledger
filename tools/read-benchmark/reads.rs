@@ -1,5 +1,8 @@
 use anyhow::{Context, Result, ensure};
-use axum::{Router, body, http::Request};
+use axum::{
+    Router, body,
+    http::{Request, StatusCode},
+};
 use form_urlencoded::Serializer;
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -141,7 +144,28 @@ fn uri<'a>(path: &str, query: impl IntoIterator<Item = (&'a str, &'a str)>) -> S
     format!("{path}?{encoded}")
 }
 
+/// The overview filtered by one outcome, which has entries only if the fixture gives a repository
+/// that outcome.
+pub fn may_be_empty(uri: &str) -> bool {
+    uri.starts_with("/v1/repositories/overview?") && uri.contains("outcome=")
+}
+
+/// The array elements at any depth of a response, which show whether a read found anything.
+pub fn entries(value: &Value) -> usize {
+    match value {
+        Value::Array(items) => items.len() + items.iter().map(entries).sum::<usize>(),
+        Value::Object(fields) => fields.values().map(entries).sum(),
+        _ => 0,
+    }
+}
+
 pub async fn get(router: &Router, uri: &str) -> Result<axum::body::Bytes> {
+    let (status, body) = fetch(router, uri).await?;
+    ensure!(status.is_success(), "GET {uri} returned {status}");
+    Ok(body)
+}
+
+pub async fn fetch(router: &Router, uri: &str) -> Result<(StatusCode, axum::body::Bytes)> {
     let response = router
         .clone()
         .oneshot(
@@ -150,10 +174,9 @@ pub async fn get(router: &Router, uri: &str) -> Result<axum::body::Bytes> {
                 .body(body::Body::empty())?,
         )
         .await?;
-    ensure!(
-        response.status().is_success(),
-        "GET {uri} returned {}",
-        response.status()
-    );
-    Ok(body::to_bytes(response.into_body(), usize::MAX).await?)
+    let status = response.status();
+    Ok((
+        status,
+        body::to_bytes(response.into_body(), usize::MAX).await?,
+    ))
 }

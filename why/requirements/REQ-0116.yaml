@@ -9,7 +9,11 @@ description: >-
   it starts and removes with its storage when the run ends, also when the
   run fails or is interrupted, and it may restore an archived seeded state
   of the same seed, volumes, PostgreSQL major version and dataset generator
-  instead of seeding again. A run must be able to measure only the reads of
+  instead of seeding again. Before it measures a restored state, it must
+  move the seeded read times that the reads honour only for a limited time,
+  so that the restored state is as fresh as right after seeding. It must fail
+  instead of measuring when a read that should return entries returns none.
+  A run must be able to measure only the reads of
   named routes. It must cancel a read that runs longer than a
   timeout it is given and report that read as over budget. For each endpoint
   and each paging variant, using the page sizes and cursors a consumer uses,

@@ -3,6 +3,7 @@ mod reads;
 mod writes;
 
 use anyhow::{Context, Result};
+use axum::http::StatusCode;
 use chrono::{TimeDelta, Utc};
 use clap::Parser;
 use dataset::{Dataset, Scale};
@@ -161,6 +162,8 @@ async fn main() -> Result<()> {
     let data = Dataset::generate(args.seed, &scale);
     if args.schema.is_none() {
         seed_schema(&pool, &data, &scale).await?;
+    } else {
+        refresh_read_times(&pool).await?;
     }
     let normalized = ledger::policy_normalization::backfill(&pool).await?;
     ledger::database::backfill_current_attestations(&pool).await?;
@@ -347,20 +350,27 @@ async fn measure(
 ) -> Result<Vec<(Duration, String)>> {
     let mut over_budget = Vec::new();
     println!(
-        "Median ms     p95 ms  Budget x  Read ({} timed requests after warm-up)",
+        "Median ms     p95 ms  Budget x  Entries  Read ({} timed requests after warm-up)",
         args.repeats
     );
     for uri in cases {
-        if let Err(error) = reads::get(router, &uri).await {
-            let Some(limit) = args.timeout_seconds else {
-                return Err(error);
-            };
+        let (status, body) = reads::fetch(router, &uri).await?;
+        if let Some(limit) = args.timeout_seconds
+            && status == StatusCode::SERVICE_UNAVAILABLE
+        {
             println!(
-                "{:>9}  {:>9}  {:>8}  {uri}  ({error:#}; cancelled after {limit} s)",
-                "over", "over", "over"
+                "{:>9}  {:>9}  {:>8}  {:>7}  {uri}  (cancelled after {limit} s)",
+                "over", "over", "over", "-"
             );
             continue;
         }
+        anyhow::ensure!(status.is_success(), "GET {uri} returned {status}");
+        let entries = reads::entries(&serde_json::from_slice(&body)?);
+        anyhow::ensure!(
+            entries > 0 || reads::may_be_empty(&uri),
+            "GET {uri} returned no entries, so the run measures nothing; viewer 1 must see the \
+             seeded repositories, whose access rows the reads honour only for 24 hours"
+        );
         let mut samples = Vec::with_capacity(args.repeats.get() as usize);
         for _ in 0..args.repeats.get() {
             let start = Instant::now();
@@ -370,7 +380,7 @@ async fn measure(
         let (median, p95) = summarize(&mut samples);
         let budget = read_budget(&uri);
         println!(
-            "{:9.3}  {:9.3}  {:>8}  {uri}",
+            "{:9.3}  {:9.3}  {:>8}  {entries:>7}  {uri}",
             milliseconds(median),
             milliseconds(p95),
             budget_factor(p95, Some(budget))
@@ -420,6 +430,30 @@ async fn seed_schema(pool: &PgPool, data: &Dataset, scale: &Scale) -> Result<()>
         .await
         .context("cannot seed the benchmark schema")?;
     transaction.commit().await?;
+    Ok(())
+}
+
+/// Moves the read times of the access rows and owner administrators, which the reads honour only
+/// for 24 hours, by the age of the newest one, so that a schema seeded earlier is as fresh as right
+/// after seeding.
+async fn refresh_read_times(pool: &PgPool) -> Result<()> {
+    sqlx::raw_sql(
+        "with shift as (
+             select now() - max(read_at) as age
+             from (select read_at from repository_access
+                   union all select read_at from owner_administrators) seeded
+         ),
+         access as (
+             update repository_access set read_at = read_at + shift.age from shift returning 1
+         )
+         update owner_administrators set read_at = read_at + shift.age from shift",
+    )
+    .execute(pool)
+    .await
+    .context("cannot refresh the read times of the seeded schema")?;
+    sqlx::raw_sql("vacuum repository_access, owner_administrators")
+        .execute(pool)
+        .await?;
     Ok(())
 }
 
