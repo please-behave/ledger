@@ -18,6 +18,7 @@ pub async fn cases(
 ) -> Result<Vec<String>> {
     let repository = attestation.repository_identity();
     let scope = [("repository", repository.as_str())];
+    let required = required_repository(router).await?;
     let commit = [scope[0], ("commit", attestation.commit.as_str())];
     let rule = [("source", RULES), ("path", "checks"), ("id", "check-0")];
     let set = [("source", RULES), ("path", "sets"), ("id", "set-0")];
@@ -32,7 +33,10 @@ pub async fn cases(
         uri("/v1/attestations/newest-by-point", scope),
         format!("/v1/attestations/{}", attestation.id),
         "/v1/repositories/overview".to_owned(),
-        uri("/v1/repositories/policy", scope),
+        uri(
+            "/v1/repositories/policy",
+            [("repository", required.as_str())],
+        ),
         uri("/v1/repositories/commit-evidence", commit),
         uri("/v1/commits/detail", commit),
         uri(
@@ -106,6 +110,18 @@ pub async fn cases(
         reads.push(first);
     }
     Ok(reads)
+}
+
+/// The first repository of the overview with a policy summary, so that the policy read of one
+/// repository evaluates Rule Sets in force.
+async fn required_repository(router: &Router) -> Result<String> {
+    let overview: Value = serde_json::from_slice(&get(router, "/v1/repositories/overview").await?)?;
+    overview["repositories"]
+        .as_array()
+        .and_then(|entries| entries.iter().find(|entry| !entry["policy"].is_null()))
+        .and_then(|entry| entry["repository"].as_str())
+        .map(str::to_owned)
+        .context("no repository of the overview has a policy summary")
 }
 
 enum Cursor {
