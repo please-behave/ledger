@@ -3,7 +3,8 @@ use sqlx::{PgConnection, PgPool, postgres::PgArguments, query::Query};
 
 // The kept requirements of a repository are the rows of the scope of `policy_scope.sql` that the
 // evaluation of `policy_evaluation.sql` starts from: per required Rule Set every stage of every
-// assignment that applies, and whether the repository has check evidence. Which stage is in force
+// assignment that applies, whether the repository has check evidence, and the waiver of the bound
+// policies that expires last. Which stage is in force
 // is decided at read time from the stage dates. The statement is the `repositories` CTE of the
 // selected repositories followed by that file, so that no second implementation of the scope exists.
 // The summary timeline of `policy_timeline.sql` is replaced by further statements from the stages
@@ -87,6 +88,23 @@ macro_rules! keep_statement {
                             where a.repository = s.repository
                               and a.execution_points @> array['check'])
                  from sets as s
+             ), waived as (
+                 insert into repository_policy_waivers
+                     (repository, rule_set_source, rule_set_path, rule_set_id, policy_source,
+                      policy_path, policy_ref, policy_version, reason, expires)
+                 select distinct on (s.repository, s.rule_set_source, s.rule_set_path, s.rule_set_id)
+                        s.repository, s.rule_set_source, s.rule_set_path, s.rule_set_id,
+                        a.source, a.path, a.ref, a.version, w.reason, w.expires
+                 from sets as s
+                 join repositories as r on r.repository = s.repository
+                 join active as a on (a.platform, a.host, a.owner) = (r.platform, r.host, r.owner)
+                 join policy_waivers as w
+                   on (w.source, w.path, w.ref, w.version_key)
+                      = (a.source, a.path, a.ref, a.version_key)
+                  and (w.repository, w.rule_set_source, w.rule_set_path, w.rule_set_id)
+                      = (s.repository, s.rule_set_source, s.rule_set_path, s.rule_set_id)
+                 order by s.repository, s.rule_set_source, s.rule_set_path, s.rule_set_id,
+                          w.expires desc, a.source, a.path, a.ref
              )
              insert into repository_policy_requirement_stages
                  (repository, rule_set_source, rule_set_path, rule_set_id, policy_source,
@@ -154,10 +172,13 @@ macro_rules! summarize_statement {
                         'set', jsonb_build_object('source', e.rule_set_source,
                                                   'path', e.rule_set_path, 'id', e.rule_set_id),
                         'outcome', e.outcome
-                    ) order by o.rank, e.rule_set_source, e.rule_set_path, e.rule_set_id)
+                    ) || case when e.outcome = 'waived' then jsonb_build_object(
+                        'reason', e.waiver_reason, 'expires', e.waiver_expires::text) else '{}' end
+                    order by o.rank, e.rule_set_source, e.rule_set_path, e.rule_set_id)
                     filter (where e.outcome <> 'met'), '[]'::jsonb)
              from evaluated as e
-             join (values ('no_evidence', 1), ('missing', 2), ('outdated', 3), ('failing', 4), ('met', 5))
+             join (values ('no_evidence', 1), ('missing', 2), ('outdated', 3), ('failing', 4),
+                          ('waived', 5), ('met', 6))
                   as o(outcome, rank) on o.outcome = e.outcome
              group by e.repository, e.applies_from"
         )

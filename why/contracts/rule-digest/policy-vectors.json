@@ -276,5 +276,81 @@
       "assignments": []
     },
     "digest": "v2:sha256:dbef5e10a05ca3b34d259de5f209e238b937b38efcbcde1c7dbdc539fce66e3b"
+  },
+  {
+    "name": "unordered waivers",
+    "input": {
+      "kind": "please-behave/policy",
+      "format": 2,
+      "version": "3.0",
+      "classes": {
+        "everyone": {
+          "type": "all"
+        }
+      },
+      "assignments": [
+        {
+          "rule_set": {
+            "source": "github.com/example/standards",
+            "path": "sets/security",
+            "id": "security"
+          },
+          "classes": [
+            "everyone"
+          ],
+          "stages": [
+            {
+              "date": "2026-01-01",
+              "minimum_version": "1.0"
+            }
+          ]
+        }
+      ],
+      "waivers": [
+        {
+          "repository": "github.com/example/zeta",
+          "rule_set": {
+            "source": "github.com/example/standards",
+            "path": "sets/release",
+            "id": "release"
+          },
+          "reason": "Replaced by\r\nexample/omega.",
+          "expires": "2027-03-31"
+        },
+        {
+          "repository": "github.com/example/alpha",
+          "rule_set": {
+            "source": "github.com/example/standards",
+            "path": "sets/security",
+            "id": "security"
+          },
+          "reason": "Fork of a foreign project.",
+          "expires": "2027-06-30"
+        },
+        {
+          "repository": "github.com/example/zeta",
+          "rule_set": {
+            "source": "github.com/example/standards",
+            "path": "sets/security",
+            "id": "security"
+          },
+          "reason": "Replaced by example/omega.",
+          "expires": "2027-03-31"
+        }
+      ]
+    },
+    "digest": "v2:sha256:f0426ad77fd5e98bcc8788ff977d6813f2e3d9ef929ed1ed242967a03d986f97"
+  },
+  {
+    "name": "empty waivers",
+    "input": {
+      "kind": "please-behave/policy",
+      "format": 2,
+      "version": "2.8",
+      "classes": {},
+      "assignments": [],
+      "waivers": []
+    },
+    "digest": "v2:sha256:dbef5e10a05ca3b34d259de5f209e238b937b38efcbcde1c7dbdc539fce66e3b"
   }
 ]

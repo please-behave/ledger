@@ -39,7 +39,8 @@ of visible, non-archived repositories in the scope of the assignment. `outcomes`
 counts those repositories per outcome of the
 [repository policy read](repository-policy.md#outcomes), judged against the
 minimum of `stage` alone, which can be lower than the minimum in force for a
-repository that another assignment also requires. It is `null` when `stage` is
+repository that another assignment also requires. A repository whose Rule Set is
+waived counts as `waived`. It is `null` when `stage` is
 `null`.
 
 `next` is the earliest stage of the assignment that is not yet in force, with its

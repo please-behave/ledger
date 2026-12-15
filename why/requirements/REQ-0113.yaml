@@ -6,9 +6,10 @@ description: >-
   repository: the worst outcome in force and the Rule Sets that are not met.
   The summary must be the row of the kept timeline of REQ-0112 that applies
   at the time of the read, as REQ-0108 evaluates it. The worst outcome is the
-  first of `no_evidence`, `missing`, `outdated`, `failing` and `met` that a
-  required Rule Set has, and the reasons are the Rule Sets that are not met,
-  each with its outcome, worst first, then by Rule Set source, directory and
+  first of `no_evidence`, `missing`, `outdated`, `failing`, `waived` and
+  `met` that a required Rule Set has, and the reasons are the Rule Sets that
+  are not met, each with its outcome and for a waived one the reason and
+  expiry of its waiver, worst first, then by Rule Set source, directory and
   identifier. A repository with no Rule Set in force must have no summary.
   The summary must cover only the entries the overview returns under
   why:DEC-0037 and add no evaluation of the policies of the owner to the
@@ -20,4 +21,5 @@ rationale: >-
 decisions:
   - DEC-0008
   - why:DEC-0045
+  - why:DEC-0046
   - why:DEC-0037

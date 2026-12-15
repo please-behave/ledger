@@ -19,6 +19,7 @@ scope_counts as materialized (
            count(*) filter (where outcome = 'missing') as missing,
            count(*) filter (where outcome = 'outdated') as outdated,
            count(*) filter (where outcome = 'failing') as failing,
+           count(*) filter (where outcome = 'waived') as waived,
            count(*) filter (where outcome = 'met') as met
     from evaluated
     group by policy_source, policy_path, policy_ref, assignment
@@ -66,7 +67,7 @@ select coalesce(jsonb_agg(jsonb_build_object(
             'outcomes', case when current_stage.stage_date is not null then jsonb_build_object(
                 'no_evidence', coalesce(oc.no_evidence, 0), 'missing', coalesce(oc.missing, 0),
                 'outdated', coalesce(oc.outdated, 0), 'failing', coalesce(oc.failing, 0),
-                'met', coalesce(oc.met, 0)) end,
+                'waived', coalesce(oc.waived, 0), 'met', coalesce(oc.met, 0)) end,
             'next', case when next_stage.stage_date is not null then jsonb_build_object(
                 'date', next_stage.stage_date::text, 'minimum_version', next_stage.minimum_version,
                 'ready', coalesce(r.ready, 0), 'not_ready', coalesce(r.not_ready, 0)) end

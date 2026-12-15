@@ -1,8 +1,10 @@
 -- Requires the CTE `requirements`: per repository and Rule Set the strictest minimum in force
--- (minimum_version_key) and whether the repository has check evidence.
+-- (minimum_version_key), whether the repository has check evidence, and the reason and expiry date
+-- of the waiver in force (waiver_reason, waiver_expires), which are null without one.
 evaluated as materialized (
     select q.*, bound.version as bound_version, coalesce(bound.non_passing_members, '[]'::jsonb) as non_passing_members,
            case
+               when q.waiver_expires is not null then 'waived'
                when not q.evidenced then 'no_evidence'
                when bound.version is null then 'missing'
                when bound.version_key < q.minimum_version_key then 'outdated'

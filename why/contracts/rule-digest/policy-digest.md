@@ -1,7 +1,7 @@
 # Canonical policy digest
 
 Start with the complete parsed [policy document](../ingest/policy-document.md).
-Remove the top-level `kind` and `format`. Write its top-level version in
+Remove the top-level `kind` and `format`, and `waivers` when it is empty. Write its top-level version in
 two-part form when the patch is zero, so `A.B` and `A.B.0` produce the same
 digest. Stage minimum version strings retain their declared spelling.
 
@@ -10,7 +10,8 @@ ascending Unicode code point order, comparing strings after the scheme 2 line
 ending normalization. Sort the stages of each assignment by ascending date.
 Sort assignments lexicographically by Rule Set `(source, path, id)` and the
 sorted class list. Break ties by the sequence of sorted stage
-`(date, minimum_version)` pairs. Compare strings in these ordering keys after
+`(date, minimum_version)` pairs. Sort waivers by repository, then by Rule Set
+`(source, path, id)`. Compare strings in these ordering keys after
 the scheme 2 line ending normalization.
 
 Serialize the resulting object using the [scheme 2 JSON rules](digest.md),

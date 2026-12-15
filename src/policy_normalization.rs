@@ -21,6 +21,12 @@ struct Rows {
     stage_positions: Vec<i32>,
     stage_dates: Vec<String>,
     stage_versions: Vec<String>,
+    waiver_repositories: Vec<String>,
+    waiver_sources: Vec<String>,
+    waiver_paths: Vec<String>,
+    waiver_ids: Vec<String>,
+    waiver_reasons: Vec<String>,
+    waiver_expiries: Vec<String>,
 }
 
 impl Rows {
@@ -57,11 +63,19 @@ impl Rows {
                 rows.stage_versions.push(stage.minimum_version.clone());
             }
         }
+        for waiver in &body.waivers {
+            rows.waiver_repositories.push(waiver.repository.clone());
+            rows.waiver_sources.push(waiver.rule_set.source.clone());
+            rows.waiver_paths.push(waiver.rule_set.path.clone());
+            rows.waiver_ids.push(waiver.rule_set.id.clone());
+            rows.waiver_reasons.push(waiver.reason.clone());
+            rows.waiver_expiries.push(waiver.expires.clone());
+        }
         rows
     }
 }
 
-/// Writes the classes, assignments and stages of a registration. Rows that exist stay as they are.
+/// Writes the classes, assignments, stages and waivers of a registration. Rows that exist stay as they are.
 pub(crate) async fn store(
     connection: &mut PgConnection,
     source: &str,
@@ -149,6 +163,27 @@ pub(crate) async fn store(
     .bind(&rows.stage_versions)
     .execute(&mut *connection)
     .await?;
+    sqlx::query(AssertSqlSafe(format!(
+        "insert into policy_waivers
+         (source, path, ref, version_key, repository, rule_set_source, rule_set_path, rule_set_id,
+          reason, expires)
+         select {key}, repository, rule_set_source, rule_set_path, rule_set_id, reason, expires::date
+         from unnest($5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[])
+             as waiver(repository, rule_set_source, rule_set_path, rule_set_id, reason, expires)
+         on conflict do nothing"
+    )))
+    .bind(source)
+    .bind(path)
+    .bind(branch_ref)
+    .bind(version_key)
+    .bind(&rows.waiver_repositories)
+    .bind(&rows.waiver_sources)
+    .bind(&rows.waiver_paths)
+    .bind(&rows.waiver_ids)
+    .bind(&rows.waiver_reasons)
+    .bind(&rows.waiver_expiries)
+    .execute(&mut *connection)
+    .await?;
     Ok(())
 }
 
@@ -188,6 +223,10 @@ pub async fn backfill(pool: &PgPool) -> Result<usize> {
                and not exists (
                    select 1 from policy_assignments a
                    where (a.source, a.path, a.ref, a.version_key)
+                       = (r.source, r.path, r.ref, r.version_key))
+               and not exists (
+                   select 1 from policy_waivers w
+                   where (w.source, w.path, w.ref, w.version_key)
                        = (r.source, r.path, r.ref, r.version_key))
              order by source, path, ref, version_key
              limit $5",

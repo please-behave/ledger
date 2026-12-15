@@ -86,16 +86,40 @@ const FRESH_SUMMARY: &str = concat!(
             case when bool_or(outcome = 'no_evidence') then 'no_evidence'
                  when bool_or(outcome = 'missing') then 'missing'
                  when bool_or(outcome = 'outdated') then 'outdated'
-                 when bool_or(outcome = 'failing') then 'failing' else 'met' end,
-            coalesce(jsonb_agg(jsonb_build_object(
+                 when bool_or(outcome = 'failing') then 'failing'
+                 when bool_or(outcome = 'waived') then 'waived' else 'met' end,
+            coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
                 'set', jsonb_build_object('source', rule_set_source, 'path', rule_set_path, 'id', rule_set_id),
-                'outcome', outcome
-            ) order by array_position(array['no_evidence', 'missing', 'outdated', 'failing'], outcome),
+                'outcome', outcome, 'reason', waiver_reason, 'expires', waiver_expires::text
+            )) order by array_position(array['no_evidence', 'missing', 'outdated', 'failing', 'waived'], outcome),
                        rule_set_source, rule_set_path, rule_set_id) filter (where outcome <> 'met'), '[]'::jsonb)
      from evaluated
      group by repository
      order by repository"
 );
+
+// The waivers of a fresh evaluation of the scope, of every date, that the kept requirements keep.
+const FRESH_WAIVERS: &str = concat!(
+    "with repositories as (
+         select platform, host, owner, name, repository, archived, fork from repository_inventory
+     ), ",
+    include_str!("../src/policy_scope.sql"),
+    ", evaluation_date as (select date '0001-01-01' as day), ",
+    include_str!("../src/policy_evaluation.sql"),
+    "
+     select repository, rule_set_id, policy_source, policy_version, reason, expires::text
+     from waivers
+     where (repository, rule_set_source, rule_set_path, rule_set_id) in (
+         select repository, rule_set_source, rule_set_path, rule_set_id from scoped)
+     order by 1, 2"
+);
+
+const KEPT_WAIVERS: &str = "
+    select repository, rule_set_id, policy_source, policy_version, reason, expires::text
+    from repository_policy_waivers
+    order by 1, 2";
+
+type Waiver = (String, String, String, String, String, String);
 
 // The newest kept row of each repository that applies at the date.
 const KEPT_SUMMARY: &str = "
@@ -172,6 +196,17 @@ impl World {
     }
 
     async fn register(&self, version: &str, classes: Value, assignments: Value) {
+        self.register_waiving(version, classes, assignments, json!([]))
+            .await;
+    }
+
+    async fn register_waiving(
+        &self,
+        version: &str,
+        classes: Value,
+        assignments: Value,
+        waivers: Value,
+    ) {
         let (status, body) = self
             .submit(
                 "/v1/policy-registrations",
@@ -181,7 +216,8 @@ impl World {
                         "source": POLICY, "path": ".", "version": version, "commit": COMMIT,
                         "document": {
                             "kind": "please-behave/policy", "format": 2, "version": version,
-                            "classes": classes, "assignments": assignments
+                            "classes": classes, "assignments": assignments,
+                            "waivers": waivers
                         }
                     }]
                 }),
@@ -233,6 +269,21 @@ impl World {
         assert_eq!(kept.len(), expected, "{step}");
         self.assert_summaries_equal_fresh(step, &[0, 10, 31, 90])
             .await;
+        kept
+    }
+
+    /// The kept waivers equal those of a fresh evaluation, and there are `expected`.
+    async fn assert_waivers_equal_fresh(&self, step: &str, expected: usize) -> Vec<Waiver> {
+        let fresh: Vec<Waiver> = sqlx::query_as(FRESH_WAIVERS)
+            .fetch_all(&self.pool)
+            .await
+            .expect("fresh waivers");
+        let kept: Vec<Waiver> = sqlx::query_as(KEPT_WAIVERS)
+            .fetch_all(&self.pool)
+            .await
+            .expect("kept waivers");
+        assert_eq!(kept, fresh, "{step}");
+        assert_eq!(kept.len(), expected, "{step}");
         kept
     }
 
@@ -556,4 +607,81 @@ async fn the_backfill_writes_the_kept_summaries_and_can_run_again() {
         .assert_summaries_equal_fresh("the backfill", &dates)
         .await;
     assert_eq!(after, expected);
+}
+
+fn waiver(repository: &str, set: &str, reason: &str, expires: &str) -> Value {
+    json!({
+        "repository": format!("github.com/acme/{repository}"),
+        "rule_set": { "source": SETS, "path": "sets", "id": set },
+        "reason": reason, "expires": expires
+    })
+}
+
+// @verifies REQ-0110, REQ-0112: the kept waivers and the summary at each date, a waiver expiry included, equal a fresh evaluation after each trigger.
+#[tokio::test]
+async fn the_kept_waivers_and_summaries_equal_a_fresh_evaluation_after_each_trigger() {
+    let (mut world, _database) = World::start().await;
+    world.sync("acme", &repositories()).await;
+    let waivers = json!([
+        waiver("gold", "base", "Replaced next quarter.", &day(10)),
+        waiver("gold", "gold", "Gold tier ends.", &day(45)),
+        waiver("silver", "gold", "Not required of silver.", &day(10)),
+        waiver("archived", "base", "Archived anyway.", &day(10)),
+        waiver("silver", "base", "Expired already.", &day(-1)),
+    ]);
+    world
+        .register_waiving("1.0", classes(), assignments("2.0"), waivers.clone())
+        .await;
+    world
+        .assert_waivers_equal_fresh("a registration without binding", 0)
+        .await;
+
+    world.binding("/v1/policy-bindings").await;
+    let bound = world.assert_waivers_equal_fresh("a binding", 3).await;
+    assert_eq!(
+        bound
+            .iter()
+            .map(|row| (row.0.as_str(), row.1.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("github.com/acme/gold", "base"),
+            ("github.com/acme/gold", "gold"),
+            ("github.com/acme/silver", "base")
+        ],
+        "only waivers of a requirement are kept, an expired one too"
+    );
+    world.check("github.com/acme/gold").await;
+    world
+        .assert_kept_equals_fresh("a check attestation", 9)
+        .await;
+    world
+        .assert_summaries_equal_fresh("a waiver expiry", &[0, 9, 10, 44, 45, 46])
+        .await;
+    let gold: Vec<String> = sqlx::query_scalar(
+        "select applies_from::text from repository_policy_summaries
+         where repository = 'github.com/acme/gold' order by applies_from",
+    )
+    .fetch_all(&world.pool)
+    .await
+    .expect("the timeline");
+    assert_eq!(gold, [day(0), day(10), day(30), day(45)]);
+
+    world
+        .register_waiving(
+            "1.1",
+            classes(),
+            assignments("2.0"),
+            json!([waiver("gold", "base", "Extended.", &day(20))]),
+        )
+        .await;
+    let registered = world
+        .assert_waivers_equal_fresh("a registration that drops waivers", 1)
+        .await;
+    assert_eq!(registered[0].3, "1.1");
+    world
+        .assert_summaries_equal_fresh("the new version", &[0, 19, 20])
+        .await;
+
+    world.binding("/v1/policy-bindings/remove").await;
+    world.assert_waivers_equal_fresh("an unbinding", 0).await;
 }

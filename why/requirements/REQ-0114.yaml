@@ -13,7 +13,7 @@ description: >-
   the stage in force with its date and minimum version, and the number of
   visible repositories in its scope. Against the minimum of that stage alone,
   and not merged with other assignments, it must return the number of those
-  repositories per outcome of REQ-0108. For the next stage of the assignment,
+  repositories per outcome of REQ-0108, `waived` included. For the next stage of the assignment,
   which is not yet in force, it must return its date and minimum version and the
   numbers of repositories that are ready for it and that are not, with readiness
   as REQ-0109 defines it. The stage and the outcomes must be absent when no

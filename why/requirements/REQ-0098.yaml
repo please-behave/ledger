@@ -8,7 +8,8 @@ description: >-
   class or repository of a repository list, one row for each assignment at its
   position in the document with its Rule Set identity, one row for each class
   an assignment references, and one row for each of its stages with the date
-  and minimum version. A repeated or conflicting registration must leave the
+  and minimum version, and one row for each waiver with its repository, Rule
+  Set, reason and expiry date. A repeated or conflicting registration must leave the
   rows of the first registration unchanged.
 rationale: >-
   Evaluating repositories against policies needs the selectors, assignments

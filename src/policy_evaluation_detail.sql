@@ -61,6 +61,45 @@ sets as (
                      >= a.minimum_version_key
            ) as ready
     from announced as a
+), waiver_readiness as (
+    select w.*,
+           merged.minimum_version_key is null or (
+               exists (
+                   select 1 from repository_current_attestations as t
+                   where t.repository = w.repository and t.execution_points @> array['check']
+               ) and exists (
+                   select 1
+                   from repository_current_rule_set_completeness as c
+                   where c.repository = w.repository
+                     and (c.rule_set_source, c.rule_set_path, c.rule_set_id)
+                         = (w.rule_set_source, w.rule_set_path, w.rule_set_id)
+                     and c.registered and c.complete
+                     and array[split_part(c.version, '.', 1)::numeric, split_part(c.version, '.', 2)::numeric,
+                               coalesce(nullif(split_part(c.version, '.', 3), '')::numeric, 0)]
+                         >= merged.minimum_version_key
+               )
+           ) as ready
+    from waivers as w
+    left join lateral (
+        select t.minimum_version_key
+        from (
+            select distinct source, path, ref, version_key, position
+            from scoped as s
+            where (s.repository, s.rule_set_source, s.rule_set_path, s.rule_set_id)
+                  = (w.repository, w.rule_set_source, w.rule_set_path, w.rule_set_id)
+        ) as a
+        cross join lateral (
+            select minimum_version_key
+            from policy_assignment_stages as u
+            where (u.source, u.path, u.ref, u.version_key, u.position)
+                  = (a.source, a.path, a.ref, a.version_key, a.position)
+              and u.stage_date <= w.expires
+            order by u.stage_date desc
+            limit 1
+        ) as t
+        order by t.minimum_version_key desc
+        limit 1
+    ) as merged on true
 ), detail as (
 select coalesce(jsonb_agg(jsonb_build_object(
     'set', jsonb_build_object('source', s.rule_set_source, 'path', s.rule_set_path, 'id', s.rule_set_id),
@@ -72,6 +111,11 @@ select coalesce(jsonb_agg(jsonb_build_object(
     'bound_version', e.bound_version,
     'outcome', e.outcome,
     'non_passing_members', coalesce(e.non_passing_members, '[]'::jsonb),
+    'waiver', case when w.repository is not null then jsonb_build_object(
+        'reason', w.reason, 'expires', w.expires::text,
+        'policy', jsonb_build_object('source', w.policy_source, 'path', w.policy_path,
+                                     'ref', w.policy_ref, 'version', w.policy_version),
+        'ready', w.ready) end,
     'announced', coalesce((
         select jsonb_agg(jsonb_build_object(
             'date', a.stage_date::text, 'minimum_version', a.minimum_version, 'ready', a.ready
@@ -84,6 +128,9 @@ select coalesce(jsonb_agg(jsonb_build_object(
 from sets as s
 left join evaluated as e
   on (e.repository, e.rule_set_source, e.rule_set_path, e.rule_set_id)
+     = (s.repository, s.rule_set_source, s.rule_set_path, s.rule_set_id)
+left join waiver_readiness as w
+  on (w.repository, w.rule_set_source, w.rule_set_path, w.rule_set_id)
      = (s.repository, s.rule_set_source, s.rule_set_path, s.rule_set_id)
 )
 select case when exists (select 1 from repositories) then (select sets from detail) end

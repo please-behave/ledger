@@ -32,6 +32,16 @@ highest minimum version over the applying assignments is the minimum in force.
 Among equal minimums the earliest stage date, then the lowest policy source,
 directory, branch and assignment position name the source.
 
+Waivers of the active policy versions of the owner apply to the owner's own
+repositories. A waiver is in force until the day before its `expires` date, in
+UTC, and only for a repository and Rule Set that an applying assignment
+requires; a waiver for a repository outside every class, or for a Rule Set
+that no applying assignment requires of it, has no effect. A waiver in any of
+these policies waives the repository and Rule Set as a whole, whichever
+policy sets the minimum. Of several waivers for one repository and Rule Set,
+the one with the latest expiry applies, then the one of the lowest policy
+source, directory and branch.
+
 Announced stages are those that are not yet in force. For each date of an
 announced stage of an applying assignment, the minimum at that date is the
 highest minimum over the applying assignments, each with its stage in force at
@@ -51,6 +61,7 @@ newest attestation containing `check`, with the completeness the ledger keeps
 | `outdated` | No bound version of the Rule Set reaches the minimum. |
 | `failing` | A bound version reaches the minimum, but none of them that does is registered and complete. |
 | `met` | A bound version reaches the minimum, is registered and complete. |
+| `waived` | A waiver is in force for the repository and Rule Set, whatever the outcome above would be. |
 
 Versions compare by numeric major, minor and patch, with an omitted patch
 counted as zero. A Rule Set required only by an announced stage has `outcome`,
@@ -68,6 +79,13 @@ version, or `null` when none is bound. `non_passing_members` are those of the
 stage reports whether the repository would be met by it, which is the case
 when a registered, complete version of the Rule Set at least as high as its
 minimum is bound at `check`.
+
+`waiver` is the waiver in force for the Rule Set, or `null`: its `reason`, its
+`expires` date, the policy repository, directory, branch and version that
+declares it, and whether the repository is `ready` for its expiry, which is
+previewed like an announced stage against the minimum in force on the expiry
+date, merged over the applying assignments. Without a stage in force on that
+date the repository is ready.
 
 Consumers must escape the stored text for display. The read changes no stored
 data.

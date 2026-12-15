@@ -98,13 +98,14 @@ Each entry may include `policy`, the summary of the repository against the
 governance policies bound to its owner (why:DEC-0045). It is `null`
 when no Rule Set is in force for the repository, which includes an archived
 repository. Otherwise `outcome` is the worst outcome of the required Rule
-Sets, the first of `no_evidence`, `missing`, `outdated`, `failing` and `met`,
-and `reasons` lists each required Rule Set that is not met with its `set`
-(source, directory and identifier) and `outcome`, worst first, then by
-source, directory and identifier. `reasons` is empty for `met`. The outcomes
+Sets, the first of `no_evidence`, `missing`, `outdated`, `failing`, `waived`
+and `met`, and `reasons` lists each required Rule Set that is not met with its
+`set` (source, directory and identifier) and `outcome`, worst first, then by
+source, directory and identifier; a waived Rule Set also carries the `reason`
+and `expires` date of its waiver. `reasons` is empty for `met`. The outcomes
 are those of the [repository policy read](repository-policy.md), whose
 evaluation the summary shares. The summary is the newest kept row that applies at the time
-of the read, so that a stage takes force at its date without a recomputation. The field is optional in the schema, so adding
+of the read, so that a stage takes force and a waiver expires at its date without a recomputation. The field is optional in the schema, so adding
 it keeps the compatibility version.
 
 ## Latest reports
@@ -129,7 +130,7 @@ The query parameters `policy_source`, `policy_path`, `policy_ref` and
 directory, branch and the position of the assignment. With them the overview
 contains only the entries of the visible, non-archived repositories in the
 scope of that assignment. The optional `outcome` (`no_evidence`, `missing`,
-`outdated`, `failing` or `met`) narrows them to the repositories with that
+`outdated`, `failing`, `waived` or `met`) narrows them to the repositories with that
 outcome against the stage in force of the assignment, the outcome the summary
 counts. A repository of an assignment of which no stage is in force has no
 outcome. Naming only part of the assignment, an outcome without an assignment,

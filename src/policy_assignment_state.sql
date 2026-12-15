@@ -1,8 +1,9 @@
 -- Requires the CTEs `candidates` (column `repository`) and `selected` (columns `policy_source`,
--- `policy_path`, `policy_ref`, `assignment`). It reads the kept requirements and no other policy
--- state: per repository and selected assignment the stage in force today, so that `requirements`
--- follows `policy_outcome.sql` for the outcome against that assignment alone, and the next stage
--- with whether the repository is ready for it, as the detail read decides readiness.
+-- `policy_path`, `policy_ref`, `assignment`). It reads the kept requirements and waivers and no
+-- other policy state: per repository and selected assignment the stage in force today, so that
+-- `requirements` follows `policy_outcome.sql` for the outcome against that assignment alone, and
+-- the next stage with whether the repository is ready for it, as the detail read decides
+-- readiness.
 assignment_today as (
     select (statement_timestamp() at time zone 'utc')::date as day
 ), kept_stages as materialized (
@@ -42,7 +43,7 @@ assignment_today as (
     join repository_policy_requirements as k
       using (repository, rule_set_source, rule_set_path, rule_set_id)
 ), requirements as materialized (
-    select q.*, k.evidenced
+    select q.*, k.evidenced, w.reason as waiver_reason, w.expires as waiver_expires
     from (
         select distinct on (repository, rule_set_source, rule_set_path, rule_set_id,
                             policy_source, policy_path, policy_ref, assignment)
@@ -54,4 +55,8 @@ assignment_today as (
     ) as q
     join repository_policy_requirements as k
       using (repository, rule_set_source, rule_set_path, rule_set_id)
+    left join repository_policy_waivers as w
+      on (w.repository, w.rule_set_source, w.rule_set_path, w.rule_set_id)
+         = (q.repository, q.rule_set_source, q.rule_set_path, q.rule_set_id)
+     and w.expires > (select day from assignment_today)
 )

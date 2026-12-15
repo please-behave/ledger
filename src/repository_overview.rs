@@ -1,6 +1,6 @@
 use crate::config::OverviewConfig;
 use crate::viewer_access::{Visibility, visible_repositories_sql};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgPool, types::Json};
 
@@ -106,6 +106,10 @@ struct PolicySummary {
 struct PolicyReason {
     set: RuleSetKey,
     outcome: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expires: Option<NaiveDate>,
 }
 
 #[derive(Deserialize, Serialize)]

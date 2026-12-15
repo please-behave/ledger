@@ -191,6 +191,7 @@
                 "missing",
                 "outdated",
                 "failing",
+                "waived",
                 "met"
               ],
               "properties": {
@@ -204,6 +205,9 @@
                   "$ref": "#/$defs/count"
                 },
                 "failing": {
+                  "$ref": "#/$defs/count"
+                },
+                "waived": {
                   "$ref": "#/$defs/count"
                 },
                 "met": {

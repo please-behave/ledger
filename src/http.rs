@@ -783,7 +783,14 @@ impl OverviewQuery {
     /// The assignment filter: all of the policy repository, directory, branch and assignment
     /// position or none of them, and an outcome only with an assignment.
     fn filter(self) -> Result<Option<AssignmentFilter>, StatusCode> {
-        const OUTCOMES: [&str; 5] = ["no_evidence", "missing", "outdated", "failing", "met"];
+        const OUTCOMES: [&str; 6] = [
+            "no_evidence",
+            "missing",
+            "outdated",
+            "failing",
+            "waived",
+            "met",
+        ];
         let text = |value: &str| !value.is_empty() && !value.contains('\0');
         match (
             self.policy_source,

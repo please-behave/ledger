@@ -6,12 +6,13 @@ description: >-
   on the same triggers, the ledger must replace the kept summary timeline of
   the affected repositories. For each repository with a Rule Set in force or
   announced it must hold one row for today and one for each later date at
-  which a stage of one of its requirements takes force, each with the date
-  from which it applies, the worst outcome and the Rule Sets that are not met
-  with their outcome, worst first, evaluated with the stages in force on that
+  which a stage of one of its requirements takes force or its waiver expires,
+  each with the date from which it applies, the worst outcome and the Rule
+  Sets that are not met with their outcome, and for a waived one its reason
+  and expiry, worst first, evaluated with the stages in force on that
   date as REQ-0108 evaluates them, from the kept completeness. The worst
-  outcome is the first of `no_evidence`, `missing`, `outdated`, `failing` and
-  `met` that a required Rule Set has. A repository has no row for a date
+  outcome is the first of `no_evidence`, `missing`, `outdated`, `failing`,
+  `waived` and `met` that a required Rule Set has. A repository has no row for a date
   before any Rule Set is in force for it. The row that applies at a date is
   the newest row whose date is not later, served by an index on repository and
   date, and it must equal a fresh evaluation at that date after each trigger
@@ -25,3 +26,4 @@ rationale: >-
 decisions:
   - DEC-0008
   - why:DEC-0045
+  - why:DEC-0046

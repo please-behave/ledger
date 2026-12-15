@@ -115,6 +115,8 @@ pub(crate) struct PolicyBody {
     version: String,
     pub(crate) classes: BTreeMap<String, Class>,
     pub(crate) assignments: Vec<Assignment>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) waivers: Vec<Waiver>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -130,6 +132,14 @@ pub(crate) struct Assignment {
     pub(crate) rule_set: RuleSetIdentity,
     pub(crate) classes: Vec<String>,
     pub(crate) stages: Vec<Stage>,
+}
+
+#[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+pub(crate) struct Waiver {
+    pub(crate) repository: String,
+    pub(crate) rule_set: RuleSetIdentity,
+    pub(crate) reason: String,
+    pub(crate) expires: String,
 }
 
 #[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -183,7 +193,8 @@ impl Policy {
                     .iter()
                     .map(|item| item.stages.len())
                     .sum::<usize>()
-                    <= limits.stages,
+                    <= limits.stages
+                && document.waivers.len() <= limits.waivers,
             "policy exceeds the document bounds"
         );
         document.canonical_digest(limits)
@@ -219,6 +230,20 @@ impl PolicyBody {
             assignment.canonicalize(&self.classes)?;
         }
         canonical.assignments.sort_unstable();
+        for waiver in &mut canonical.waivers {
+            ensure!(
+                valid_source(&waiver.repository) && valid_source(&waiver.rule_set.source),
+                "invalid waiver repository or Rule Set source"
+            );
+            waiver.rule_set.path = normalize_line_endings(&waiver.rule_set.path);
+        }
+        canonical.waivers.sort_unstable();
+        ensure!(
+            canonical.waivers.windows(2).all(|pair| {
+                (&pair[0].repository, &pair[0].rule_set) != (&pair[1].repository, &pair[1].rule_set)
+            }),
+            "a policy waives a repository and Rule Set at most once"
+        );
         digest_v2(&canonical)
     }
 }

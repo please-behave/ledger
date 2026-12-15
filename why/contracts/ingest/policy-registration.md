@@ -20,7 +20,7 @@ computed digest. `created` appends the first registration for the key.
 means its digest differs. The first entry keeps its declared envelope version,
 commit, sender, document and registration time, including on concurrent or
 repeated delivery. The ledger stores the classes, assignments and stages of a
-created registration as rows in the same transaction, so that policies can be
+created registration, and its waivers, as rows in the same transaction, so that policies can be
 evaluated without parsing the document. Invalid batches return HTTP 400, or 413
 for a body above the byte limit.
 
@@ -34,3 +34,4 @@ body limit still applies.
 | `LEDGER_POLICY_MAX_ASSIGNMENTS` | 100 | Assignments per document |
 | `LEDGER_POLICY_MAX_STAGES` | 256 | Total stages across a document |
 | `LEDGER_POLICY_MAX_REPOSITORIES` | 256 | Repositories per explicit list |
+| `LEDGER_POLICY_MAX_WAIVERS` | 256 | Waivers per document |

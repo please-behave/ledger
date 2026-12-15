@@ -109,7 +109,7 @@
       "additionalProperties": false,
       "required": ["outcome", "reasons"],
       "properties": {
-        "outcome": { "enum": ["no_evidence", "missing", "outdated", "failing", "met"] },
+        "outcome": { "enum": ["no_evidence", "missing", "outdated", "failing", "waived", "met"] },
         "reasons": {
           "type": "array",
           "items": {
@@ -127,8 +127,13 @@
                   "id": { "type": "string" }
                 }
               },
-              "outcome": { "enum": ["no_evidence", "missing", "outdated", "failing"] }
-            }
+              "outcome": { "enum": ["no_evidence", "missing", "outdated", "failing", "waived"] },
+              "reason": { "type": "string" },
+              "expires": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }
+            },
+            "if": { "properties": { "outcome": { "const": "waived" } } },
+            "then": { "required": ["reason", "expires"] },
+            "else": { "not": { "anyOf": [{ "required": ["reason"] }, { "required": ["expires"] }] } }
           }
         }
       }

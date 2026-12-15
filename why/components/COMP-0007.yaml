@@ -22,19 +22,19 @@ scope:
   - >-
     Defines the tables for owner administrator snapshots, policy registrations and policy binding events.
   - >-
-    Defines the tables for the current and historical property values of repositories and for the normalized classes, assignments and stages of policy registrations.
+    Defines the tables for the current and historical property values of repositories and for the normalized classes, assignments, stages and waivers of policy registrations.
   - >-
     Defines the tables for the current attestations, deployments, release, head, evidenced head and Rule Set completeness of each repository and the indexes that serve their rebuild.
   - >-
     Keeps the completeness of the Rule Sets bound in the newest check attestation of each repository at ingest and at Rule Set registration, backfills it from earlier attestations and serves the Rule Set compliance and the completed Rule Sets from it.
   - >-
-    Appends policy registrations with their normalized classes, assignments and stages in one transaction, backfills the rows of earlier registrations and reads their version history by source.
+    Appends policy registrations with their normalized classes, assignments, stages and waivers in one transaction, backfills the rows of earlier registrations and reads their version history by source.
   - >-
     Appends owner-authorized policy binding changes and reads the active bindings and event history for a visible owner.
   - >-
     Summarizes, per assignment of the policies an owner binds, the visible repositories in scope, the outcomes against the stage in force and the readiness for the next stage from the kept requirements, with the member count of each class.
   - >-
-    Evaluates the repositories visible to a viewer against the active policy bindings of their owners from the stored classes, assignments, stages, property values and Rule Set completeness, and serves the policy read of one repository from it.
+    Evaluates the repositories visible to a viewer against the active policy bindings of their owners from the stored classes, assignments, stages, waivers, property values and Rule Set completeness, and serves the policy read of one repository from it.
   - >-
     Serves the paged and filtered reads of attestations, rules, Rule Sets, releases, deployments and commit evidence.
   - >-
@@ -110,6 +110,8 @@ files:
   - migrations/20261214000007_create_current_observation_gaps.sql
   - migrations/20261214000008_create_repository_policy_requirements.sql
   - migrations/20261214000009_create_repository_policy_summaries.sql
+  - migrations/20261215000000_create_policy_waivers.sql
+  - migrations/20261215000001_validate_policy_summary_outcomes.sql
 depends_on:
   - COMP-0003
   - COMP-0004

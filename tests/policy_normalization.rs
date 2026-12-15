@@ -261,6 +261,58 @@ async fn an_empty_registration_writes_no_rows() {
     assert_eq!(row_count(&pool).await, 0);
 }
 
+// @verifies REQ-0098: each waiver is one row with its repository, Rule Set, reason and expiry.
+#[tokio::test]
+async fn a_created_registration_writes_a_row_per_waiver() {
+    let postgres = postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start(pool.clone()).await;
+    let mut waived = document("2.7");
+    waived["waivers"] = json!([
+        {
+            "repository": "github.com/example/zeta",
+            "rule_set": { "source": "github.com/example/standards", "path": "sets", "id": "release" },
+            "reason": "Replaced by example/omega.", "expires": "2027-03-31"
+        },
+        {
+            "repository": "github.com/example/alpha",
+            "rule_set": { "source": "github.com/example/standards", "path": "sets", "id": "base" },
+            "reason": "Fork of a foreign project.", "expires": "2027-06-30"
+        }
+    ]);
+
+    assert_eq!(register(address, "2.7", waived).await, "created");
+    let rows: Vec<(String, String, String, String, String)> = sqlx::query_as(
+        "select repository, rule_set_source || '/' || rule_set_path, rule_set_id, reason,
+                expires::text
+         from policy_waivers where (source, ref) = ($1, $2) order by repository",
+    )
+    .bind(SOURCE)
+    .bind(REF)
+    .fetch_all(&pool)
+    .await
+    .expect("waiver rows");
+    assert_eq!(
+        rows,
+        [
+            (
+                "github.com/example/alpha".to_owned(),
+                "github.com/example/standards/sets".to_owned(),
+                "base".to_owned(),
+                "Fork of a foreign project.".to_owned(),
+                "2027-06-30".to_owned()
+            ),
+            (
+                "github.com/example/zeta".to_owned(),
+                "github.com/example/standards/sets".to_owned(),
+                "release".to_owned(),
+                "Replaced by example/omega.".to_owned(),
+                "2027-03-31".to_owned()
+            )
+        ]
+    );
+}
+
 // @verifies REQ-0099: the backfill fills earlier registrations in batches and can run twice.
 #[tokio::test]
 async fn the_backfill_normalizes_stored_registrations_and_is_idempotent() {

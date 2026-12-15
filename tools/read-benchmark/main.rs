@@ -174,21 +174,7 @@ async fn main() -> Result<()> {
     ledger::platform_facts::backfill_current_evidenced_heads(&pool).await?;
     ledger::platform_facts::backfill_current_observation_gaps(&pool).await?;
     ledger::policy_requirements::backfill_policy_requirements(&pool).await?;
-    // Analyze the fixture's tables without touching other schemas.
-    sqlx::raw_sql(
-        "analyze attestations, attestation_results, repository_current_attestations, repository_current_releases, \
-         repository_current_deployments, repository_current_heads, repository_current_evidenced_heads, repository_current_observation_gaps, \
-         repository_current_rule_set_completeness, repository_policy_requirements, \
-         repository_policy_requirement_stages, repository_policy_summaries, rule_registrations, rule_set_registrations, \
-         policy_registrations, policy_classes, policy_class_values, policy_assignments, \
-         policy_assignment_classes, policy_assignment_stages, policy_binding_events, \
-         release_facts, deployment_events, deployment_targets, repository_inventory, \
-         repository_access, repository_access_users, repository_properties, \
-         repository_property_history, repository_head_observations, collector_heartbeats, \
-         owner_administrators, owner_administrator_users",
-    )
-    .execute(&pool)
-    .await?;
+    analyze(&pool).await?;
     println!(
         "Seed {}: {} repositories of {} owners, {} attestations with {} results, \
          {} viewers with {} access rows per repository, {} policies with {normalized} normalized \
@@ -430,6 +416,26 @@ async fn seed_schema(pool: &PgPool, data: &Dataset, scale: &Scale) -> Result<()>
         .await
         .context("cannot seed the benchmark schema")?;
     transaction.commit().await?;
+    Ok(())
+}
+
+/// Analyzes the fixture's tables without touching other schemas.
+async fn analyze(pool: &PgPool) -> Result<()> {
+    sqlx::raw_sql(
+        "analyze attestations, attestation_results, repository_current_attestations, repository_current_releases, \
+         repository_current_deployments, repository_current_heads, repository_current_evidenced_heads, repository_current_observation_gaps, \
+         repository_current_rule_set_completeness, repository_policy_requirements, \
+         repository_policy_requirement_stages, repository_policy_summaries, rule_registrations, rule_set_registrations, \
+         policy_registrations, policy_classes, policy_class_values, policy_assignments, \
+         policy_assignment_classes, policy_assignment_stages, policy_waivers, \
+         repository_policy_waivers, policy_binding_events, \
+         release_facts, deployment_events, deployment_targets, repository_inventory, \
+         repository_access, repository_access_users, repository_properties, \
+         repository_property_history, repository_head_observations, collector_heartbeats, \
+         owner_administrators, owner_administrator_users",
+    )
+    .execute(pool)
+    .await?;
     Ok(())
 }
 

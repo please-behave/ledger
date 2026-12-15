@@ -24,7 +24,15 @@ description: >-
   applying assignments, each at its stage in force on that date, and only a
   date at which it exceeds the minimum before it, beginning with the minimum
   in force, must be reported with the date it takes force, its minimum
-  version and whether the set would be met by it. The evaluation must cover
+  version and whether the set would be met by it. A waiver of a policy bound
+  by the owner of the repository must set the outcome of its repository and
+  Rule Set to `waived` before its expiry date, whichever policy sets the
+  minimum, as why:DEC-0046 decides; of several waivers the one with the
+  latest expiry, then the lowest policy source, directory and branch, must
+  apply, and a waiver for a repository and Rule Set that no applying
+  assignment requires must have no effect. The expiry of a waiver must be
+  previewed as ready or not ready against the minimum in force on its
+  date, merged as for an announced stage. The evaluation must cover
   only repositories visible to the viewer under why:DEC-0037.
 rationale: >-
   Consumers display the policy state of a repository without computing it,
@@ -32,4 +40,5 @@ rationale: >-
   force.
 decisions:
   - why:DEC-0045
+  - why:DEC-0046
   - why:DEC-0037

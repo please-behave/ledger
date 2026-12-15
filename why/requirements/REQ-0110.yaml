@@ -13,7 +13,9 @@ description: >-
   REQ-0108 evaluates the scope, the kept requirements must hold every
   stage of every assignment that applies, with its date, minimum version and
   source (policy source, directory, branch, policy version and assignment
-  position), and whether the repository has a check attestation. They must
+  position), whether the repository has a check attestation, and the waiver
+  that applies under REQ-0108 with its reason, expiry and policy, also when
+  it has expired. They must
   hold no stage in force decision, so that a stage turning from announced to
   in force at its date needs no change, and they must equal a fresh
   evaluation of the scope after each of these changes. Concurrent changes of

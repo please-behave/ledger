@@ -127,11 +127,18 @@ async fn registers_the_digest_vectors_in_request_order() {
         .collect();
     entries[1]["commit"] = json!("a".repeat(64));
     let actual = outcomes(address, batch(entries)).await;
-    let expected: Vec<_> = ["created", "unchanged", "conflict", "created"]
-        .into_iter()
-        .zip(&vectors)
-        .map(|(outcome, vector)| json!({ "outcome": outcome, "digest": vector.digest }))
-        .collect();
+    let expected: Vec<_> = [
+        "created",
+        "unchanged",
+        "conflict",
+        "created",
+        "created",
+        "unchanged",
+    ]
+    .into_iter()
+    .zip(&vectors)
+    .map(|(outcome, vector)| json!({ "outcome": outcome, "digest": vector.digest }))
+    .collect();
     assert_eq!(actual, expected);
 
     let (sender, commit, document, digest): (String, String, Value, String) = sqlx::query_as(
@@ -252,6 +259,74 @@ async fn rejects_invalid_policy_batches_before_storage() {
     );
 }
 
+// @verifies REQ-0090: invalid, duplicate and unbounded waivers leave no partial writes.
+#[tokio::test]
+async fn rejects_invalid_waivers_before_storage() {
+    let pool = database::connect_lazily("postgres://unused@127.0.0.1:1/unused").expect("lazy pool");
+    let address = start(pool).await;
+    let sample = vectors()
+        .into_iter()
+        .find(|vector| {
+            vector
+                .input
+                .get("waivers")
+                .is_some_and(|w| w[0].is_object())
+        })
+        .expect("a vector with waivers")
+        .input;
+    let item = entry(sample.clone());
+    let mut duplicate = sample["waivers"][2].clone();
+    duplicate["reason"] = json!("Another reason.");
+    duplicate["expires"] = json!("2028-01-01");
+    let mut with_classes = sample["waivers"][0].clone();
+    with_classes["classes"] = json!(["everyone"]);
+    for (pointer, value) in [
+        ("/policies/1/document/waivers", json!({})),
+        ("/policies/1/document/waivers/1", duplicate),
+        ("/policies/1/document/waivers/0/reason", json!("")),
+        (
+            "/policies/1/document/waivers/0/reason",
+            json!("x".repeat(1025)),
+        ),
+        ("/policies/1/document/waivers/0/reason", json!("a\u{0}b")),
+        (
+            "/policies/1/document/waivers/0/expires",
+            json!("2027-02-29"),
+        ),
+        (
+            "/policies/1/document/waivers/0/expires",
+            json!("2027-01-01T00:00:00Z"),
+        ),
+        (
+            "/policies/1/document/waivers/0/repository",
+            json!("github.com:443/example/zeta"),
+        ),
+        (
+            "/policies/1/document/waivers/0/rule_set/id",
+            json!("invalid/id"),
+        ),
+        (
+            "/policies/1/document/waivers/0/rule_set/source",
+            json!("github.com:443/example/standards"),
+        ),
+        ("/policies/1/document/waivers/0", with_classes),
+        (
+            "/policies/1/document/waivers/0",
+            json!({"repository": "github.com/example/zeta"}),
+        ),
+    ] {
+        let mut invalid = batch(vec![item.clone(), item.clone()]);
+        *invalid.pointer_mut(pointer).expect(pointer) = value;
+        let result = submit(address, invalid).await;
+        assert_eq!(result.0, 400, "{pointer}: {result:?}");
+    }
+    let mut accepted = sample;
+    accepted["waivers"][0]["reason"] = json!("x".repeat(1024));
+    accepted["version"] = json!("3.1");
+    let result = submit(address, batch(vec![entry(accepted)])).await;
+    assert_ne!(result.0, 400, "{result:?}");
+}
+
 fn invalid_fields() -> Vec<(&'static str, Value)> {
     vec![
         ("/sender", json!("github.com/example/other")),
@@ -356,13 +431,23 @@ async fn enforces_default_policy_limits() {
         .collect();
     stages["assignments"][0]["stages"] = json!(distinct_stages);
     stages["assignments"][1]["stages"] = stages["assignments"][0]["stages"].clone();
+    let mut waivers = document.clone();
+    waivers["waivers"] = json!(
+        (0..257)
+            .map(|number| json!({
+                "repository": format!("github.com/example/repo-{number}"),
+                "rule_set": document["assignments"][0]["rule_set"], "reason": "Synthetic.",
+                "expires": "2027-01-01"
+            }))
+            .collect::<Vec<_>>()
+    );
     let mut repositories = document;
     repositories["classes"]["selected"]["repositories"] = json!(
         (0..257)
             .map(|number| format!("github.com/example/repo-{number}"))
             .collect::<Vec<_>>()
     );
-    for rejected in [classes, assignments, stages, repositories] {
+    for rejected in [classes, assignments, stages, waivers, repositories] {
         assert_eq!(submit(address, batch(vec![entry(rejected)])).await.0, 400);
     }
 }
@@ -395,6 +480,7 @@ async fn uses_operator_policy_limit_overrides() {
             .env("LEDGER_POLICY_MAX_ASSIGNMENTS", "1")
             .env("LEDGER_POLICY_MAX_STAGES", "1")
             .env("LEDGER_POLICY_MAX_REPOSITORIES", "1")
+            .env("LEDGER_POLICY_MAX_WAIVERS", "1")
             .stdout(Stdio::null())
             .spawn()
             .expect("start ledger with operator settings"),
@@ -437,12 +523,24 @@ async fn uses_operator_policy_limit_overrides() {
         .as_array_mut()
         .expect("stages")
         .push(json!({"date":"2027-02-01","minimum_version":"1.11"}));
+    let waiver = |repository: &str| {
+        json!({
+            "repository": repository, "rule_set": document["assignments"][0]["rule_set"],
+            "reason": "Synthetic.", "expires": "2027-01-01"
+        })
+    };
+    let mut too_many_waivers = document.clone();
+    too_many_waivers["waivers"] = json!([
+        waiver("github.com/example/governance"),
+        waiver("github.com/example/other")
+    ]);
     document["classes"]["selected"]["repositories"] =
         json!(["github.com/example/governance", "github.com/example/other"]);
     for rejected in [
         too_many_classes,
         too_many_assignments,
         too_many_stages,
+        too_many_waivers,
         document,
     ] {
         assert_eq!(submit(address, batch(vec![entry(rejected)])).await.0, 400);

@@ -136,6 +136,19 @@ impl World {
 
     /// Registers a policy version and binds the policy to the owner.
     async fn policy(&self, source: &str, version: &str, assignments: Value, classes: Value) {
+        self.waiving_policy(source, version, assignments, classes, json!([]))
+            .await;
+    }
+
+    /// Registers a policy version with waivers.
+    async fn waiving_policy(
+        &self,
+        source: &str,
+        version: &str,
+        assignments: Value,
+        classes: Value,
+        waivers: Value,
+    ) {
         sqlx::query(
             "insert into policy_registrations
                  (source, path, ref, version, commit_sha, document, digest, sender)
@@ -147,7 +160,7 @@ impl World {
         .bind(COMMIT)
         .bind(json!({
             "kind": "please-behave/policy", "format": 2, "version": version,
-            "classes": classes, "assignments": assignments
+            "classes": classes, "assignments": assignments, "waivers": waivers
         }))
         .execute(&self.pool)
         .await
@@ -174,12 +187,31 @@ impl World {
 
     async fn read(&self, path: String, viewer: &'static str) -> Value {
         let address = self.address;
+        let body_path = path.clone();
         let (status, body) =
             tokio::task::spawn_blocking(move || get_as(address, &path, &[("X-Viewer-Id", viewer)]))
                 .await
                 .expect("the read finishes");
         assert_eq!(status, 200, "{body}");
-        serde_json::from_str(&body).expect("a JSON body")
+        let body: Value = serde_json::from_str(&body).expect("a JSON body");
+        let schema = match path_of(&body_path) {
+            "/v1/repositories/policy" => {
+                include_str!("../why/contracts/read/repository-policy.schema.json")
+            }
+            "/v1/repositories/overview" => {
+                include_str!("../why/contracts/read/repository-overview.schema.json")
+            }
+            "/v1/policy-bindings/summary" => {
+                include_str!("../why/contracts/read/policy-summary.schema.json")
+            }
+            other => panic!("no schema for {other}"),
+        };
+        let validator = jsonschema::options()
+            .should_validate_formats(true)
+            .build(&serde_json::from_str(schema).expect("a schema"))
+            .expect("a valid schema");
+        assert!(validator.is_valid(&body), "{body}");
+        body
     }
 
     /// The `policy` summary of every entry of the overview, after the kept requirements and the
@@ -213,6 +245,10 @@ impl World {
             .await;
         body["sets"].as_array().expect("sets").clone()
     }
+}
+
+fn path_of(uri: &str) -> &str {
+    uri.split_once('?').map_or(uri, |(path, _)| path)
 }
 
 fn rule_set(id: &str) -> Value {
@@ -799,7 +835,9 @@ async fn the_summary_counts_outcomes_readiness_and_class_members_per_assignment(
             "position": 0, "set": rule_set("base"), "classes": ["everyone"],
             "stage": { "date": day(-1), "minimum_version": "2.0" },
             "repositories": 6,
-            "outcomes": { "no_evidence": 1, "missing": 1, "outdated": 1, "failing": 1, "met": 2 },
+            "outcomes": {
+                "no_evidence": 1, "missing": 1, "outdated": 1, "failing": 1, "waived": 0, "met": 2
+            },
             "next": { "date": day(30), "minimum_version": "3.0", "ready": 1, "not_ready": 5 }
         })
     );
@@ -809,7 +847,9 @@ async fn the_summary_counts_outcomes_readiness_and_class_members_per_assignment(
             "position": 1, "set": rule_set("lonely"), "classes": ["nobody"],
             "stage": { "date": day(-1), "minimum_version": "1.0" },
             "repositories": 0,
-            "outcomes": { "no_evidence": 0, "missing": 0, "outdated": 0, "failing": 0, "met": 0 },
+            "outcomes": {
+                "no_evidence": 0, "missing": 0, "outdated": 0, "failing": 0, "waived": 0, "met": 0
+            },
             "next": null
         })
     );
@@ -1008,4 +1048,170 @@ async fn the_overview_filters_by_assignment_and_outcome() {
                 .expect("the read finishes");
         assert_eq!(status, 400, "{query}");
     }
+}
+
+const EXCEPTIONS: &str = "github.com/governance/exceptions";
+
+fn waiver(repository: &str, set: &str, reason: &str, expires: &str) -> Value {
+    json!({
+        "repository": format!("github.com/acme/{repository}"), "rule_set": rule_set(set),
+        "reason": reason, "expires": expires
+    })
+}
+
+fn waived(set: &str, reason: &str, expires: &str) -> Value {
+    json!({ "set": rule_set(set), "outcome": "waived", "reason": reason, "expires": expires })
+}
+
+// @verifies REQ-0108, REQ-0109, REQ-0113, REQ-0114, REQ-0115: a waiver in force waives its repository and Rule Set in every read until its expiry, the latest of several applies whichever bound policy declares it, its expiry is previewed, and a waiver without a requirement has no effect.
+#[tokio::test]
+async fn a_waiver_in_force_waives_its_repository_and_rule_set_until_it_expires() {
+    let (mut world, _database) = World::start().await;
+    for name in ["forked", "expired", "met"] {
+        world.repository("acme", name, false, false).await;
+    }
+    world.repository("acme", "outside", false, true).await;
+    world
+        .waiving_policy(
+            POLICY,
+            "1.0",
+            json!([
+                assignment("base", &["everyone"], &[(day(-1), "2.0"), (day(30), "3.0")]),
+                assignment("extra", &["everyone"], &[(day(-1), "1.0")]),
+            ]),
+            everyone(),
+            json!([
+                waiver("forked", "base", "Fork of a foreign project.", &day(10)),
+                waiver("forked", "extra", "Fork without releases.", &day(10)),
+                waiver("forked", "unrequired", "Nothing requires it.", &day(10)),
+                waiver("expired", "base", "Replaced already.", &day(0)),
+                waiver("met", "base", "Moving to 3.0.", &day(40)),
+                waiver("outside", "base", "Outside every class.", &day(10)),
+            ]),
+        )
+        .await;
+    world
+        .waiving_policy(
+            EXCEPTIONS,
+            "1.0",
+            json!([]),
+            json!({}),
+            json!([waiver("forked", "base", "Upstream decides.", &day(20))]),
+        )
+        .await;
+    world.bind("acme", POLICY, "bound").await;
+    world.bind("acme", EXCEPTIONS, "bound").await;
+    world.check("github.com/acme/forked", &[]).await;
+    world.check("github.com/acme/expired", &[]).await;
+    world
+        .check(
+            "github.com/acme/met",
+            &[("base", "3.1", true, true), ("extra", "1.0", true, true)],
+        )
+        .await;
+
+    let policy =
+        |source: &str| json!({ "source": source, "path": ".", "ref": REF, "version": "1.0" });
+    let forked = world.detail("acme/forked", "1").await;
+    assert_eq!(
+        forked
+            .iter()
+            .map(|set| (set["set"]["id"].clone(), set["outcome"].clone()))
+            .collect::<Vec<_>>(),
+        [
+            (json!("base"), json!("waived")),
+            (json!("extra"), json!("waived"))
+        ]
+    );
+    assert_eq!(
+        forked[0]["waiver"],
+        json!({
+            "reason": "Upstream decides.", "expires": day(20), "policy": policy(EXCEPTIONS),
+            "ready": false
+        })
+    );
+    assert_eq!(
+        forked[1]["waiver"],
+        json!({
+            "reason": "Fork without releases.", "expires": day(10), "policy": policy(POLICY),
+            "ready": false
+        })
+    );
+    let expired = world.detail("acme/expired", "1").await;
+    assert_eq!(expired[0]["outcome"], "missing");
+    assert_eq!(expired[0]["waiver"], Value::Null);
+    let met = world.detail("acme/met", "1").await;
+    assert_eq!(met[0]["outcome"], "waived");
+    assert_eq!(met[0]["waiver"]["ready"], true);
+    assert_eq!(met[1]["outcome"], "met");
+    assert_eq!(met[1]["waiver"], Value::Null);
+    assert_eq!(world.detail("acme/outside", "1").await, Vec::<Value>::new());
+
+    let summaries = world.summaries("1").await;
+    let summary = |name: &str| {
+        summaries
+            .iter()
+            .find(|(repository, _)| repository == &format!("github.com/acme/{name}"))
+            .unwrap_or_else(|| panic!("{name} is in the overview"))
+            .1
+            .clone()
+    };
+    assert_eq!(
+        summary("forked"),
+        json!({ "outcome": "waived", "reasons": [
+            waived("base", "Upstream decides.", &day(20)),
+            waived("extra", "Fork without releases.", &day(10))
+        ] })
+    );
+    assert_eq!(
+        summary("expired"),
+        json!({ "outcome": "missing", "reasons": [
+            reason("base", "missing"), reason("extra", "missing")
+        ] })
+    );
+    assert_eq!(
+        summary("met"),
+        json!({ "outcome": "waived", "reasons": [waived("base", "Moving to 3.0.", &day(40))] })
+    );
+    assert_eq!(summary("outside"), Value::Null);
+
+    let timeline: Vec<(String, String)> = sqlx::query_as(
+        "select applies_from::text, outcome from repository_policy_summaries
+         where repository = 'github.com/acme/forked' order by applies_from",
+    )
+    .fetch_all(&world.pool)
+    .await
+    .expect("the timeline");
+    assert_eq!(
+        timeline,
+        [
+            (day(0), "waived".to_owned()),
+            (day(10), "missing".to_owned()),
+            (day(20), "missing".to_owned()),
+            (day(30), "missing".to_owned())
+        ]
+    );
+
+    let policies = world.summary("1").await;
+    let counts = |position: usize| {
+        policies
+            .as_array()
+            .expect("policies")
+            .iter()
+            .find(|policy| policy["source"] == POLICY)
+            .expect("the policy")["assignments"][position]["outcomes"]
+            .clone()
+    };
+    assert_eq!(
+        counts(0),
+        json!({ "no_evidence": 0, "missing": 1, "outdated": 0, "failing": 0, "waived": 2, "met": 0 })
+    );
+    assert_eq!(
+        counts(1),
+        json!({ "no_evidence": 0, "missing": 1, "outdated": 0, "failing": 0, "waived": 1, "met": 1 })
+    );
+    assert_eq!(
+        world.listed(&filter(0, Some("waived")), "1").await,
+        ["github.com/acme/forked", "github.com/acme/met"]
+    );
 }

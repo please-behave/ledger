@@ -24,5 +24,14 @@ ordered by date, the minimum version stays the same or increases numerically.
 Empty `assignments` declares a policy without assignments. A document with
 no assignments may have empty `classes`.
 
+The optional `waivers` list declares exceptions (why:DEC-0046). A waiver names
+one `repository` by its normalized identity and one `rule_set` with `source`,
+`path` and `id`, and carries a `reason` of 1 to 1,024 characters and an
+`expires` date in the form of a stage date. A document waives a repository and
+Rule Set at most once. An absent and an empty list declare no waivers. A waiver
+needs no assignment of its own document: it takes effect for a repository and
+Rule Set that any policy bound by the same owner requires, as the
+[repository policy read](../read/repository-policy.md#evaluation) evaluates it.
+
 The [canonical policy digest](../rule-digest/policy-digest.md) identifies the
 submitted policy content independent of the order of its lists.
