@@ -1073,6 +1073,56 @@ fn waived(set: &str, reason: &str, expires: &str) -> Value {
     json!({ "set": rule_set(set), "outcome": "waived", "reason": reason, "expires": expires })
 }
 
+// @verifies REQ-0108, REQ-0117: a repositories class and a waiver select the synced repository whatever the case they name it in, entries that differ only in case select it once, and the read finds it in any case.
+#[tokio::test]
+async fn classes_and_waivers_name_repositories_in_any_case() {
+    let (world, _database) = World::start().await;
+    world.repository("acme", "my-repo", false, false).await;
+    world
+        .waiving_policy(
+            POLICY,
+            "1.0",
+            json!([
+                assignment("base", &["everyone"], &[(day(-1), "1.0")]),
+                assignment("listed", &["listed"], &[(day(-1), "1.0")]),
+            ]),
+            json!({
+                "everyone": { "type": "all" },
+                "listed": {
+                    "type": "repositories",
+                    "repositories": ["github.com/Acme/My-Repo", "GitHub.com/acme/MY-REPO"]
+                }
+            }),
+            json!([{
+                "repository": "github.com/ACME/my-repo", "rule_set": rule_set("base"),
+                "reason": "Written as displayed.", "expires": day(10)
+            }]),
+        )
+        .await;
+    world.bind("acme", POLICY, "bound").await;
+    keep_policy_requirements(&world.pool)
+        .await
+        .expect("keep the requirements");
+
+    let values: Vec<String> =
+        sqlx::query_scalar("select value from policy_class_values where class_id = 'listed'")
+            .fetch_all(&world.pool)
+            .await
+            .expect("read the class values");
+    assert_eq!(values, ["github.com/acme/my-repo"]);
+    let detail = world.detail("Acme/My-Repo", "1").await;
+    assert_eq!(
+        detail
+            .iter()
+            .map(|set| (set["set"]["id"].clone(), set["outcome"].clone()))
+            .collect::<Vec<_>>(),
+        [
+            (json!("base"), json!("waived")),
+            (json!("listed"), json!("no_evidence"))
+        ]
+    );
+}
+
 // @verifies REQ-0108, REQ-0109, REQ-0113, REQ-0114, REQ-0115: a waiver in force waives its repository and Rule Set in every read until its expiry, the latest of several applies whichever bound policy declares it, its expiry is previewed, and a waiver without a requirement has no effect.
 #[tokio::test]
 async fn a_waiver_in_force_waives_its_repository_and_rule_set_until_it_expires() {

@@ -10,7 +10,7 @@ description: >-
   is a fork when its known property values match exactly in any listed value
   or, for a list of values, in any common value, and an explicit list selects
   it also when it is a fork, when it names the normalized repository identity
-  `host/owner/name` of the repository exactly. For each Rule Set, the highest
+  `host/owner/name` of the repository, ignoring case. For each Rule Set, the highest
   minimum of the stages in force over the assignments in whose scope the
   repository lies must apply, with the earliest stage date, then the policy
   source, directory, branch and assignment position breaking a tie. The
@@ -42,3 +42,4 @@ decisions:
   - why:DEC-0045
   - why:DEC-0046
   - why:DEC-0037
+  - DEC-0011

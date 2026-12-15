@@ -12,7 +12,7 @@ preserves its spelling and compares hexadecimal digits case-insensitively.
 
 The gateway authenticates the sender before forwarding the request. For
 `github_oidc`, the sender is the normalized, lowercase GitHub repository
-identity and must exactly match the reported repository. For `api_key`,
+identity and must match the reported repository, ignoring case. For `api_key`,
 the sender is the authenticated key's label and can report for any repository
 (why:DEC-0020).
 

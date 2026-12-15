@@ -28,7 +28,7 @@ The ledger accepts attestations with `POST /v1/attestations` and serves them wit
 
 `GET /v1/commits/detail` serves the attestations that reported or were linked to a commit, with their rule results. See the [commit detail contract](why/contracts/read/commit-detail.md).
 
-The gateway submits policies with `POST /v1/policy-registrations`. The [registration contract](why/contracts/ingest/policy-registration.md) lists the `LEDGER_POLICY_*` bounds and their defaults. `GET /v1/policy-registrations` serves the [registration history](why/contracts/read/policy-registrations.md) and highest version for one visible policy source.
+The gateway submits policies with `POST /v1/policy-registrations`. The [registration contract](why/contracts/ingest/policy-registration.md) lists the `LEDGER_POLICY_*` bounds and their defaults. `GET /v1/policy-registrations` serves the [registration history](why/contracts/read/policy-registrations.md) and highest version for one visible policy source. The ledger compares repository identities ignoring case and stores them in lowercase ([repository identities](why/contracts/README.md#repository-identities)), so a policy may name a repository as the platform displays it.
 
 The cockpit uses the [policy binding write endpoints](why/contracts/ingest/policy-bindings.md) on behalf of owner administrators. `GET /v1/policy-bindings` serves the [active bindings and paged history](why/contracts/read/policy-bindings.md) for a visible owner.
 

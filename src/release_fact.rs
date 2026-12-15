@@ -1,5 +1,6 @@
 use crate::attestation::{AuthMethod, valid_commit};
 use crate::registration::JsonObject;
+use crate::repository_identity::RepositoryIdentity;
 use anyhow::{Result, ensure};
 use serde::Deserialize;
 
@@ -13,7 +14,7 @@ pub(crate) fn valid_release_key_part(part: &str) -> bool {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ReleaseFact {
-    pub repository: String,
+    pub repository: RepositoryIdentity,
     pub version: String,
     pub commit: String,
     pub sender: String,
@@ -23,7 +24,7 @@ pub(crate) struct ReleaseFact {
 impl ReleaseFact {
     pub fn parse(body: &[u8]) -> Result<Self> {
         let JsonObject(fact) = serde_json::from_slice::<JsonObject<Self>>(body)?;
-        for part in [&fact.repository, &fact.version] {
+        for part in [fact.repository.as_str(), &fact.version] {
             ensure!(
                 valid_release_key_part(part),
                 "invalid repository or version"
@@ -36,7 +37,7 @@ impl ReleaseFact {
         );
         if matches!(fact.auth_method, AuthMethod::GithubOidc) {
             ensure!(
-                fact.sender == fact.repository,
+                RepositoryIdentity::new(&fact.sender) == fact.repository,
                 "sender does not own repository"
             );
         }

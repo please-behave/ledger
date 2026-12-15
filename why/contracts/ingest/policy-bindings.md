@@ -6,7 +6,8 @@ ledger. The gateway does not forward them. The ledger trusts the cockpit's
 sender label on the internal network (why:DEC-0007).
 
 Both use the same [request](policy-bindings.schema.json). The owner uses the
-exact platform, host and owner name from the platform sync. The policy uses
+platform, host and owner name from the platform sync; host and owner name
+are compared ignoring case. The policy uses
 the repository, directory and full branch ref from the
 [registration contract](policy-registration.md). The cockpit supplies the
 authenticated viewer's platform user ID as `actor` and their display name as

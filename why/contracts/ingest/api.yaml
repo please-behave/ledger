@@ -21,6 +21,7 @@ contracts:
       - REQ-0045
       - REQ-0065
       - REQ-0066
+      - REQ-0117
   - id: CON-0006
     name: Rule Registration
     document: rule-registration.md
@@ -45,6 +46,7 @@ contracts:
     requirements:
       - REQ-0043
       - REQ-0044
+      - REQ-0117
   - id: CON-0020
     name: Deployment Target Registration
     document: target-registration.md
@@ -59,6 +61,7 @@ contracts:
     requirements:
       - REQ-0052
       - REQ-0053
+      - REQ-0117
   - id: CON-0023
     name: Platform Sync
     document: platform-sync.md
@@ -72,6 +75,7 @@ contracts:
       - REQ-0086
       - REQ-0096
       - REQ-0097
+      - REQ-0117
   - id: CON-0025
     name: Commit Link
     document: commit-link.md
@@ -79,6 +83,7 @@ contracts:
     requirements:
       - REQ-0065
       - REQ-0066
+      - REQ-0117
   - id: CON-0027
     name: Repository Monitoring Writes
     document: repository-monitoring.md
@@ -86,6 +91,7 @@ contracts:
     requirements:
       - REQ-0070
       - REQ-0071
+      - REQ-0117
   - id: CON-0029
     name: Request Correlation
     document: request-correlation.md
@@ -106,6 +112,7 @@ contracts:
     schema: policy-document.schema.json
     requirements:
       - REQ-0090
+      - REQ-0117
   - id: CON-0035
     name: Policy Binding Writes
     document: policy-bindings.md
@@ -114,3 +121,4 @@ contracts:
       - REQ-0087
       - REQ-0093
       - REQ-0094
+      - REQ-0117

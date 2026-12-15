@@ -9,7 +9,8 @@ description: >-
   nondecreasing minimum versions in date order. Each waiver must name a valid
   repository identity and Rule Set, carry a reason of 1 to 1,024 characters
   and a UTC calendar date as its expiry, and a document must waive a
-  repository and Rule Set at most once. The operator must be able to
+  repository and Rule Set at most once, comparing repository identities
+  ignoring case. The operator must be able to
   set positive limits for policies per batch, classes, assignments and total
   stages per document, repositories per explicit list, and waivers per
   document.
@@ -19,3 +20,4 @@ rationale: >-
 decisions:
   - why:DEC-0044
   - why:DEC-0046
+  - DEC-0011

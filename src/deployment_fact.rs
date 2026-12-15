@@ -1,6 +1,7 @@
 use crate::attestation::AuthMethod;
 use crate::contract::{Contract, is_valid, parse_schema, validator};
 use crate::registration::RegistrationJson;
+use crate::repository_identity::RepositoryIdentity;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
@@ -14,7 +15,7 @@ static VALIDATOR: Contract = LazyLock::new(|| {
 #[derive(Deserialize)]
 pub(crate) struct DeploymentFact {
     pub target: String,
-    pub repository: String,
+    pub repository: RepositoryIdentity,
     pub version: Option<String>,
     pub commit: Option<String>,
     pub sender: String,

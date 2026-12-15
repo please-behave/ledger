@@ -10,7 +10,7 @@ Producer: the ledger. Consumer: the cockpit. All paths of this API start with `/
 | --- | --- |
 | `limit` | The greatest number of summaries to return, an integer from 1 to 200. Defaults to 100. |
 | `before` | A UUID. Only attestations with a smaller identifier are returned. Without it the page starts at the newest attestation. The identifier need not belong to a stored attestation. |
-| `repository` | A URL-encoded normalized repository identity, for example `github.com%2Fowner%2Frepository`. Only attestations with that exact stored identity match. Omit it to include all repositories. |
+| `repository` | A URL-encoded normalized repository identity, for example `github.com%2Fowner%2Frepository`. Only attestations of that repository match, ignoring case. Omit it to include all repositories. |
 | `sender` | Matches the exact stored sender. |
 | `overall` | Matches the stored overall status. The allowed values are `PASS`, `FAIL` and `ERROR`. |
 | `execution_point` | Matches attestations whose execution points include the exact value. Execution point names are open-ended. |

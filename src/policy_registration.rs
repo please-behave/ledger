@@ -1,6 +1,7 @@
 use crate::config::PolicyLimits;
 use crate::contract::{Contract, is_valid, parse_schema};
 use crate::registration::parse_unique_integer_json;
+use crate::repository_identity::RepositoryIdentity;
 use crate::rule_digest::{digest_v2, normalize_line_endings};
 use crate::rule_set_registration::valid_source;
 use anyhow::{Result, anyhow, ensure};
@@ -8,7 +9,7 @@ use jsonschema::{Registry, Validator};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 const SCHEMA_BASE: &str = "https://ledger.invalid/ingest/";
@@ -237,13 +238,17 @@ impl PolicyBody {
             );
             waiver.rule_set.path = normalize_line_endings(&waiver.rule_set.path);
         }
-        canonical.waivers.sort_unstable();
+        let mut waived = BTreeSet::new();
         ensure!(
-            canonical.waivers.windows(2).all(|pair| {
-                (&pair[0].repository, &pair[0].rule_set) != (&pair[1].repository, &pair[1].rule_set)
+            canonical.waivers.iter().all(|waiver| {
+                waived.insert((
+                    RepositoryIdentity::new(&waiver.repository),
+                    &waiver.rule_set,
+                ))
             }),
             "a policy waives a repository and Rule Set at most once"
         );
+        canonical.waivers.sort_unstable();
         digest_v2(&canonical)
     }
 }

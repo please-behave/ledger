@@ -4,7 +4,7 @@
 repository that has a release. The ledger selects each repository's release
 by greatest receipt time, breaking ties by descending version text. It then
 applies the [release filters](releases.md#filters), ordering and paging.
-A repository may be selected by one or more exact `repository` values
+A repository may be selected by one or more `repository` values, matched ignoring case,
 using the shared repeatable filter form. A repository whose newest release
 does not match is omitted even if an older release matches.
 The cursor may identify a release that has since been superseded. Only

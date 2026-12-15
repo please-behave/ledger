@@ -55,6 +55,7 @@ contracts:
       - REQ-0074
       - REQ-0078
       - REQ-0080
+      - REQ-0117
   - id: CON-0007
     name: Registered Rules
     document: rules.md
@@ -121,6 +122,7 @@ contracts:
       - REQ-0063
       - REQ-0078
       - REQ-0080
+      - REQ-0117
   - id: CON-0017
     name: Latest Releases
     document: latest-releases.md
@@ -132,6 +134,7 @@ contracts:
       - REQ-0073
       - REQ-0078
       - REQ-0080
+      - REQ-0117
   - id: CON-0018
     name: Release History
     document: releases.md
@@ -143,6 +146,7 @@ contracts:
       - REQ-0073
       - REQ-0078
       - REQ-0080
+      - REQ-0117
   - id: CON-0019
     name: Release Detail
     document: release.md
@@ -152,6 +156,7 @@ contracts:
       - REQ-0063
       - REQ-0078
       - REQ-0080
+      - REQ-0117
   - id: CON-0022
     name: Current Deployments
     document: deployments.md
@@ -164,6 +169,7 @@ contracts:
       - REQ-0063
       - REQ-0078
       - REQ-0080
+      - REQ-0117
   - id: CON-0024
     name: Repository Overview
     document: repository-overview.md
@@ -191,6 +197,7 @@ contracts:
       - REQ-0069
       - REQ-0078
       - REQ-0080
+      - REQ-0117
   - id: CON-0028
     name: Viewer Access
     document: viewer-access.md
@@ -211,6 +218,7 @@ contracts:
       - REQ-0078
       - REQ-0080
       - REQ-0085
+      - REQ-0117
   - id: CON-0034
     name: Policy Registration History
     document: policy-registrations.md
@@ -229,6 +237,7 @@ contracts:
       - REQ-0078
       - REQ-0087
       - REQ-0095
+      - REQ-0117
   - id: CON-0037
     name: Repository Policy
     document: repository-policy.md
@@ -238,6 +247,7 @@ contracts:
       - REQ-0078
       - REQ-0080
       - REQ-0109
+      - REQ-0117
   - id: CON-0038
     name: Policy Compliance Summary
     document: policy-summary.md
@@ -247,3 +257,4 @@ contracts:
       - REQ-0078
       - REQ-0080
       - REQ-0114
+      - REQ-0117

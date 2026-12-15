@@ -1,0 +1,15 @@
+id: REQ-0117
+name: Compare Repository Identities Case-Insensitively
+area: repositories
+description: >-
+  The ledger must treat repository identities, hosts and owners that differ
+  only in case as the same wherever they enter: attestations, commit links,
+  release and deployment facts, platform syncs, repository monitoring, policy
+  classes, waivers and bindings, and the repository and owner parameters of
+  reads. It must store them in lowercase, apart from the documents it keeps
+  as received, such as an attestation envelope or a policy document.
+rationale: >-
+  Authors write repository names as their platform displays them, and a name
+  in another case must not silently select nothing.
+decisions:
+  - DEC-0011

@@ -1,4 +1,5 @@
 use crate::contract::{Contract, is_valid, parse_schema, validator};
+use crate::repository_identity::RepositoryIdentity;
 use serde::{Deserialize, Deserializer, de::Error};
 use serde_json::Value;
 use std::sync::LazyLock;
@@ -53,7 +54,7 @@ pub(crate) fn valid_commit(commit: &str) -> bool {
 #[serde(deny_unknown_fields)]
 pub struct Attestation {
     pub schema_version: i32,
-    pub repository: String,
+    pub repository: RepositoryIdentity,
     #[serde(default, deserialize_with = "deserialize_present")]
     pub commit: Option<String>,
     #[serde(default, deserialize_with = "deserialize_agent")]

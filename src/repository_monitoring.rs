@@ -1,4 +1,5 @@
 use crate::contract::{Contract, is_valid, parse_schema, validator};
+use crate::repository_identity::RepositoryIdentity;
 use anyhow::{Result, ensure};
 use chrono::TimeDelta;
 use serde::Deserialize;
@@ -28,7 +29,7 @@ pub(crate) enum MonitoringOutcome {
 pub(crate) struct MonitoringRequest {
     #[serde(rename = "sender")]
     _sender: String,
-    repository: String,
+    repository: RepositoryIdentity,
     actor: String,
     actor_name: String,
     mode: Option<String>,

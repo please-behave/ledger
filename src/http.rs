@@ -12,6 +12,7 @@ use crate::policy_registration::{PolicyRequest, PolicySource};
 use crate::policy_summary;
 use crate::registration::{JsonObject, Outcome, OutcomeKind, RegistrationRequest};
 use crate::release_fact::{ReleaseFact, valid_release_key_part};
+use crate::repository_identity::RepositoryIdentity;
 use crate::repository_monitoring::{MonitoringAction, MonitoringOutcome, MonitoringRequest};
 use crate::repository_overview::{self, AssignmentFilter, RepositoryOverview};
 use crate::rule_set_registration::{RuleSetRequest, SetOutcome};
@@ -539,8 +540,8 @@ async fn change_policy_binding(
 #[serde(deny_unknown_fields)]
 struct BindingPage {
     platform: String,
-    host: String,
-    owner: String,
+    host: RepositoryIdentity,
+    owner: RepositoryIdentity,
     limit: Option<i64>,
     before: Option<String>,
 }
@@ -583,8 +584,8 @@ async fn policy_bindings(
 #[serde(deny_unknown_fields)]
 struct OwnerQuery {
     platform: String,
-    host: String,
-    owner: String,
+    host: RepositoryIdentity,
+    owner: RepositoryIdentity,
 }
 
 async fn policy_summary(
@@ -647,20 +648,20 @@ async fn newest_by_point(
         .map_err(|error| read_failure(&error))
 }
 
-fn repository_parameter(query: Option<&str>) -> Option<String> {
+fn repository_parameter(query: Option<&str>) -> Option<RepositoryIdentity> {
     let mut pairs = form_urlencoded::parse(query?.as_bytes());
     let (name, identity) = pairs.next()?;
     (name == "repository"
         && pairs.next().is_none()
         && !identity.is_empty()
         && !identity.contains('\0'))
-    .then(|| identity.into_owned())
+    .then(|| RepositoryIdentity::new(&identity))
 }
 
 struct HistoryPage {
     limit: i64,
     before: Option<Uuid>,
-    repository: Option<String>,
+    repository: Option<RepositoryIdentity>,
     filters: database::HistoryFilters,
 }
 
@@ -682,7 +683,7 @@ impl HistoryPage {
                     if identity.is_empty() || identity.contains('\0') {
                         return None;
                     }
-                    repository = Some(identity.into_owned());
+                    repository = Some(RepositoryIdentity::new(&identity));
                 }
                 "sender" => filters
                     .senders
@@ -850,7 +851,7 @@ async fn viewer_access(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CommitQuery {
-    repository: String,
+    repository: RepositoryIdentity,
     commit: String,
 }
 
@@ -905,7 +906,7 @@ async fn commit_evidence(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RepositoryQuery {
-    repository: String,
+    repository: RepositoryIdentity,
 }
 
 async fn repository_policy(
@@ -925,7 +926,7 @@ async fn repository_policy(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ReleaseKey {
-    repository: String,
+    repository: RepositoryIdentity,
     version: String,
 }
 
@@ -957,7 +958,7 @@ impl ReleasePage {
                         && (list == database::ReleaseList::Latest
                             || filters.repositories.is_empty()) =>
                 {
-                    filters.repositories.push(value.into_owned());
+                    filters.repositories.push(RepositoryIdentity::new(&value));
                 }
                 "sender" if valid_filter_value(&value, filters.senders.len()) => {
                     filters.senders.push(value.into_owned());
@@ -1034,7 +1035,7 @@ async fn release_list(
             .filters
             .repositories
             .iter()
-            .any(|r| r == cursor_repository)
+            .any(|r| r.as_str() == cursor_repository)
     {
         return Err(StatusCode::BAD_REQUEST);
     }
@@ -1065,7 +1066,7 @@ async fn release_detail(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DeploymentPage {
-    repository: Option<String>,
+    repository: Option<RepositoryIdentity>,
     limit: Option<i64>,
     before: Option<i64>,
 }

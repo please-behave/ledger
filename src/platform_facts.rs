@@ -1,5 +1,6 @@
 use crate::contract::{Contract, is_valid, parse_schema};
 use crate::policy_requirements;
+use crate::repository_identity::RepositoryIdentity;
 use anyhow::{Context, Result, anyhow, ensure};
 use chrono::{DateTime, Utc};
 use serde::de::{self, MapAccess, Visitor};
@@ -97,8 +98,8 @@ static VALIDATOR: Contract = LazyLock::new(|| {
 pub(crate) struct PlatformSync {
     sender: String,
     platform: String,
-    host: String,
-    scope: String,
+    host: RepositoryIdentity,
+    scope: RepositoryIdentity,
     completed_at: DateTime<Utc>,
     inventory: Vec<InventoryEntry>,
     heads: Vec<HeadObservation>,
@@ -142,7 +143,7 @@ impl AdministratorCoverage {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct InventoryEntry {
-    name: String,
+    name: RepositoryIdentity,
     default_branch: String,
     archived: bool,
     fork: bool,
@@ -227,7 +228,7 @@ struct AccessGrant<'a> {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct HeadObservation {
-    name: String,
+    name: RepositoryIdentity,
     branch: String,
     commit_sha: String,
     committed_at: DateTime<Utc>,
@@ -241,16 +242,6 @@ impl PlatformSync {
         let document = serde_json::from_slice(body)?;
         ensure!(is_valid(&VALIDATOR, &document)?, "invalid platform sync");
 
-        sync.host.make_ascii_lowercase();
-        if sync.platform == "github" {
-            sync.scope.make_ascii_lowercase();
-            for entry in &mut sync.inventory {
-                entry.name.make_ascii_lowercase();
-            }
-            for head in &mut sync.heads {
-                head.name.make_ascii_lowercase();
-            }
-        }
         for head in &mut sync.heads {
             head.commit_sha.make_ascii_lowercase();
         }
@@ -289,7 +280,7 @@ impl PlatformSync {
         let mut branches = HashMap::new();
         for entry in &sync.inventory {
             ensure!(
-                scoped_name.is_none_or(|name| name == entry.name),
+                scoped_name.is_none_or(|name| name == entry.name.as_str()),
                 "inventory entry outside the scope"
             );
             ensure!(

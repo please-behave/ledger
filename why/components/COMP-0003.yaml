@@ -11,6 +11,8 @@ scope:
     Provides the shared format checks for commits, versions, rule identities and the authentication method.
   - >-
     Provides the schema validation shared by every ingest document and reports a bundled schema that cannot be built as an error.
+  - >-
+    Provides the repository identity type through which every repository identity, host, owner and scope enters the ledger in lowercase.
 out_of_scope:
   - description: Storing an attestation and its results.
     owner: COMP-0007
@@ -25,6 +27,7 @@ files:
   - src/attestation.rs
   - src/commit_link.rs
   - src/contract.rs
+  - src/repository_identity.rs
   - why/contracts/ingest/attestation.schema.json
 depends_on: []
 requirements:
@@ -38,3 +41,4 @@ requirements:
   - REQ-0036
   - REQ-0045
   - REQ-0066
+  - REQ-0117

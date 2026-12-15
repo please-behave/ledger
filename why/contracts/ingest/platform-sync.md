@@ -23,9 +23,10 @@ in its scope.
 The repository key is `host/owner/name`, the normalized Git identity
 used by attestations (why:DEC-0010). Submit a host without a scheme, user
 information or port and repository names without a transport suffix.
-The ledger qualifies this key by platform and lowercases the host.
-For `github` it also lowercases the owner and repository name. For other
-platforms it preserves their case.
+The ledger qualifies this key by platform and lowercases the host, the
+scope and the repository names for every platform
+([repository identities](../README.md#repository-identities)), so entries
+that differ only in case are duplicates.
 
 ## Inventory, heads and heartbeat
 

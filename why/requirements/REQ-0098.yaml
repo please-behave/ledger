@@ -5,10 +5,10 @@ description: >-
   In the transaction that appends a policy registration, the ledger must write
   one row for each class of its document, with the selector type and, for an
   attribute class, the attribute name, one row for each value of an attribute
-  class or repository of a repository list, one row for each assignment at its
+  class or distinct lowercase repository of a repository list, one row for each assignment at its
   position in the document with its Rule Set identity, one row for each class
   an assignment references, and one row for each of its stages with the date
-  and minimum version, and one row for each waiver with its repository, Rule
+  and minimum version, and one row for each waiver with its lowercase repository, Rule
   Set, reason and expiry date. A repeated or conflicting registration must leave the
   rows of the first registration unchanged.
 rationale: >-
@@ -17,3 +17,4 @@ rationale: >-
   stays the record of what the owner published.
 decisions:
   - why:DEC-0044
+  - DEC-0011

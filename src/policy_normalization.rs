@@ -1,5 +1,7 @@
 use crate::policy_registration::{Class, version_parts};
+use crate::repository_identity::RepositoryIdentity;
 use sqlx::{AssertSqlSafe, PgConnection};
+use std::collections::BTreeSet;
 
 pub use crate::policy_registration::PolicyDocument;
 
@@ -19,7 +21,7 @@ struct Rows {
     stage_positions: Vec<i32>,
     stage_dates: Vec<String>,
     stage_versions: Vec<String>,
-    waiver_repositories: Vec<String>,
+    waiver_repositories: Vec<RepositoryIdentity>,
     waiver_sources: Vec<String>,
     waiver_paths: Vec<String>,
     waiver_ids: Vec<String>,
@@ -34,15 +36,23 @@ impl Rows {
         for (id, class) in &body.classes {
             rows.class_ids.push(id.clone());
             let (kind, attribute, values) = match class {
-                Class::All => ("all", None, &[][..]),
-                Class::Attribute { name, values } => ("attribute", Some(name.clone()), &values[..]),
-                Class::Repositories { repositories } => ("repositories", None, &repositories[..]),
+                Class::All => ("all", None, Vec::new()),
+                Class::Attribute { name, values } => {
+                    ("attribute", Some(name.clone()), values.clone())
+                }
+                Class::Repositories { repositories } => {
+                    let identities: BTreeSet<_> = repositories
+                        .iter()
+                        .map(|repository| RepositoryIdentity::new(repository).to_string())
+                        .collect();
+                    ("repositories", None, identities.into_iter().collect())
+                }
             };
             rows.class_types.push(kind);
             rows.class_attributes.push(attribute);
             for value in values {
                 rows.value_classes.push(id.clone());
-                rows.values.push(value.clone());
+                rows.values.push(value);
             }
         }
         for (position, assignment) in (0_i32..).zip(&body.assignments) {
@@ -62,7 +72,8 @@ impl Rows {
             }
         }
         for waiver in &body.waivers {
-            rows.waiver_repositories.push(waiver.repository.clone());
+            rows.waiver_repositories
+                .push(RepositoryIdentity::new(&waiver.repository));
             rows.waiver_sources.push(waiver.rule_set.source.clone());
             rows.waiver_paths.push(waiver.rule_set.path.clone());
             rows.waiver_ids.push(waiver.rule_set.id.clone());

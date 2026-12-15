@@ -5,9 +5,9 @@ The compatibility version is in [api.yaml](api.yaml), and the
 [response schema](commit-evidence.schema.json) defines the response.
 
 `GET /v1/repositories/commit-evidence` takes the required `repository` and
-`commit` query parameters. URL-encode the stored repository identity and
-supply the full 40- or 64-digit hexadecimal commit ID. Both values are
-matched as stored.
+`commit` query parameters. URL-encode the repository identity and
+supply the full 40- or 64-digit hexadecimal commit ID. The repository is
+matched ignoring case and the commit as stored.
 
 | Status | Meaning |
 | --- | --- |

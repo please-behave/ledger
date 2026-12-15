@@ -1,0 +1,25 @@
+id: DEC-0011
+name: Repository Identities Enter Through One Normalizing Type
+context: >-
+  Repository identities reach the ledger through attestations, commit links,
+  release and deployment facts, platform syncs, repository monitoring, policy
+  classes, waivers and bindings, and the parameters of reads. Each entry point
+  normalized on its own or not at all: the platform sync lowercased GitHub
+  names, some queries lowercased in SQL, and policies kept identities as
+  written. A policy that named a repository as GitHub displays it never
+  matched the synced repository. Most entry points carry `host/owner/name`
+  without a platform, so a rule that depends on the platform cannot apply
+  there, while the gateway and the CLI already deliver lowercase identities.
+decision: >-
+  A repository identity, and its host, owner, name or scope where they enter
+  apart, enters the ledger only through one type that can be constructed only
+  by lowercasing, for every platform. The ledger stores the lowercase form,
+  SQL compares the stored form and does not normalize itself, and every new
+  field that holds a repository identity uses the type. A registered policy
+  document is kept and digested as registered; its identities pass the type
+  when they are stored as rows.
+rationale: >-
+  One construction makes a forgotten normalization a type error instead of a
+  silent mismatch, and comparing stored lowercase forms keeps the indexes on
+  the identities usable. Git hosting platforms treat these names
+  case-insensitively, so lowercasing loses nothing a consumer could rely on.

@@ -1,6 +1,7 @@
 use crate::contract::{Contract, is_valid};
 use crate::policy_registration::{PolicySource, policy_contract};
 use crate::registration::parse_unique_integer_json;
+use crate::repository_identity::RepositoryIdentity;
 use anyhow::{Result, ensure};
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -17,9 +18,9 @@ static OWNER_VALIDATOR: Contract =
 #[derive(Deserialize, Serialize)]
 pub(crate) struct Owner {
     pub platform: String,
-    pub host: String,
+    pub host: RepositoryIdentity,
     #[serde(rename = "owner")]
-    pub name: String,
+    pub name: RepositoryIdentity,
 }
 
 impl Owner {

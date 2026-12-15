@@ -3,7 +3,7 @@
 `GET /v1/policy-bindings?platform=…&host=…&owner=…` addresses an owner by the
 same fields as on [binding writes](../ingest/policy-bindings.md). The caller
 supplies `X-Viewer-Id`. A viewer must have fresh collaborator access to a
-repository of that exact owner that has not gone. An unknown or invisible
+repository of that owner that has not gone. An unknown or invisible
 owner returns empty lists, a null cursor and `viewer_administers_owner: false`.
 
 The [response](policy-bindings.schema.json) contains `bindings`, ordered by

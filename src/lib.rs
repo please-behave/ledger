@@ -14,6 +14,7 @@ pub mod policy_requirements;
 mod policy_summary;
 mod registration;
 mod release_fact;
+pub mod repository_identity;
 mod repository_monitoring;
 mod repository_overview;
 pub mod rule_digest;

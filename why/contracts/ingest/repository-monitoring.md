@@ -6,7 +6,7 @@ monitoring. These endpoints are private to the ledger. The gateway does
 not forward them. The ledger trusts the cockpit's sender label on the
 internal network (why:DEC-0007).
 
-Both endpoints take the exact repository key and the viewer's immutable
+Both endpoints take the repository key, compared ignoring case, and the viewer's immutable
 platform user ID (`actor`, a decimal integer without sign, spaces or leading
 zeros, from 1 up to 9223372036854775807) and display name (`actor_name`). See the
 [request schema](repository-monitoring.schema.json). A set request requires
@@ -27,6 +27,6 @@ administrator of a public one, does not count. A repository without such
 access has no administrator.
 
 Both endpoints return `204` on success, `400` for invalid input, `404` if
-neither inventory nor any attestation contains the exact key, and `403` if the
+neither inventory nor any attestation contains the key, and `403` if the
 actor is not an administrator of the repository according to current stored
 access. The key is checked before the actor.

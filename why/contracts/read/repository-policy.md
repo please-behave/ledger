@@ -24,7 +24,7 @@ when the stored property values are known and the named property equals any
 listed value, or for a list of values has any value in common with the listed
 ones. Comparison is exact. A repository whose values are unknown matches no
 property class. A list selects the repositories whose normalized identity
-(`host/owner/name`, the repository key) it names exactly, forks included. An archived repository is in no scope.
+(`host/owner/name`, the repository key) it names, ignoring case, forks included. An archived repository is in no scope.
 
 A stage is in force from the day of its date, counted in UTC, and the stage of
 an assignment with the latest date in force applies. For each Rule Set the

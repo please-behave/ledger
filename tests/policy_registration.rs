@@ -259,7 +259,7 @@ async fn rejects_invalid_policy_batches_before_storage() {
     );
 }
 
-// @verifies REQ-0090: invalid, duplicate and unbounded waivers leave no partial writes.
+// @verifies REQ-0090, REQ-0117: invalid, duplicate, also only in case, and unbounded waivers leave no partial writes.
 #[tokio::test]
 async fn rejects_invalid_waivers_before_storage() {
     let pool = database::connect_lazily("postgres://unused@127.0.0.1:1/unused").expect("lazy pool");
@@ -278,11 +278,19 @@ async fn rejects_invalid_waivers_before_storage() {
     let mut duplicate = sample["waivers"][2].clone();
     duplicate["reason"] = json!("Another reason.");
     duplicate["expires"] = json!("2028-01-01");
+    let mut case_duplicate = duplicate.clone();
+    case_duplicate["repository"] = json!(
+        sample["waivers"][2]["repository"]
+            .as_str()
+            .expect("a repository")
+            .to_uppercase()
+    );
     let mut with_classes = sample["waivers"][0].clone();
     with_classes["classes"] = json!(["everyone"]);
     for (pointer, value) in [
         ("/policies/1/document/waivers", json!({})),
         ("/policies/1/document/waivers/1", duplicate),
+        ("/policies/1/document/waivers/1", case_duplicate),
         ("/policies/1/document/waivers/0/reason", json!("")),
         (
             "/policies/1/document/waivers/0/reason",

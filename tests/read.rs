@@ -1668,7 +1668,7 @@ async fn history_pages_return_every_attestation_once() {
     assert_eq!(seen, expected);
 }
 
-// @verifies REQ-0049: filter by exact identity before taking each page.
+// @verifies REQ-0049, REQ-0117: filter by the identity, ignoring case, before taking each page.
 #[tokio::test(flavor = "multi_thread")]
 async fn history_pages_only_through_the_requested_repository() {
     let postgres = postgres().await;
@@ -1689,14 +1689,15 @@ async fn history_pages_only_through_the_requested_repository() {
     .await;
 
     let query = "?repository=github.com%2Fowner%2Fproject&limit=2";
+    let all = [newest, middle, oldest];
     let first = history_ids(address, query).await;
-    assert_eq!(first, [newest, middle]);
+    assert_eq!(first, &all[..2]);
 
     let next = history_ids(address, &format!("{query}&before={}", first[1])).await;
-    assert_eq!(next, [oldest]);
+    assert_eq!(next, &all[2..]);
     assert_eq!(
         history_ids(address, "?repository=github.com/owner/Project").await,
-        Vec::<String>::new()
+        all
     );
     assert_eq!(
         history_ids(address, "?repository=github.com/owner/missing").await,
@@ -2816,9 +2817,9 @@ async fn repository_monitoring_round_trips_through_the_overview() {
     }
 }
 
-// @verifies REQ-0071, REQ-0072: only known repositories and valid writes are accepted.
+// @verifies REQ-0071, REQ-0072, REQ-0117: only known repositories, named in any case, and valid writes are accepted.
 #[tokio::test]
-async fn repository_monitoring_validates_the_request_and_exact_repository_key() {
+async fn repository_monitoring_validates_the_request_and_the_repository_key() {
     let postgres = postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
@@ -2892,7 +2893,12 @@ async fn repository_monitoring_validates_the_request_and_exact_repository_key() 
         write_monitoring(address, SET_MONITORING, missing_note).await,
         400
     );
-    setting["repository"] = json!("github.com/owner/Unmanaged");
+    setting["repository"] = json!("github.com/Owner/Unmanaged");
+    assert_eq!(
+        write_monitoring(address, SET_MONITORING, setting.clone()).await,
+        204
+    );
+    setting["repository"] = json!("github.com/owner/other");
     assert_eq!(
         write_monitoring(address, SET_MONITORING, setting).await,
         404

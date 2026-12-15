@@ -29,7 +29,7 @@ and present deployments and evidence as reported by their senders.
 
 | Query parameter | Meaning |
 | --- | --- |
-| `repository` | Optional URL-encoded repository, matched as stored, with the constraints of the [deployment fact](../ingest/deployment-fact.md). |
+| `repository` | Optional URL-encoded repository, matched ignoring case, with the constraints of the [deployment fact](../ingest/deployment-fact.md). |
 | `limit` | Page size from 1 to 200. Defaults to 100. |
 | `before` | Exclusive cursor. Pass the last entry's decimal event ID, keeping the same repository filter. The cursor event must exist in scope and may have been superseded. |
 

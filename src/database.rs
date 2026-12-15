@@ -7,6 +7,7 @@ use crate::policy_registration::{Policy, PolicySource, version_parts};
 use crate::policy_requirements;
 use crate::registration::{Outcome, OutcomeKind, Rule};
 use crate::release_fact::ReleaseFact;
+use crate::repository_identity::RepositoryIdentity;
 use crate::rule_set_registration::{MemberFailure, RuleSet, SetOutcome};
 use crate::target_registration::{TargetOutcome, TargetOutcomeKind, TargetRequest};
 use crate::viewer_access::{Visibility, visible_repositories_sql};
@@ -1608,7 +1609,7 @@ macro_rules! release_page_query {
                          select 1 from jsonb_array_elements($7) as search(terms)
                          where not exists (
                              select 1 from jsonb_array_elements_text(search.terms) as search_term(term)
-                             where strpos(lower(r.repository), lower(term)) = 0
+                             where strpos(r.repository, lower(term)) = 0
                                and strpos(lower(r.version), lower(term)) = 0
                                and strpos(lower(r.sender), lower(term)) = 0
                          )
@@ -1638,7 +1639,7 @@ pub(crate) enum ReleaseList {
 
 #[derive(Default)]
 pub(crate) struct ReleaseFilters {
-    pub repositories: Vec<String>,
+    pub repositories: Vec<RepositoryIdentity>,
     pub senders: Vec<String>,
     pub evidence: Vec<String>,
     pub search_terms: Vec<Vec<String>>,
@@ -1996,7 +1997,7 @@ pub(crate) async fn attestation_history(
               select 1 from jsonb_array_elements($7) as search(terms) \
               where not exists ( \
                   select 1 from jsonb_array_elements_text(search.terms) as search_term(term) \
-                  where strpos(lower(repository), lower(term)) = 0 \
+                  where strpos(repository, lower(term)) = 0 \
                     and strpos(lower(sender), lower(term)) = 0 \
               ) \
           )) \
