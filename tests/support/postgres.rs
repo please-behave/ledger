@@ -6,6 +6,8 @@ use testcontainers::{ContainerAsync, GenericImage, ImageExt};
 
 const PASSWORD: &str = "ledger";
 const START_ATTEMPTS: u32 = 3;
+// 300 attempts of 200 ms: a loaded machine needs up to a minute, a fast start returns at once.
+const CONNECT_ATTEMPTS: u32 = 300;
 
 pub struct Postgres {
     pub url: String,
@@ -55,7 +57,7 @@ async fn start_container() -> ContainerAsync<GenericImage> {
 }
 
 async fn wait_until_connectable(url: &str) {
-    for _ in 0..50 {
+    for _ in 0..CONNECT_ATTEMPTS {
         if database::connect(url).await.is_ok() {
             return;
         }
