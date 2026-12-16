@@ -36,7 +36,8 @@ pub async fn postgres() -> Postgres {
 async fn start_container() -> ContainerAsync<GenericImage> {
     let mut attempts_left = START_ATTEMPTS;
     loop {
-        let started = GenericImage::new("postgres", "17-alpine")
+        // The official image from the ECR Public mirror: Docker Hub rejects anonymous pulls from shared CI runners.
+        let started = GenericImage::new("public.ecr.aws/docker/library/postgres", "17-alpine")
             .with_exposed_port(ContainerPort::Tcp(5432))
             .with_wait_for(WaitFor::message_on_stderr(
                 "database system is ready to accept connections",
