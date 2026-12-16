@@ -24,6 +24,8 @@ scope:
   - >-
     Defines the tables for the current and historical property values of repositories and for the normalized classes, assignments, stages and waivers of policy registrations.
   - >-
+    Defines the tables for state intervals, monitoring events, rule result aggregates, commit summaries and Rule Set versions seen, and the result duration column, which later issues fill.
+  - >-
     Defines the tables for the current attestations, deployments, release, head, evidenced head and Rule Set completeness of each repository and the indexes that serve their rebuild.
   - >-
     Keeps the completeness of the Rule Sets bound in the newest check attestation of each repository at ingest and at Rule Set registration and serves the Rule Set compliance and the completed Rule Sets from it.
@@ -122,6 +124,22 @@ files:
   - migrations/20261217000006_index_push_ref_updates_by_push.sql
   - migrations/20261217000007_index_push_commits_by_push.sql
   - migrations/20261218000000_add_push_truncated.sql
+  - migrations/20261219000000_create_state_intervals.sql
+  - migrations/20261219000001_create_monitoring_events.sql
+  - migrations/20261219000002_create_rule_result_aggregates.sql
+  - migrations/20261219000003_create_commit_summaries.sql
+  - migrations/20261219000004_create_rule_set_versions.sql
+  - migrations/20261219000005_add_result_duration.sql
+  - migrations/20261219000006_validate_result_duration.sql
+  - migrations/20261219000007_index_state_intervals_by_repository_and_time.sql
+  - migrations/20261219000008_index_state_intervals_by_dimension.sql
+  - migrations/20261219000009_index_monitoring_events_by_repository_and_time.sql
+  - migrations/20261219000010_index_rule_result_days_by_rule.sql
+  - migrations/20261219000011_index_rule_result_days_by_day.sql
+  - migrations/20261219000012_index_rule_result_totals_by_rule.sql
+  - migrations/20261219000013_index_commit_summaries_by_first_push.sql
+  - migrations/20261219000014_index_commit_summaries_by_first_check.sql
+  - migrations/20261219000015_index_rule_set_versions_by_version.sql
 depends_on:
   - COMP-0003
   - COMP-0004
