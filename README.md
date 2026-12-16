@@ -26,7 +26,7 @@ The ledger stores its data in PostgreSQL and is configured through environment v
 
 The ledger accepts attestations with `POST /v1/attestations` and serves them with `GET /v1/attestations`, `GET /v1/attestations/latest`, `GET /v1/attestations/newest-by-point` and `GET /v1/attestations/{id}`; the contracts are in [why/contracts](why/contracts).
 
-`GET /v1/commits/detail` serves the attestations that reported or were linked to a commit, with their rule results. See the [commit detail contract](why/contracts/read/commit-detail.md).
+`GET /v1/commits/detail` serves the attestations that reported or were linked to a commit, with their rule results. See the [commit detail contract](why/contracts/read/commit-detail.md). The gateway forwards the push records of the CLI with `POST /v1/pushes`, which link each pushed commit to its Git-hook runs; a run resolves to its newest link. See the [push record contract](why/contracts/ingest/push.md).
 
 The gateway submits policies with `POST /v1/policy-registrations`. The [registration contract](why/contracts/ingest/policy-registration.md) lists the `LEDGER_POLICY_*` bounds and their defaults. `GET /v1/policy-registrations` serves the [registration history](why/contracts/read/policy-registrations.md) and highest version for one visible policy source. The ledger compares repository identities ignoring case and stores them in lowercase ([repository identities](why/contracts/README.md#repository-identities)), so a policy may name a repository as the platform displays it.
 

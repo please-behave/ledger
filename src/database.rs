@@ -5,6 +5,7 @@ use crate::platform_facts;
 use crate::policy_normalization;
 use crate::policy_registration::{Policy, PolicySource, version_parts};
 use crate::policy_requirements;
+use crate::push::Push;
 use crate::registration::{Outcome, OutcomeKind, Rule};
 use crate::release_fact::ReleaseFact;
 use crate::repository_identity::RepositoryIdentity;
@@ -249,6 +250,76 @@ pub(crate) async fn append_commit_links(
     .execute(pool)
     .await?;
     Ok(())
+}
+
+/// Appends a push record with its reference updates, its commits and one commit link per commit
+/// and run in one transaction, each in the order of the record.
+pub(crate) async fn append_push(pool: &PgPool, push: Push) -> Result<(), sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+    let push_id: i64 = sqlx::query_scalar(
+        "insert into pushes (repository, sender, run_id) values ($1, $2, $3) returning id",
+    )
+    .bind(&push.repository)
+    .bind(&push.sender)
+    .bind(push.run_id.map(|run_id| run_id.0))
+    .fetch_one(&mut *transaction)
+    .await?;
+    let mut names = Vec::new();
+    let mut olds = Vec::new();
+    let mut news = Vec::new();
+    for update in push.ref_updates {
+        names.push(update.name);
+        olds.push(update.old);
+        news.push(update.new);
+    }
+    sqlx::query(
+        "insert into push_ref_updates (push_id, position, ref_name, old_sha, new_sha)
+         select $1, (position - 1)::integer, ref_name, old_sha, new_sha
+         from unnest($2::text[], $3::text[], $4::text[])
+             with ordinality as updates(ref_name, old_sha, new_sha, position)
+         order by position",
+    )
+    .bind(push_id)
+    .bind(names)
+    .bind(olds)
+    .bind(news)
+    .execute(&mut *transaction)
+    .await?;
+    let mut commits = Vec::new();
+    let mut linked_runs = Vec::new();
+    let mut linked_commits = Vec::new();
+    for pushed in push.commits {
+        for run_id in pushed.run_ids {
+            linked_runs.push(run_id.0);
+            linked_commits.push(pushed.commit.clone());
+        }
+        commits.push(pushed.commit);
+    }
+    sqlx::query(
+        "insert into push_commits (push_id, repository, position, commit_sha)
+         select $1, $2, (position - 1)::integer, commit_sha
+         from unnest($3::text[]) with ordinality as commits(commit_sha, position)
+         order by position",
+    )
+    .bind(push_id)
+    .bind(&push.repository)
+    .bind(commits)
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::query(
+        "insert into commit_links (run_id, repository, sender, commit_sha, push_id)
+         select run_id, $3, $4, commit_sha, $5
+         from unnest($1::uuid[], $2::text[]) with ordinality as links(run_id, commit_sha, position)
+         order by position",
+    )
+    .bind(linked_runs)
+    .bind(linked_commits)
+    .bind(&push.repository)
+    .bind(&push.sender)
+    .bind(push_id)
+    .execute(&mut *transaction)
+    .await?;
+    transaction.commit().await
 }
 
 pub(crate) async fn record_release(
@@ -1901,7 +1972,7 @@ macro_rules! linked_commit_column {
     () => {
         ", (select l.commit_sha from commit_links l
             where l.run_id = a.run_id and l.repository = a.repository and l.sender = a.sender
-            order by l.id limit 1) as linked_commit"
+            order by l.id desc limit 1) as linked_commit"
     };
 }
 
@@ -2030,8 +2101,14 @@ pub(crate) async fn commit_attestations(
         concat!(
             "(select * from (select a.*",
             linked_commit_column!(),
-            " from attestations a where a.repository = $1
-                and (a.commit_sha = $2 or a.run_id is not null)) resolved
+            " from attestations a where a.id in (
+                  select reported.id from attestations reported
+                  where reported.repository = $1 and reported.commit_sha = $2
+                  union
+                  select linked.id from commit_links l
+                  join attestations linked on linked.run_id = l.run_id
+                   and linked.repository = l.repository and linked.sender = l.sender
+                  where l.repository = $1 and l.commit_sha = $2)) resolved
               where commit_sha = $2 or linked_commit = $2
               order by id desc limit 100) a order by a.id desc"
         ),

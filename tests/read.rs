@@ -131,6 +131,23 @@ async fn record_link(
     assert_eq!(response, (201, String::new()));
 }
 
+async fn record_push(address: SocketAddr, repository: &str, commits: &[(&str, &[&str])]) {
+    let commits: Vec<Value> = commits
+        .iter()
+        .map(|(commit, run_ids)| json!({"commit": commit, "run_ids": run_ids}))
+        .collect();
+    let tip = commits.last().unwrap()["commit"].clone();
+    let body = json!({
+        "repository": repository, "sender": "ci", "truncated": false, "commits": commits,
+        "ref_updates": [{"ref": "refs/heads/main", "old": null, "new": tip}]
+    })
+    .to_string();
+    let response = tokio::task::spawn_blocking(move || post(address, "/v1/pushes", &body))
+        .await
+        .unwrap();
+    assert_eq!(response, (201, String::new()));
+}
+
 const DEPLOYMENTS: &str = "/v1/deployments";
 
 async fn register_target(address: SocketAddr, sender: &str, target: &str) {
@@ -2008,7 +2025,7 @@ async fn context_is_ignored_by_evidence_and_overview() {
     assert_ne!(commit_evidence(address, repository, COMMIT).await, evidence);
 }
 
-// @verifies REQ-0067: both reads resolve only the earliest matching link without changing paging or the report.
+// @verifies REQ-0067: both reads resolve only the newest matching link without changing paging or the report.
 #[tokio::test]
 async fn linked_commits_resolve_by_run_repository_and_sender() {
     let postgres = postgres().await;
@@ -2042,8 +2059,8 @@ async fn linked_commits_resolve_by_run_repository_and_sender() {
     let mut query = format!("/v1/attestations?limit=1&repository={repository}");
     for (id, reported_commit, linked_commit) in [
         (unrelated_id, Some(COMMIT), None),
-        (reported_id, Some(COMMIT), Some(first.as_str())),
-        (hook_id, None, Some(first.as_str())),
+        (reported_id, Some(COMMIT), Some(second.as_str())),
+        (hook_id, None, Some(second.as_str())),
     ] {
         let (status, page) = read_json(address, query.clone()).await;
         assert_eq!(status, 200);
@@ -2066,7 +2083,7 @@ async fn linked_commits_resolve_by_run_repository_and_sender() {
     assert_eq!(read_json(address, query).await, (200, json!([])));
 }
 
-// @verifies REQ-0067, REQ-0069: commit detail selects reported and earliest linked runs once, with their results.
+// @verifies REQ-0067, REQ-0069: commit detail selects reported and newest linked runs once, with their results.
 #[tokio::test]
 async fn commit_detail_returns_direct_and_linked_attestations_with_results() {
     let postgres = postgres().await;
@@ -2093,8 +2110,8 @@ async fn commit_detail_returns_direct_and_linked_attestations_with_results() {
         );
     }
 
-    record_link(address, repository, "ci", COMMIT, run_id).await;
     record_link(address, repository, "ci", &other_commit, run_id).await;
+    record_link(address, repository, "ci", COMMIT, run_id).await;
     let mut both = envelope(repository, &["pre-push"], COMMIT, &[]);
     both["attestation"]["run_id"] = json!(run_id);
     let both_id = ingest(address, both).await;
@@ -2152,6 +2169,74 @@ async fn commit_detail_returns_direct_and_linked_attestations_with_results() {
     assert_eq!(
         read_json(address, query("github.com/owner/unknown", COMMIT)).await,
         (200, json!([]))
+    );
+}
+
+// @verifies REQ-0067, REQ-0069, REQ-0118: a pushed run resolves before and after its attestation
+// arrives, and a later push moves it from its earlier commit in detail, history and commit detail.
+#[tokio::test]
+async fn a_run_pushed_again_resolves_to_its_later_commit() {
+    let postgres = postgres().await;
+    let address = start_open_service(migrated_pool(&postgres).await).await;
+    let repository = "github.com/owner/project";
+    let run_id = "0192f0a0-0000-7000-8000-000000000001";
+    let other_run = "0192f0a0-0000-7000-8000-000000000002";
+    let rejected = commit('1');
+    let rebased = commit('2');
+    let parent = commit('3');
+    record_push(
+        address,
+        repository,
+        &[(&parent, &[]), (&rejected, &[run_id])],
+    )
+    .await;
+
+    let mut hook = pre_commit_report(repository);
+    hook["attestation"]["run_id"] = json!(run_id);
+    let hook_id = ingest(address, hook).await;
+    let detail_of =
+        |commit: &str| format!("{COMMIT_DETAIL}?repository={repository}&commit={commit}");
+    let linked = |page: &Value| -> Vec<(Value, Value)> {
+        page.as_array()
+            .unwrap()
+            .iter()
+            .map(|item| (item["id"].clone(), item["linked_commit"].clone()))
+            .collect()
+    };
+    let (status, page) = read_json(address, detail_of(&rejected)).await;
+    assert_eq!(status, 200);
+    assert_eq!(linked(&page), [(json!(hook_id), json!(rejected))]);
+
+    record_push(address, repository, &[(&rebased, &[run_id, other_run])]).await;
+    let mut other = pre_commit_report(repository);
+    other["attestation"]["run_id"] = json!(other_run);
+    let other_id = ingest(address, other).await;
+
+    assert_eq!(
+        read_json(address, detail_of(&rejected)).await,
+        (200, json!([]))
+    );
+    let (status, page) = read_json(address, detail_of(&rebased)).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        linked(&page),
+        [
+            (json!(other_id), json!(rebased)),
+            (json!(hook_id), json!(rebased))
+        ]
+    );
+    let (status, detail) = read_json(address, format!("/v1/attestations/{hook_id}")).await;
+    assert_eq!(status, 200);
+    assert_eq!(detail["linked_commit"], json!(rebased));
+    let (status, history) =
+        read_json(address, format!("/v1/attestations?repository={repository}")).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        linked(&history),
+        [
+            (json!(other_id), json!(rebased)),
+            (json!(hook_id), json!(rebased))
+        ]
     );
 }
 

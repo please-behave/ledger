@@ -34,7 +34,8 @@ attestations containing `check` (why:DEC-0029).
 The optional `run_id` is the self-reported UUID of a Git-hook run, in hyphenated
 hexadecimal form (why:DEC-0031). The row stores the UUID, or SQL null when
 omitted. The envelope retains the original representation. A separate
-[commit link](commit-link.md) can later associate the run with a commit.
+[commit link](commit-link.md) or [push record](push.md) can later associate the
+run with a commit (why:DEC-0047).
 
 ## Rule metadata
 

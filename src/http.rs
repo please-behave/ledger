@@ -10,6 +10,7 @@ use crate::policy_bindings::{
 use crate::policy_evaluation;
 use crate::policy_registration::{PolicyRequest, PolicySource};
 use crate::policy_summary;
+use crate::push::Push;
 use crate::registration::{JsonObject, Outcome, OutcomeKind, RegistrationRequest};
 use crate::release_fact::{ReleaseFact, valid_release_key_part};
 use crate::repository_identity::RepositoryIdentity;
@@ -97,6 +98,10 @@ fn router_with_policy_limits(
         .route(
             "/v1/commit-links",
             post(record_commit_link).layer(DefaultBodyLimit::max(MAX_INGEST_BODY_BYTES)),
+        )
+        .route(
+            "/v1/pushes",
+            post(record_push).layer(DefaultBodyLimit::max(MAX_INGEST_BODY_BYTES)),
         )
         .route(
             "/v1/rule-registrations",
@@ -299,6 +304,15 @@ async fn record_commit_link(
             tracing::error!(%error, "cannot store commit links");
             StatusCode::INTERNAL_SERVER_ERROR
         })?;
+    Ok(StatusCode::CREATED)
+}
+
+async fn record_push(State(pool): State<PgPool>, body: Bytes) -> Result<StatusCode, StatusCode> {
+    let push = Push::parse(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
+    database::append_push(&pool, push).await.map_err(|error| {
+        tracing::error!(%error, "cannot store the push record");
+        StatusCode::INTERNAL_SERVER_ERROR
+    })?;
     Ok(StatusCode::CREATED)
 }
 

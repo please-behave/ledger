@@ -6,7 +6,7 @@ scope:
   - >-
     Validates an envelope against the bundled attestation schema and rejects unknown fields.
   - >-
-    Validates commit link batches and their run identifiers.
+    Validates commit link batches, push records and their run identifiers.
   - >-
     Provides the shared format checks for commits, versions, rule identities and the authentication method.
   - >-
@@ -27,6 +27,7 @@ files:
   - src/attestation.rs
   - src/commit_link.rs
   - src/contract.rs
+  - src/push.rs
   - src/repository_identity.rs
   - why/contracts/ingest/attestation.schema.json
 depends_on: []
@@ -42,3 +43,4 @@ requirements:
   - REQ-0045
   - REQ-0066
   - REQ-0117
+  - REQ-0118

@@ -25,10 +25,12 @@ status, Rule Set completeness, release lists and the repository overview ignore
 it and use only attestations containing `check` (why:DEC-0034).
 
 History and detail also include `linked_commit` when a stored link matches the
-attestation's run ID, repository and sender label. The earliest matching link
-wins, whether it arrived before or after the attestation. The field is omitted
-when no link matches. The reported `commit` remains independent, and commit
-links carry no evidence (why:DEC-0031).
+attestation's run ID, repository and sender label, whether it came from a
+[commit link](../ingest/commit-link.md) or a [push record](../ingest/push.md).
+The newest matching link by storage order wins, whether it arrived before or
+after the attestation, so a commit rewritten and pushed again replaces the
+earlier link. The field is omitted when no link matches. The reported `commit`
+remains independent, and commit links carry no evidence (why:DEC-0047).
 
 ## Bound Rule Sets
 

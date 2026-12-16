@@ -12,6 +12,7 @@ pub mod policy_normalization;
 mod policy_registration;
 pub mod policy_requirements;
 mod policy_summary;
+mod push;
 mod registration;
 mod release_fact;
 pub mod repository_identity;

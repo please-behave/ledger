@@ -16,6 +16,7 @@ use tokio::net::TcpListener;
 use uuid::Uuid;
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+const OTHER_COMMIT: &str = "89abcdef0123456789abcdef0123456789abcdef";
 
 fn envelope() -> Value {
     json!({
@@ -164,6 +165,258 @@ async fn stores_run_ids_and_rejects_invalid_link_batches() {
             COMMIT.into()
         ))
     );
+}
+
+fn push_record() -> Value {
+    json!({
+        "repository": "github.com/owner/name",
+        "sender": "ci",
+        "run_id": "0192f0a0-0000-7000-8000-0000000000ff",
+        "ref_updates": [
+            {"ref": "refs/heads/main", "old": COMMIT, "new": OTHER_COMMIT},
+            {"ref": "refs/heads/topic", "old": null, "new": COMMIT}
+        ],
+        "commits": [
+            {"commit": COMMIT, "run_ids": ["0192f0a0-0000-7000-8000-000000000001"]},
+            {"commit": OTHER_COMMIT, "run_ids": [
+                "0192f0a0-0000-7000-8000-000000000002",
+                "0192F0A0-0000-7000-8000-000000000003"
+            ]}
+        ],
+        "truncated": false
+    })
+}
+
+fn push_schema() -> jsonschema::Validator {
+    let schema = serde_json::from_str(include_str!("../why/contracts/ingest/push.schema.json"))
+        .expect("parse the push schema");
+    jsonschema::validator_for(&schema).expect("compile the push schema")
+}
+
+async fn send_push(address: SocketAddr, body: String) -> (u16, String) {
+    tokio::task::spawn_blocking(move || post(address, "/v1/pushes", &body))
+        .await
+        .expect("the request finishes")
+}
+
+async fn assert_no_push_stored(pool: &PgPool) {
+    for table in ["pushes", "push_ref_updates", "push_commits", "commit_links"] {
+        assert_eq!(count(pool, table).await, 0, "{table}");
+    }
+}
+
+// @verifies REQ-0118: a push is appended with its ref updates, commits and one link per commit and run.
+#[tokio::test]
+async fn a_valid_push_is_stored_with_its_links() {
+    let postgres = postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_service(pool.clone()).await;
+    let mut record = push_record();
+    record["repository"] = json!("github.com/Owner/Name");
+    assert_eq!(
+        send_push(address, record.to_string()).await,
+        (201, String::new())
+    );
+
+    let (push_id, repository, sender, run_id): (i64, String, String, Uuid) =
+        sqlx::query_as("select id, repository, sender, run_id from pushes")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        (
+            repository.as_str(),
+            sender.as_str(),
+            run_id.to_string().as_str()
+        ),
+        (
+            "github.com/owner/name",
+            "ci",
+            "0192f0a0-0000-7000-8000-0000000000ff"
+        )
+    );
+    let updates: Vec<(i64, i32, String, Option<String>, String)> = sqlx::query_as(
+        "select push_id, position, ref_name, old_sha, new_sha from push_ref_updates order by id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        updates,
+        [
+            (
+                push_id,
+                0,
+                "refs/heads/main".into(),
+                Some(COMMIT.into()),
+                OTHER_COMMIT.into()
+            ),
+            (push_id, 1, "refs/heads/topic".into(), None, COMMIT.into()),
+        ]
+    );
+    let commits: Vec<(i64, String, i32, String)> = sqlx::query_as(
+        "select push_id, repository, position, commit_sha from push_commits order by id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        commits,
+        [
+            (push_id, "github.com/owner/name".into(), 0, COMMIT.into()),
+            (
+                push_id,
+                "github.com/owner/name".into(),
+                1,
+                OTHER_COMMIT.into()
+            ),
+        ]
+    );
+    let links: Vec<(Uuid, String, String, String, Option<i64>)> = sqlx::query_as(
+        "select run_id, repository, sender, commit_sha, push_id from commit_links order by id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        links,
+        [(1, COMMIT), (2, OTHER_COMMIT), (3, OTHER_COMMIT)].map(|(run, commit)| (
+            Uuid::from_u128(0x0192f0a0_0000_7000_8000_000000000000 | run),
+            "github.com/owner/name".into(),
+            "ci".into(),
+            commit.into(),
+            Some(push_id)
+        ))
+    );
+
+    let mut without_runs = push_record();
+    without_runs.as_object_mut().unwrap().remove("run_id");
+    without_runs["commits"] = json!([{"commit": COMMIT, "run_ids": []}]);
+    without_runs["truncated"] = json!(true);
+    assert_eq!(
+        send_push(address, without_runs.to_string()).await,
+        (201, String::new())
+    );
+    assert_eq!(count(&pool, "pushes").await, 2);
+    assert_eq!(count(&pool, "push_commits").await, 3);
+    assert_eq!(count(&pool, "commit_links").await, 3);
+}
+
+// @verifies REQ-0118: every bound of a push is rejected with 400 and nothing is stored.
+#[tokio::test]
+async fn invalid_pushes_are_rejected_without_storing_anything() {
+    let postgres = postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_service(pool.clone()).await;
+    let run = |number: usize| format!("0192f0a0-0000-7000-8000-{number:012x}");
+    let update = json!({"ref": "refs/heads/main", "old": null, "new": COMMIT});
+    let commit_with =
+        |runs: usize| json!({"commit": COMMIT, "run_ids": (0..runs).map(run).collect::<Vec<_>>()});
+    let invalid: Vec<(&str, Value)> = vec![
+        ("repository", json!("")),
+        ("repository", json!("github.com/owner/name\0")),
+        ("sender", json!("")),
+        ("sender", json!("c\0i")),
+        ("run_id", json!(null)),
+        ("run_id", json!("0192f0a0000070008000000000000001")),
+        ("ref_updates", json!([])),
+        ("ref_updates", json!(vec![update.clone(); 21])),
+        (
+            "ref_updates",
+            json!([{"ref": "", "old": null, "new": COMMIT}]),
+        ),
+        (
+            "ref_updates",
+            json!([{"ref": "refs/heads/\0", "old": null, "new": COMMIT}]),
+        ),
+        (
+            "ref_updates",
+            json!([{"ref": "refs/heads/main", "new": COMMIT}]),
+        ),
+        (
+            "ref_updates",
+            json!([{"ref": "refs/heads/main", "old": "abcdef", "new": COMMIT}]),
+        ),
+        (
+            "ref_updates",
+            json!([{"ref": "refs/heads/main", "old": null, "new": null}]),
+        ),
+        (
+            "ref_updates",
+            json!([{"ref": "refs/heads/main", "old": null, "new": COMMIT, "x": 1}]),
+        ),
+        ("commits", json!([])),
+        ("commits", json!(vec![commit_with(0); 101])),
+        ("commits", json!([{"commit": "abcdef", "run_ids": []}])),
+        ("commits", json!([{"commit": COMMIT}])),
+        (
+            "commits",
+            json!([{"commit": COMMIT, "run_ids": ["invalid"]}]),
+        ),
+        ("commits", json!([commit_with(101)])),
+        ("commits", json!(vec![commit_with(91); 11])),
+        ("truncated", json!(null)),
+        ("truncated", json!("false")),
+        ("unknown", json!(true)),
+    ];
+    let schema = push_schema();
+    assert!(schema.is_valid(&push_record()));
+    for (field, value) in invalid {
+        let mut record = push_record();
+        record[field] = value.clone();
+        // The schema cannot count the run IDs of all commits together.
+        let over_total = field == "commits" && value.as_array().is_some_and(|c| c.len() == 11);
+        assert_eq!(schema.is_valid(&record), over_total, "{field}: {value}");
+        assert_eq!(
+            send_push(address, record.to_string()).await,
+            (400, String::new()),
+            "{field}: {value}"
+        );
+    }
+    for required in [
+        "repository",
+        "sender",
+        "ref_updates",
+        "commits",
+        "truncated",
+    ] {
+        let mut record = push_record();
+        record.as_object_mut().unwrap().remove(required);
+        assert!(!schema.is_valid(&record), "{required}");
+        assert_eq!(
+            send_push(address, record.to_string()).await.0,
+            400,
+            "{required}"
+        );
+    }
+    assert_eq!(send_push(address, "[]".into()).await.0, 400);
+    assert_no_push_stored(&pool).await;
+
+    let mut largest = push_record();
+    largest["commits"] = json!(vec![commit_with(100); 10]);
+    largest["ref_updates"] = json!(vec![update; 20]);
+    assert_eq!(send_push(address, largest.to_string()).await.0, 201);
+}
+
+// @verifies REQ-0118: a push that cannot be stored returns 500 and leaves nothing behind.
+#[tokio::test]
+async fn a_push_that_cannot_be_stored_leaves_nothing_behind() {
+    let postgres = postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_service(pool.clone()).await;
+    sqlx::query("alter table commit_links rename to unavailable_commit_links")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        send_push(address, push_record().to_string()).await,
+        (500, String::new())
+    );
+    sqlx::query("alter table unavailable_commit_links rename to commit_links")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_no_push_stored(&pool).await;
 }
 
 // @verifies REQ-0010: a valid envelope is appended with all of its results.

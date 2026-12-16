@@ -11,8 +11,9 @@ case and the commit as stored.
 | `400` | A parameter is missing, repeated or unknown, the repository is empty or contains a NUL character, or the commit ID is malformed. |
 
 An attestation matches if its reported `commit` or its resolved `linked_commit`
-equals the requested commit. The earliest stored link matching the attestation's
-run ID, repository and sender label supplies `linked_commit`. An attestation
+equals the requested commit. The newest stored link matching the attestation's
+run ID, repository and sender label supplies `linked_commit`, so a run linked
+again to a later commit no longer matches its earlier one. An attestation
 matching both fields appears once. Results span all execution points and are
 ordered by attestation ID from greatest to smallest, newest first.
 

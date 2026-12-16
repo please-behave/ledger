@@ -8,7 +8,8 @@ description: >-
   sender label and full Git object ID. Storage must allow a link to arrive before
   its attestation and retain multiple links for the same run in receipt order,
   with an index on the run ID. A commit link may also reference the push record
-  that delivered it; links without one stay valid.
+  that delivered it; links without one stay valid. Each run of a push record
+  is stored as such a commit link.
 
   Push records must be stored append-only in three tables: the push (repository,
   sender label, an optional pre-push run ID and the receipt time), its reference
