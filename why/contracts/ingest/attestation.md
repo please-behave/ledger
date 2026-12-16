@@ -50,6 +50,13 @@ The version uses the owner-assigned A.B or A.B.C format in why:DEC-0039 and the 
 limit in the CLI's [rule definition](https://github.com/please-behave/cli/blob/main/why/contracts/configuration/rule.md).
 The digest is a bounded, non-empty string. An identity alone omits both keys.
 
+## Result duration
+
+A result may include `duration_ms`, the elapsed execution time of the rule in
+milliseconds: an integer from 0 to 86,400,000. Omitting it means the duration
+is unknown, and an attestation without it stays valid. A value outside the
+bounds, a non-integer or a null is a `400`.
+
 ## Bound Rule Sets
 
 An attestation may include a `rule_sets` array of up to 100 bindings
@@ -67,7 +74,8 @@ to 128 characters without NUL characters.
 The attestation and its results are appended in one transaction. The position of a result in `results` is kept. The envelope is stored as received. Its `id` is a version 7 UUID that the ledger generates on receipt. Identifiers of later attestations are greater than those of earlier ones.
 
 The result row stores any supplied rule metadata alongside the run-scoped ID.
-Omitted metadata leaves the corresponding columns null.
+Omitted metadata leaves the corresponding columns null. A supplied `duration_ms` is
+stored in the result's `duration_ms` column, and an omitted one leaves it null.
 
 The attestation row stores the supplied binding list in array order, including
 all reported execution points and any unregistered versions. An omitted list

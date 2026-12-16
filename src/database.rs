@@ -192,8 +192,8 @@ pub async fn append_attestation(
         sqlx::query(
             "insert into attestation_results \
              (attestation_id, position, rule_id, kind, status, rule_source, rule_path, \
-              rule_local_id, rule_version, rule_digest) \
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+              rule_local_id, rule_version, rule_digest, duration_ms) \
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
         )
         .bind(id)
         .bind(position)
@@ -205,6 +205,7 @@ pub async fn append_attestation(
         .bind(rule.map(|rule| rule.id.as_str()))
         .bind(rule.and_then(|rule| rule.version.as_deref()))
         .bind(rule.and_then(|rule| rule.digest.as_deref()))
+        .bind(result.duration_ms)
         .execute(&mut *transaction)
         .await?;
     }

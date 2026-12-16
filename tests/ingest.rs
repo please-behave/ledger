@@ -898,3 +898,66 @@ async fn identifiers_are_time_ordered() {
     assert!(ids.iter().all(|id| id.get_version_num() == 7));
     assert!(ids.windows(2).all(|pair| pair[0] < pair[1]), "{ids:?}");
 }
+
+// @verifies REQ-0123, REQ-0124: a supplied duration, including both bounds, is stored on its result.
+#[tokio::test(flavor = "multi_thread")]
+async fn result_durations_are_stored_and_absent_ones_stay_unknown() {
+    let postgres = postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_service(pool.clone()).await;
+    let mut document = envelope();
+    document["attestation"]["results"][0]["duration_ms"] = json!(0);
+    document["attestation"]["results"][1]["duration_ms"] = json!(86_400_000);
+
+    let (status, body) = ingest(address, document.to_string()).await;
+    assert_eq!(status, 201);
+    let durations: Vec<Option<i32>> = sqlx::query_scalar(
+        "select duration_ms from attestation_results where attestation_id = $1 order by position",
+    )
+    .bind(id_of(&body))
+    .fetch_all(&pool)
+    .await
+    .expect("read the durations");
+    assert_eq!(durations, [Some(0), Some(86_400_000), None]);
+}
+
+// @verifies REQ-0123: an attestation without durations stays valid and leaves them unknown.
+#[tokio::test(flavor = "multi_thread")]
+async fn attestations_without_durations_are_accepted() {
+    let postgres = postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_service(pool.clone()).await;
+
+    let (status, _) = ingest(address, envelope().to_string()).await;
+    assert_eq!(status, 201);
+    let known: i64 = sqlx::query_scalar(
+        "select count(*) from attestation_results where duration_ms is not null",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("count the durations");
+    assert_eq!(known, 0);
+}
+
+// @verifies REQ-0011, REQ-0123: durations outside the contract are rejected atomically.
+#[tokio::test(flavor = "multi_thread")]
+async fn invalid_result_durations_are_rejected_and_leave_nothing_behind() {
+    let postgres = postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_service(pool.clone()).await;
+
+    for duration in [
+        json!(-1),
+        json!(86_400_001),
+        json!(4_294_967_296_i64),
+        json!(1.5),
+        json!("10"),
+        json!(null),
+    ] {
+        let mut document = envelope();
+        document["attestation"]["results"][0]["duration_ms"] = duration;
+        let (status, _) = ingest(address, document.to_string()).await;
+        assert_eq!(status, 400);
+        assert_nothing_stored(&pool).await;
+    }
+}

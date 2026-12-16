@@ -1,0 +1,11 @@
+id: REQ-0124
+name: Store Result Durations
+area: attestations
+description: >-
+  The ledger must retain a supplied `duration_ms` on the corresponding result
+  row, leaving the column null when it was omitted.
+rationale: >-
+  Durations must accumulate from the first release that accepts them, so that
+  reports over them have history.
+decisions:
+  - why:DEC-0048

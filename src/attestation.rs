@@ -11,6 +11,7 @@ const MAX_RULE_PATH_CHARS: usize = 256;
 const MAX_RULE_ID_CHARS: usize = 128;
 const MAX_RULE_VERSION_CHARS: usize = 64;
 const MAX_RULE_DIGEST_CHARS: usize = 128;
+const MAX_DURATION_MS: i32 = 86_400_000;
 const MAX_AGENT_CHARS: usize = 256;
 const MAX_CONTEXT_CHARS: usize = 128;
 
@@ -107,6 +108,8 @@ pub struct RuleResult {
     pub status: Status,
     #[serde(default, deserialize_with = "deserialize_rule")]
     pub rule: Option<RuleMetadata>,
+    #[serde(default, deserialize_with = "deserialize_duration_ms")]
+    pub duration_ms: Option<i32>,
 }
 
 #[derive(Deserialize)]
@@ -125,6 +128,17 @@ fn deserialize_present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
 ) -> Result<Option<T>, D::Error> {
     T::deserialize(deserializer).map(Some)
+}
+
+fn deserialize_duration_ms<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<i32>, D::Error> {
+    let duration = i32::deserialize(deserializer)?;
+    if (0..=MAX_DURATION_MS).contains(&duration) {
+        Ok(Some(duration))
+    } else {
+        Err(D::Error::custom("invalid duration_ms"))
+    }
 }
 
 fn deserialize_agent<'de, D: Deserializer<'de>>(
