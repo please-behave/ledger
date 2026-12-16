@@ -14,6 +14,7 @@ const RULES: &str = "github.com/benchmark/rules";
 pub async fn cases(
     router: &Router,
     attestation: &Attestation,
+    busy: Option<(String, &str)>,
     bound: &Policy,
 ) -> Result<Vec<String>> {
     let repository = attestation.repository_identity();
@@ -57,6 +58,12 @@ pub async fn cases(
         ("owner", bound.owner.as_str()),
     ];
     reads.push(uri("/v1/policy-bindings/summary", binding_query));
+    if let Some((repository, commit)) = &busy {
+        reads.push(uri(
+            "/v1/commits/detail",
+            [("repository", repository.as_str()), ("commit", commit)],
+        ));
+    }
     reads.push(uri(
         "/v1/repositories/overview",
         [

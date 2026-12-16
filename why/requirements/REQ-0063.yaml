@@ -7,7 +7,10 @@ description: >-
   repositories, all visible to one viewer, with an average of 30
   collaborators per repository (300,000 access rows) and a variant with
   3,000,000 access rows, 200 active viewers, and 50,000 attestations per day
-  with 20 results each, of which the database holds seven days. Each owner
+  with 20 results each, of which the database holds seven days. 60 percent
+  of the daily attestations are Git-hook runs with a run identifier, linked
+  to their commits through push records that average three commits and two
+  runs per commit, and one busy repository receives 1,000 hook runs a day. Each owner
   has 50 policy bindings, 200 effective assignments and 20 classes, and each
   repository has 5 to 10 required Rule Sets. The budgets are 100 milliseconds
   for ingest, 500 milliseconds for the repository overview with the policy

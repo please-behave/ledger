@@ -176,14 +176,16 @@ async fn main() -> Result<()> {
     kept_requirements::keep_policy_requirements(&pool).await?;
     analyze(&pool).await?;
     println!(
-        "Seed {}: {} repositories of {} owners, {} attestations with {} results, \
-         {} viewers with {} access rows per repository, {} policies with {normalized} normalized \
-         registrations",
+        "Seed {}: {} repositories of {} owners, {} check attestations and {} Git-hook runs \
+         with {} results, {} pushes linking the runs, {} viewers with {} access rows per \
+         repository, {} policies with {normalized} normalized registrations",
         args.seed,
         data.repositories.len(),
         scale.owners,
         data.attestations.len(),
+        data.hook_runs.len(),
         scale.results_per_attestation,
+        data.pushes.len(),
         scale.viewers,
         scale.access_per_repository,
         data.policies.len(),
@@ -214,7 +216,10 @@ async fn main() -> Result<()> {
         .policies
         .first()
         .context("the fixture has no policies")?;
-    let cases = select_reads(reads::cases(&router, sample, policy).await?, &args.reads)?;
+    let cases = select_reads(
+        reads::cases(&router, sample, data.busy_commit(), policy).await?,
+        &args.reads,
+    )?;
     let mut over_budget = measure(&router, cases, &args).await?;
     let writes = if args.reads.is_empty() {
         write_operations(&router, &data, policy, &args).await?
@@ -432,7 +437,8 @@ async fn analyze(pool: &PgPool) -> Result<()> {
          release_facts, deployment_events, deployment_targets, repository_inventory, \
          repository_access, repository_access_users, repository_properties, \
          repository_property_history, repository_head_observations, collector_heartbeats, \
-         owner_administrators, owner_administrator_users",
+         owner_administrators, owner_administrator_users, commit_links, pushes, \
+         push_ref_updates, push_commits",
     )
     .execute(pool)
     .await?;

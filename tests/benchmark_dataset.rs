@@ -12,7 +12,8 @@ fn the_default_benchmark_fixture_is_seeded_and_has_mixed_repository_profiles() {
     assert_eq!(data, Dataset::generate(42, &scale));
     assert_ne!(data, Dataset::generate(43, &scale));
     assert_eq!(data.repositories.len(), 1_000);
-    assert_eq!(data.attestations.len(), 20_000);
+    assert_eq!(data.attestations.len(), 8_000);
+    assert_eq!(data.hook_runs.len(), 12_000);
 
     let latest: std::collections::HashMap<_, _> = data
         .attestations
@@ -210,6 +211,63 @@ fn small_scales_bind_no_more_policies_than_an_owner_has_repositories() {
             .sum::<usize>(),
         3 * 5
     );
+}
+
+#[test]
+fn a_day_of_the_scale_profile_links_hook_runs_through_pushes_of_three_commits() {
+    let scale = Scale {
+        attestations: 50_000,
+        ..profile()
+    };
+    let data = Dataset::generate(7, &scale);
+    assert_eq!(data.pushes, Dataset::generate(7, &scale).pushes);
+    assert_eq!(data.attestations.len(), 20_000);
+    assert_eq!(data.hook_runs.len(), 30_000);
+
+    let (busy, commit) = data.busy_commit().unwrap();
+    let busy_runs = data
+        .hook_runs
+        .iter()
+        .filter(|run| identity(&run.owner, &run.repository) == busy)
+        .count();
+    assert!(busy_runs == 1_000, "{busy_runs} busy runs");
+
+    let pushed: Vec<_> = data.pushes.iter().flat_map(|push| &push.commits).collect();
+    let linked: Vec<_> = pushed.iter().flat_map(|commit| &commit.run_ids).collect();
+    // Only the last push of a repository may carry fewer runs, and every repository but the busy
+    // one receives whole pushes.
+    let partial_pushes = data
+        .pushes
+        .iter()
+        .filter(|push| push.commits.len() != 3)
+        .count();
+    let partial_commits = pushed
+        .iter()
+        .filter(|commit| commit.run_ids.len() != 2)
+        .count();
+    assert!(partial_pushes <= 2, "{partial_pushes} partial pushes");
+    assert!(partial_commits <= 2, "{partial_commits} partial commits");
+    let runs: HashSet<_> = data.hook_runs.iter().map(|run| &run.run_id).collect();
+    assert_eq!(runs.len(), data.hook_runs.len());
+    assert_eq!(linked.iter().copied().collect::<HashSet<_>>(), runs);
+    assert_eq!(linked.len(), runs.len());
+
+    assert!(data.pushes.is_sorted_by_key(|push| push.received_at));
+    let mut heads = BTreeMap::new();
+    for push in &data.pushes {
+        let [update] = &push.ref_updates[..] else {
+            panic!("a push updates one ref");
+        };
+        let previous = heads.insert(&push.repository, &update.new);
+        assert_eq!(update.old.as_ref(), previous);
+        assert_eq!(update.new, push.commits.last().unwrap().commit);
+    }
+    let busy_push = data
+        .pushes
+        .iter()
+        .rfind(|push| identity(&push.owner, &push.repository) == busy)
+        .unwrap();
+    assert_eq!(busy_push.commits.last().unwrap().commit, commit);
 }
 
 #[test]

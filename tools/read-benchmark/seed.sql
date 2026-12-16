@@ -6,6 +6,21 @@ cross join lateral jsonb_to_recordset(data->'attestations') as r(
     overall text, version text, target text, rule_group integer
 );
 
+create temporary table fixture_hook_runs on commit drop as
+select r.*, 'github.com/' || r.owner || '/' || r.repository as identity
+from fixture
+cross join lateral jsonb_to_recordset(data->'hook_runs') as r(
+    owner text, repository text, id uuid, run_id uuid, received_at timestamptz, rule_group integer
+);
+
+-- Check attestations carry a commit, Git-hook runs a run ID that push records link to commits.
+create temporary table fixture_attestations on commit drop as
+select id, received_at, identity, commit, 'check' as point, overall, rule_group, null::uuid as run_id
+from fixture_runs
+union all
+select id, received_at, identity, null, 'pre-commit', 'PASS', rule_group, run_id
+from fixture_hook_runs;
+
 create temporary table fixture_repositories on commit drop as
 select r.owner, r.name, r.head, r.profile, r.properties,
        row_number() over (order by r.owner, r.name) as ordinal
@@ -122,7 +137,7 @@ order by n, owner, source;
 create temporary table fixture_results on commit drop as
 select a.id as attestation_id, m.position::integer as position, r.*,
        case when m.position = 0 then a.overall else 'PASS' end as status
-from fixture_runs a
+from fixture_attestations a
 cross join fixture f
 cross join lateral generate_series(0, 2 * f.set_members - 1) as m(position)
 join rule_registrations r
@@ -140,20 +155,20 @@ from fixture_results group by attestation_id;
 
 insert into attestations
     (id, received_at, sender, repository, commit_sha, execution_points, overall,
-     schema_version, document, rule_sets)
-select a.id, a.received_at, 'benchmark', a.identity, a.commit, array['check'], a.overall, 1,
+     schema_version, document, rule_sets, run_id)
+select a.id, a.received_at, 'benchmark', a.identity, a.commit, array[a.point], a.overall, 1,
        jsonb_build_object('sender', 'benchmark', 'auth_method', 'github_oidc',
-           'attestation', jsonb_build_object(
+           'attestation', jsonb_strip_nulls(jsonb_build_object(
                'schema_version', 1, 'repository', a.identity, 'commit', a.commit,
-               'execution_points', array['check'], 'overall', a.overall,
+               'run_id', a.run_id, 'execution_points', array[a.point], 'overall', a.overall,
                'results', documents.results, 'rule_sets', bindings.value
-           )), bindings.value
-from fixture_runs a
+           ))), bindings.value, a.run_id
+from fixture_attestations a
 join fixture_documents documents on documents.attestation_id = a.id
 cross join lateral (
     select jsonb_agg(jsonb_build_object(
         'source', source, 'path', path, 'id', id, 'version', version,
-        'execution_points', array['check']
+        'execution_points', array[a.point]
     ) order by id) as value
     from rule_set_registrations where id in ('set-0', 'set-' || a.rule_group)
 ) bindings;
@@ -179,3 +194,37 @@ select 'benchmark', target, identity,
        case when target = 'canary' then commit end,
        'github_oidc', received_at + interval '2 seconds'
 from fixture_runs order by received_at;
+
+create temporary table fixture_pushes on commit drop as
+select 'github.com/' || (p.push->>'owner') || '/' || (p.push->>'repository') as identity,
+       (p.push->>'received_at')::timestamptz as received_at, p.push, p.ordinal
+from fixture
+cross join lateral jsonb_array_elements(data->'pushes') with ordinality as p(push, ordinal);
+
+insert into pushes (repository, sender, received_at)
+select identity, 'benchmark', received_at from fixture_pushes order by ordinal;
+
+-- A push is the only one of its repository at its time, which maps it to its stored row.
+create temporary table fixture_stored_pushes on commit drop as
+select f.push, f.identity, p.id
+from fixture_pushes f
+join pushes p on (p.repository, p.received_at) = (f.identity, f.received_at);
+
+insert into push_ref_updates (push_id, position, ref_name, old_sha, new_sha)
+select p.id, u.position - 1, u.ref_update->>'ref', u.ref_update->>'old', u.ref_update->>'new'
+from fixture_stored_pushes p
+cross join lateral jsonb_array_elements(p.push->'ref_updates') with ordinality as u(ref_update, position)
+order by p.id, u.position;
+
+insert into push_commits (push_id, repository, position, commit_sha)
+select p.id, p.identity, c.position - 1, c.pushed->>'commit'
+from fixture_stored_pushes p
+cross join lateral jsonb_array_elements(p.push->'commits') with ordinality as c(pushed, position)
+order by p.id, c.position;
+
+insert into commit_links (run_id, repository, sender, commit_sha, push_id)
+select r.run_id::uuid, p.identity, 'benchmark', c.pushed->>'commit', p.id
+from fixture_stored_pushes p
+cross join lateral jsonb_array_elements(p.push->'commits') with ordinality as c(pushed, position)
+cross join lateral jsonb_array_elements_text(c.pushed->'run_ids') with ordinality as r(run_id, position)
+order by p.id, c.position, r.position;

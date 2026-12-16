@@ -16,6 +16,20 @@ const FUTURE_STAGE_SHARE: u8 = 4;
 const WAIVER_SHARE: u8 = 3;
 const FUTURE_STAGE_DATE: &str = "2099-01-01";
 const WAIVER_EXPIRIES: [&str; 3] = ["2098-06-01", "2098-09-01", "2098-12-01"];
+/// Each block of this many attestations starts with `CHECK_SLOTS` check attestations, followed by
+/// one Git-hook run of the busy repository and Git-hook runs of the other active repositories, which
+/// take them in turns of one push each. So 60 percent are hook runs, and the busy repository receives
+/// 1,000 of 50,000 a day.
+const BLOCK: u32 = 50;
+const CHECK_SLOTS: u32 = 20;
+const BUSY_SLOT: u32 = CHECK_SLOTS;
+/// The rank of the busy repository, which is active and current.
+const BUSY_RANK: u32 = 0;
+/// A push links this many hook runs of a repository, in commits of `RUNS_PER_COMMIT` runs; the
+/// last push of a repository takes the remaining runs.
+const RUNS_PER_PUSH: u32 = 6;
+const RUNS_PER_COMMIT: usize = 2;
+const PUSHED_REF: &str = "refs/heads/main";
 
 /// The volumes of a fixture. The default is a small smoke run; the README lists the flags of the
 /// scale profile in ledger:REQ-0063.
@@ -88,6 +102,8 @@ pub fn epoch() -> DateTime<Utc> {
 pub struct Dataset {
     pub repositories: Vec<Repository>,
     pub attestations: Vec<Attestation>,
+    pub hook_runs: Vec<HookRun>,
+    pub pushes: Vec<Push>,
     pub policies: Vec<Policy>,
 }
 
@@ -120,6 +136,41 @@ pub struct Attestation {
     pub version: String,
     pub target: &'static str,
     pub rule_group: u32,
+}
+
+/// A Git-hook run without a commit, which a push links to the commits it covers.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct HookRun {
+    pub owner: String,
+    pub repository: String,
+    pub id: String,
+    pub run_id: String,
+    pub received_at: DateTime<Utc>,
+    pub rule_group: u32,
+}
+
+/// A push record with the commits it carried in push order and the runs of each commit.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Push {
+    pub owner: String,
+    pub repository: String,
+    pub received_at: DateTime<Utc>,
+    pub ref_updates: Vec<RefUpdate>,
+    pub commits: Vec<PushedCommit>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct RefUpdate {
+    #[serde(rename = "ref")]
+    pub ref_name: &'static str,
+    pub old: Option<String>,
+    pub new: String,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct PushedCommit {
+    pub commit: String,
+    pub run_ids: Vec<String>,
 }
 
 /// A policy that an owner binds, as the body of its registrations.
@@ -193,9 +244,8 @@ impl Dataset {
             .collect();
         ranking.sort_unstable();
 
-        let active = repositories
-            .saturating_sub(repositories / 20)
-            .min(attestations);
+        let checks = attestations / BLOCK * CHECK_SLOTS + (attestations % BLOCK).min(CHECK_SLOTS);
+        let active = repositories.saturating_sub(repositories / 20).min(checks);
         let mut data = Self {
             repositories: (0..repositories)
                 .zip(&ranking)
@@ -212,20 +262,48 @@ impl Dataset {
                     },
                 })
                 .collect(),
-            attestations: Vec::with_capacity(attestations as usize),
+            attestations: Vec::with_capacity(checks as usize),
+            hook_runs: Vec::with_capacity((attestations - checks) as usize),
+            pushes: Vec::new(),
             policies: Vec::new(),
         };
 
+        let mut runs_by_rank = BTreeMap::<u32, Vec<usize>>::new();
+        let (mut check, mut hook) = (0, 0);
         for number in 0..attestations {
-            let rank = number % active;
-            let sequence = number / active;
-            let repository = &mut data.repositories[rank as usize];
             let received_at =
                 epoch() - TimeDelta::days(3) - TimeDelta::minutes(i64::from(attestations - number));
             let id = (u128::from(received_at.timestamp_millis().cast_unsigned()) << 80)
                 | (0x7000 << 64)
                 | (0x8000 << 48)
                 | u128::from(number);
+            let slot = number % BLOCK;
+            if slot >= CHECK_SLOTS {
+                let rank = if slot == BUSY_SLOT || active == 1 {
+                    BUSY_RANK
+                } else {
+                    hook += 1;
+                    1 + (hook - 1) / RUNS_PER_PUSH % (active - 1)
+                };
+                let repository = &data.repositories[rank as usize];
+                runs_by_rank
+                    .entry(rank)
+                    .or_default()
+                    .push(data.hook_runs.len());
+                data.hook_runs.push(HookRun {
+                    owner: repository.owner.clone(),
+                    repository: repository.name.clone(),
+                    id: Uuid::from_u128(id).to_string(),
+                    run_id: run_id(seed, number),
+                    received_at,
+                    rule_group: 1 + rank % (RULE_SETS - 1),
+                });
+                continue;
+            }
+            let rank = check % active;
+            let sequence = check / active;
+            check += 1;
+            let repository = &mut data.repositories[rank as usize];
             let commit = hex(&hash(seed, "commit", number));
             if repository.profile != Profile::Overdue {
                 repository.head.clone_from(&commit);
@@ -247,9 +325,65 @@ impl Dataset {
             });
         }
 
+        data.pushes = pushes(seed, &data.hook_runs, &runs_by_rank);
         data.policies = policies(seed, &data.repositories, scale);
         data
     }
+}
+
+impl Dataset {
+    /// The newest pushed commit of the busy repository with its repository identity, if any hook
+    /// run reached it.
+    pub fn busy_commit(&self) -> Option<(String, &str)> {
+        let busy = &self.repositories[BUSY_RANK as usize];
+        let push = self
+            .pushes
+            .iter()
+            .rev()
+            .find(|push| (&push.owner, &push.repository) == (&busy.owner, &busy.name))?;
+        let commit = push.commits.last()?;
+        Some((identity(&busy.owner, &busy.name), commit.commit.as_str()))
+    }
+}
+
+/// Links the hook runs of each repository through pushes of `RUNS_PER_PUSH` runs, each received a
+/// second after its last run and moving the pushed ref from the previous push to its last commit.
+fn pushes(seed: u64, runs: &[HookRun], runs_by_rank: &BTreeMap<u32, Vec<usize>>) -> Vec<Push> {
+    let mut pushes = Vec::new();
+    let mut commit_count = 0;
+    for indexes in runs_by_rank.values() {
+        let mut head: Option<String> = None;
+        for group in indexes.chunks(RUNS_PER_PUSH as usize) {
+            let commits: Vec<_> = group
+                .chunks(RUNS_PER_COMMIT)
+                .map(|commit_runs| {
+                    commit_count += 1;
+                    PushedCommit {
+                        commit: hex(&hash(seed, "pushed", commit_count)),
+                        run_ids: commit_runs
+                            .iter()
+                            .map(|index| runs[*index].run_id.clone())
+                            .collect(),
+                    }
+                })
+                .collect();
+            let last = &runs[group[group.len() - 1]];
+            let new = commits[commits.len() - 1].commit.clone();
+            pushes.push(Push {
+                owner: last.owner.clone(),
+                repository: last.repository.clone(),
+                received_at: last.received_at + TimeDelta::seconds(1),
+                ref_updates: vec![RefUpdate {
+                    ref_name: PUSHED_REF,
+                    old: head.replace(new.clone()),
+                    new,
+                }],
+                commits,
+            });
+        }
+    }
+    pushes.sort_by_key(|push| push.received_at);
+    pushes
 }
 
 fn properties(hash: &[u8; 32]) -> BTreeMap<&'static str, String> {
@@ -392,6 +526,12 @@ fn hash(seed: u64, domain: &str, number: u32) -> [u8; 32] {
     hash.update(domain.as_bytes());
     hash.update(number.to_be_bytes());
     hash.finalize().into()
+}
+
+fn run_id(seed: u64, number: u32) -> String {
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&hash(seed, "run", number)[..16]);
+    Uuid::from_bytes(bytes).to_string()
 }
 
 fn hex(bytes: &[u8; 32]) -> String {

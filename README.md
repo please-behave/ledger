@@ -122,7 +122,14 @@ without attestations, releases, three deployment targets, Rule Set
 registrations and bindings, repository properties with history, and ten
 versions of each bound policy with its classes, assignments and stages, whose
 narrow classes put 5 to 10 Rule Sets on an average repository, and the
-owners' binding events. Every repository lists viewer 1, who issues the timed
+owners' binding events. Of every 50 attestations, 20 are checks of a commit and
+30 are Git-hook runs without a commit: one of the busy repository, which is
+the first of the fixture, and 29 of the other active repositories, which take
+them six at a time. Push records link each repository's runs to new commits,
+three commits of two runs per push, with the last push of a repository taking
+the remaining runs, and move `refs/heads/main` from one push to the next. The
+reads include the commit detail of the newest pushed commit of the busy
+repository. Every repository lists viewer 1, who issues the timed
 reads and is an administrator of every owner; the remaining access rows belong
 to the other viewers and to further collaborators. The benchmark extends the
 overview's heartbeat freshness window to cover the fixture's fixed timeline.
