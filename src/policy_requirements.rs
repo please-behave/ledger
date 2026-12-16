@@ -1,4 +1,6 @@
-use sqlx::{PgConnection, postgres::PgArguments, query::Query};
+use crate::config::OverviewConfig;
+use crate::repository_overview::{StatusFacts, status_timeline};
+use sqlx::{FromRow, PgConnection, postgres::PgArguments, query::Query};
 
 // The kept requirements of a repository are the rows of the scope of `policy_scope.sql` that the
 // evaluation of `policy_evaluation.sql` starts from: per required Rule Set every stage of every
@@ -8,6 +10,10 @@ use sqlx::{PgConnection, postgres::PgArguments, query::Query};
 // selected repositories followed by that file, so that no second implementation of the scope exists.
 // The summary timeline of `policy_timeline.sql` is replaced by further statements from the stages
 // just written, with the outcome of `policy_outcome.sql`.
+// The state intervals of the same repositories follow: the forecasts from now on are deleted, and
+// each dimension appends a row only where its outcome differs from the interval before it, at now
+// for the present and as a forecast at each later date that changes it alone. Intervals that have
+// begun are never changed.
 
 /// The repositories whose kept requirements a change recomputes.
 pub enum Selection<'a> {
@@ -182,33 +188,135 @@ macro_rules! summarize_statement {
     };
 }
 
-macro_rules! statements {
+macro_rules! delete_forecasts_statement {
     ($predicate:expr) => {
-        [
-            lock_statement!($predicate),
-            delete_statement!($predicate),
-            keep_statement!($predicate),
-            delete_summaries_statement!($predicate),
-            summarize_statement!($predicate),
-        ]
+        concat!(
+            "delete from repository_state_intervals
+             where forecast and valid_from > now()
+               and repository in (select repository from repository_inventory where ",
+            $predicate,
+            ")"
+        )
     };
 }
 
-const REPOSITORY: [&str; 5] = statements!("repository = $1");
-const OWNER: [&str; 5] = statements!("(platform, host, owner) = ($1, $2, $3)");
-const NAMED: [&str; 5] = statements!("(platform, host, owner) = ($1, $2, $3) and name = any($4)");
-const BOUND_TO: [&str; 5] = statements!(
+// The outcome of each Rule Set that was or is required at each date of the summary timeline, as
+// `not_required` where no stage in force requires it, appended where it differs from the one before.
+macro_rules! record_rule_sets_statement {
+    ($predicate:expr) => {
+        concat!(
+            "with repositories as (select repository from repository_inventory where ",
+            $predicate,
+            "), ",
+            include_str!("policy_timeline.sql"),
+            ", ",
+            include_str!("policy_outcome.sql"),
+            ", ",
+            include_str!("rule_set_intervals.sql")
+        )
+    };
+}
+
+// The inputs of the status of each repository, as the overview reads them.
+macro_rules! status_facts_statement {
+    ($predicate:expr) => {
+        concat!(
+            "select r.repository, now() as now, latest_check.overall as verdict,
+                    head.commit_sha is not null as head, gap.first_uncovered_at,
+                    coalesce(gap.observed_heads_since_evidence, 0) as observed_heads_since_evidence
+             from (select * from repository_inventory where ",
+            $predicate,
+            ") as r
+             left join lateral (
+                 select c.overall
+                 from repository_current_attestations as c
+                 where c.repository = r.repository and c.execution_points @> array['check']
+                 order by c.received_at desc, c.attestation_id desc
+                 limit 1
+             ) as latest_check on true
+             left join repository_current_heads as head
+               on (head.platform, head.host, head.owner, head.name) = (r.platform, r.host, r.owner, r.name)
+             left join repository_current_observation_gaps as gap
+               on (gap.platform, gap.host, gap.owner, gap.name) = (r.platform, r.host, r.owner, r.name)"
+        )
+    };
+}
+
+macro_rules! statements {
+    ($predicate:expr) => {
+        Statements {
+            keep: [
+                lock_statement!($predicate),
+                delete_statement!($predicate),
+                keep_statement!($predicate),
+                delete_summaries_statement!($predicate),
+                summarize_statement!($predicate),
+                delete_forecasts_statement!($predicate),
+                record_rule_sets_statement!($predicate),
+            ],
+            status_facts: status_facts_statement!($predicate),
+        }
+    };
+}
+
+struct Statements {
+    keep: [&'static str; 7],
+    status_facts: &'static str,
+}
+
+// The status timeline of each repository, in order, appended where it differs from the interval
+// before it: the newest one that has begun for the first entry, the entry before for the others.
+const RECORD_STATUS: &str = "
+    with timeline as (
+        select *
+        from unnest($1::text[], $2::integer[], $3::timestamptz[], $4::text[], $5::integer[])
+             as t(repository, position, valid_from, outcome, step)
+    ), begun as (
+        select distinct on (t.repository) t.repository, i.outcome, i.step
+        from timeline as t
+        join repository_state_intervals as i
+          on i.repository = t.repository
+         and i.dimension = 'status'
+         and coalesce(i.rule_set_source, '') = ''
+         and coalesce(i.rule_set_path, '') = ''
+         and coalesce(i.rule_set_id, '') = ''
+         and i.valid_from <= now()
+        where t.position = 0
+        order by t.repository, i.valid_from desc, i.id desc
+    ), compared as (
+        select t.*,
+               case when t.position = 0 then b.outcome
+                    else lag(t.outcome) over (partition by t.repository order by t.position) end
+                   as previous_outcome,
+               case when t.position = 0 then b.step
+                    else lag(t.step) over (partition by t.repository order by t.position) end
+                   as previous_step
+        from timeline as t
+        left join begun as b on b.repository = t.repository
+    )
+    insert into repository_state_intervals (repository, dimension, outcome, step, valid_from, forecast)
+    select repository, 'status', outcome, step, valid_from, valid_from > now()
+    from compared
+    where (outcome, step) is distinct from (previous_outcome, previous_step)
+    order by repository, position";
+
+const REPOSITORY: Statements = statements!("repository = $1");
+const OWNER: Statements = statements!("(platform, host, owner) = ($1, $2, $3)");
+const NAMED: Statements = statements!("(platform, host, owner) = ($1, $2, $3) and name = any($4)");
+const BOUND_TO: Statements = statements!(
     "(platform, host, owner) in (
          select platform, host, owner from policy_binding_events
          where (source, path, ref) = ($1, $2, $3))"
 );
 
-/// Recomputes the kept requirements of the selected repositories from the current state. It runs
+/// Recomputes the kept requirements of the selected repositories from the current state and
+/// records the changes of their status and of the outcomes of their required Rule Sets. It runs
 /// in the transaction of the change, takes the lock of each repository in order, and sees what
 /// another transaction that holds it committed before.
 pub async fn keep(
     connection: &mut PgConnection,
     selection: &Selection<'_>,
+    config: &OverviewConfig,
 ) -> Result<(), sqlx::Error> {
     let statements = match selection {
         Selection::Repository(_) => &REPOSITORY,
@@ -216,11 +324,44 @@ pub async fn keep(
         Selection::Named { .. } => &NAMED,
         Selection::BoundTo { .. } => &BOUND_TO,
     };
-    for &statement in statements {
+    for &statement in &statements.keep {
         selection
             .bind(sqlx::query(statement))
             .execute(&mut *connection)
             .await?;
     }
+    record_status(connection, selection, statements.status_facts, config).await
+}
+
+async fn record_status(
+    connection: &mut PgConnection,
+    selection: &Selection<'_>,
+    status_facts: &'static str,
+    config: &OverviewConfig,
+) -> Result<(), sqlx::Error> {
+    let rows = selection
+        .bind(sqlx::query(status_facts))
+        .fetch_all(&mut *connection)
+        .await?;
+    let (mut repositories, mut positions, mut valid_from, mut outcomes, mut steps) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for row in &rows {
+        let facts = StatusFacts::from_row(row)?;
+        for (position, change) in (0_i32..).zip(status_timeline(&facts, config)) {
+            repositories.push(facts.repository.clone());
+            positions.push(position);
+            valid_from.push(change.valid_from);
+            outcomes.push(change.outcome);
+            steps.push(change.step);
+        }
+    }
+    sqlx::query(RECORD_STATUS)
+        .bind(repositories)
+        .bind(positions)
+        .bind(valid_from)
+        .bind(outcomes)
+        .bind(steps)
+        .execute(connection)
+        .await?;
     Ok(())
 }

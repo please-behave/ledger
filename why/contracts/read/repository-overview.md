@@ -92,6 +92,15 @@ reached after the grace period. Step 1 starts at zero seconds overdue.
 `overdue_steps` is the number of configured step starts.
 See the [configuration defaults](../../../README.md#running).
 
+`since` is the start of the interval of the status history in which the
+repository's status holds (why:DEC-0048). The history records the state on
+the ladder without regard to the heartbeat, its overdue step, and the
+`overall` verdict of `latest_check`, and it starts a new interval when any
+of them changes. `since` is `null` when the heartbeat is stale, and when the
+history has no interval for the current status, which is the case before
+the ledger first recorded one after the history began. The field is optional
+in the schema, so adding it keeps the compatibility version.
+
 ## Policy
 
 Each entry may include `policy`, the summary of the repository against the

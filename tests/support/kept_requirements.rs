@@ -1,3 +1,4 @@
+use ledger::config::OverviewConfig;
 use ledger::policy_requirements::{self, Selection};
 use sqlx::PgPool;
 
@@ -17,6 +18,7 @@ pub async fn keep_policy_requirements(pool: &PgPool) -> Result<(), sqlx::Error> 
                 host,
                 owner,
             },
+            &OverviewConfig::default(),
         )
         .await?;
         transaction.commit().await?;

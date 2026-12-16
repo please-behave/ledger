@@ -65,7 +65,13 @@ newest attestation containing `check`, with the completeness the ledger keeps
 
 Versions compare by numeric major, minor and patch, with an omitted patch
 counted as zero. A Rule Set required only by an announced stage has `outcome`,
-`minimum` and `bound_version` `null`.
+`minimum`, `bound_version` and `since` `null`.
+
+`since` is the start of the interval of the history of the Rule Set's outcome
+for the repository in which the outcome holds (why:DEC-0048), or `null` when
+the history has no interval for it, which is the case before the ledger first
+recorded one after the history began. The field is optional in the schema, so
+adding it keeps the compatibility version.
 
 ## Sets
 

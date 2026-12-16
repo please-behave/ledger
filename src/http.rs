@@ -79,10 +79,7 @@ fn router_with_policy_limits(
             "/v1/repositories/monitoring-history",
             get(monitoring_history),
         )
-        .route(
-            "/v1/repositories/overview",
-            get(repository_overview).layer(Extension(config)),
-        )
+        .route("/v1/repositories/overview", get(repository_overview))
         .route("/v1/releases", get(release_history))
         .route("/v1/releases/latest", get(latest_releases))
         .route("/v1/releases/detail", get(release_detail))
@@ -122,8 +119,8 @@ fn router_with_policy_limits(
             "/v1/policy-registrations",
             post(register_policies).layer(DefaultBodyLimit::max(MAX_INGEST_BODY_BYTES)),
         )
-        .route("/v1/policy-bindings", post(bind_policy))
-        .route("/v1/policy-bindings/remove", post(unbind_policy))
+        .route("/v1/policy-bindings", post(change_policy_binding))
+        .route(UNBIND_ROUTE, post(change_policy_binding))
         .route(
             "/v1/target-registrations",
             post(register_targets).layer(DefaultBodyLimit::max(MAX_INGEST_BODY_BYTES)),
@@ -154,6 +151,7 @@ fn router_with_policy_limits(
         .with_state(pool)
         .layer(Extension(viewer))
         .layer(Extension(limits))
+        .layer(Extension(config))
 }
 
 #[derive(Clone, Copy)]
@@ -290,11 +288,12 @@ async fn readyz(State(pool): State<PgPool>) -> StatusCode {
 
 async fn ingest(
     State(pool): State<PgPool>,
+    Extension(config): Extension<OverviewConfig>,
     body: Bytes,
 ) -> Result<(StatusCode, Json<Value>), StatusCode> {
     let document: Value = serde_json::from_slice(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
     let envelope = Envelope::deserialize(&document).map_err(|_| StatusCode::BAD_REQUEST)?;
-    match database::append_attestation(&pool, &envelope, &document).await {
+    match database::append_attestation(&pool, &envelope, &document, &config).await {
         Ok(id) => Ok((StatusCode::CREATED, Json(json!({ "id": id.to_string() })))),
         Err(error) => Err(storage_failure(&error)),
     }
@@ -363,10 +362,11 @@ async fn record_deployment(
 
 async fn record_platform_sync(
     State(pool): State<PgPool>,
+    Extension(config): Extension<OverviewConfig>,
     body: Bytes,
 ) -> Result<StatusCode, StatusCode> {
     let sync = PlatformSync::parse(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
-    sync.store(&pool).await.map_err(|error| {
+    sync.store(&pool, &config).await.map_err(|error| {
         tracing::error!(%error, "cannot store the platform sync");
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
@@ -456,19 +456,26 @@ async fn register_sets(
 async fn register_policies(
     State(pool): State<PgPool>,
     Extension(limits): Extension<PolicyLimits>,
+    Extension(overview): Extension<OverviewConfig>,
     body: Bytes,
 ) -> Result<Json<RegistrationReceipt<Outcome>>, StatusCode> {
     let (request, digests) =
         PolicyRequest::parse(&body, &limits).map_err(|_| StatusCode::BAD_REQUEST)?;
     let mut outcomes = Vec::with_capacity(digests.len());
     for (policy, digest) in request.policies.iter().zip(digests) {
-        let outcome =
-            database::register_policy(&pool, &request.sender, &request.branch_ref, policy, digest)
-                .await
-                .map_err(|error| {
-                    tracing::error!(%error, "cannot store the policy registration");
-                    StatusCode::INTERNAL_SERVER_ERROR
-                })?;
+        let outcome = database::register_policy(
+            &pool,
+            &request.sender,
+            &request.branch_ref,
+            policy,
+            digest,
+            &overview,
+        )
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "cannot store the policy registration");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
         outcomes.push(outcome);
     }
     Ok(Json(RegistrationReceipt { outcomes }))
@@ -512,38 +519,29 @@ async fn policy_registrations(
     })))
 }
 
-async fn bind_policy(
-    State(pool): State<PgPool>,
-    Extension(config): Extension<ViewerConfig>,
-    Extension(limits): Extension<PolicyLimits>,
-    body: Bytes,
-) -> Result<StatusCode, StatusCode> {
-    change_policy_binding(&pool, &config, &limits, &body, BindingAction::Bind).await
-}
-
-async fn unbind_policy(
-    State(pool): State<PgPool>,
-    Extension(config): Extension<ViewerConfig>,
-    Extension(limits): Extension<PolicyLimits>,
-    body: Bytes,
-) -> Result<StatusCode, StatusCode> {
-    change_policy_binding(&pool, &config, &limits, &body, BindingAction::Unbind).await
-}
+const UNBIND_ROUTE: &str = "/v1/policy-bindings/remove";
 
 async fn change_policy_binding(
-    pool: &PgPool,
-    config: &ViewerConfig,
-    limits: &PolicyLimits,
-    body: &[u8],
-    action: BindingAction,
+    State(pool): State<PgPool>,
+    route: MatchedPath,
+    Extension(config): Extension<ViewerConfig>,
+    Extension(limits): Extension<PolicyLimits>,
+    Extension(overview): Extension<OverviewConfig>,
+    body: Bytes,
 ) -> Result<StatusCode, StatusCode> {
-    let request = BindingRequest::parse(body).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let action = if route.as_str() == UNBIND_ROUTE {
+        BindingAction::Unbind
+    } else {
+        BindingAction::Bind
+    };
+    let request = BindingRequest::parse(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
     let outcome = request
         .store(
-            pool,
+            &pool,
             action,
             config.access_max_age,
             limits.bindings_per_owner,
+            &overview,
         )
         .await
         .map_err(|error| {

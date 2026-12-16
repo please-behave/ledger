@@ -134,6 +134,13 @@
             }
           ]
         },
+        "since": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
         "non_passing_members": {
           "type": "array",
           "items": {

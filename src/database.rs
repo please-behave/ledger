@@ -1,5 +1,6 @@
 use crate::attestation::Envelope;
 use crate::commit_link::CommitLink;
+use crate::config::OverviewConfig;
 use crate::deployment_fact::{DeploymentFact, DeploymentOutcome};
 use crate::platform_facts;
 use crate::policy_normalization;
@@ -162,6 +163,7 @@ pub async fn append_attestation(
     pool: &PgPool,
     envelope: &Envelope,
     document: &Value,
+    config: &OverviewConfig,
 ) -> Result<Uuid, sqlx::Error> {
     let id = Uuid::now_v7();
     let attestation = &envelope.attestation;
@@ -227,6 +229,7 @@ pub async fn append_attestation(
         policy_requirements::keep(
             &mut transaction,
             &policy_requirements::Selection::Repository(&attestation.repository),
+            config,
         )
         .await?;
     }
@@ -711,6 +714,7 @@ pub(crate) async fn register_policy(
     branch_ref: &str,
     policy: &Policy,
     digest: String,
+    config: &OverviewConfig,
 ) -> Result<Outcome, sqlx::Error> {
     let mut transaction = pool.begin().await?;
     let inserted = sqlx::query(
@@ -746,6 +750,7 @@ pub(crate) async fn register_policy(
                 path: &policy.path,
                 reference: branch_ref,
             },
+            config,
         )
         .await?;
         OutcomeKind::Created

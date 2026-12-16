@@ -1,6 +1,6 @@
 use crate::config::OverviewConfig;
 use crate::viewer_access::{Visibility, visible_repositories_sql};
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgPool, types::Json};
 
@@ -29,6 +29,7 @@ struct RepositoryEntry {
     head: Option<ObservedHead>,
     policy: Option<PolicySummary>,
     policy_next: Option<PolicyChange>,
+    since: Option<DateTime<Utc>>,
     pending_since: Option<DateTime<Utc>>,
     pending_age_seconds: Option<i64>,
     overdue_step: Option<usize>,
@@ -77,6 +78,25 @@ impl RepositoryState {
             Self::Pending => "status-allowed",
             Self::Overdue => "status-warning",
         }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::NeverIntegrated => "never_integrated",
+            Self::Current => "current",
+            Self::Pending => "pending",
+            Self::Overdue => "overdue",
+        }
+    }
+}
+
+/// The outcome of the repository status as its history records it: the state on the ladder and,
+/// once there is one, the verdict of the newest check attestation, as `current:PASS`.
+fn recorded_outcome(state: RepositoryState, verdict: Option<&str>) -> String {
+    match verdict {
+        Some(verdict) => format!("{}:{verdict}", state.name()),
+        None => state.name().to_owned(),
     }
 }
 
@@ -163,6 +183,9 @@ struct RepositoryFacts {
     policy_next_reasons: Option<Json<Vec<PolicyReason>>>,
     first_uncovered_at: Option<DateTime<Utc>>,
     observed_heads_since_evidence: i64,
+    status_outcome: Option<String>,
+    status_step: Option<i32>,
+    status_since: Option<DateTime<Utc>>,
     release_version: Option<String>,
     release_commit: Option<String>,
     release_received_at: Option<DateTime<Utc>>,
@@ -203,13 +226,33 @@ impl RepositoryFacts {
         let last_evidence_at = latest_check.as_ref().map(|check| check.received_at);
         let pending_since = last_evidence_at.and(self.first_uncovered_at);
         let pending_age_seconds = pending_since.map(|time| (self.now - time).num_seconds().max(0));
-        let (state, overdue_step) = status(
-            stale(self.completed_at, self.now, config),
-            latest_check.as_ref(),
-            head.as_ref(),
-            pending_age_seconds,
-            config,
-        );
+        let heartbeat_stale = stale(self.completed_at, self.now, config);
+        let (state, overdue_step) = if heartbeat_stale {
+            (RepositoryState::Unknown, None)
+        } else {
+            status(
+                latest_check.is_some(),
+                head.as_ref().map(|head| head.direct_evidence),
+                pending_age_seconds,
+                config,
+            )
+        };
+        // The history disregards the heartbeat, so a stale repository has no interval of its own.
+        let recorded = (!heartbeat_stale).then(|| {
+            (
+                recorded_outcome(
+                    state,
+                    latest_check.as_ref().map(|check| check.overall.as_str()),
+                ),
+                overdue_step.and_then(|step| i32::try_from(step).ok()),
+            )
+        });
+        let since = self.status_since.filter(|_| {
+            recorded
+                == self
+                    .status_outcome
+                    .map(|outcome| (outcome, self.status_step))
+        });
         RepositoryEntry {
             repository: self.repository,
             managed: self.platform.is_some(),
@@ -233,6 +276,7 @@ impl RepositoryFacts {
                     outcome,
                     reasons,
                 }),
+            since,
             pending_since,
             pending_age_seconds,
             overdue_step,
@@ -264,17 +308,15 @@ impl RepositoryFacts {
 }
 
 fn status(
-    stale: bool,
-    latest_check: Option<&CheckVerdict>,
-    head: Option<&ObservedHead>,
+    checked: bool,
+    direct_evidence: Option<bool>,
     pending_age_seconds: Option<i64>,
     config: &OverviewConfig,
 ) -> (RepositoryState, Option<usize>) {
-    match (latest_check, head, pending_age_seconds) {
-        _ if stale => (RepositoryState::Unknown, None),
-        (None, _, _) => (RepositoryState::NeverIntegrated, None),
+    match (checked, direct_evidence, pending_age_seconds) {
+        (false, _, _) => (RepositoryState::NeverIntegrated, None),
         (_, None, _) => (RepositoryState::Unknown, None),
-        (_, Some(head), _) if head.direct_evidence => (RepositoryState::Current, None),
+        (_, Some(true), _) => (RepositoryState::Current, None),
         (_, _, Some(age)) if age >= config.grace_seconds => {
             let overdue_seconds = age - config.grace_seconds;
             let step = config
@@ -285,6 +327,62 @@ fn status(
         (_, _, Some(_)) => (RepositoryState::Pending, None),
         _ => (RepositoryState::Unknown, None),
     }
+}
+
+/// The inputs of the status of one repository at `now`, as the status history reads them.
+#[derive(FromRow)]
+pub(crate) struct StatusFacts {
+    pub repository: String,
+    now: DateTime<Utc>,
+    verdict: Option<String>,
+    head: bool,
+    first_uncovered_at: Option<DateTime<Utc>>,
+    observed_heads_since_evidence: i64,
+}
+
+/// One interval of the status history from `valid_from` on.
+pub(crate) struct StatusChange {
+    pub valid_from: DateTime<Utc>,
+    pub outcome: String,
+    pub step: Option<i32>,
+}
+
+/// The status at `now` without regard to the heartbeat, followed by each later overdue step that
+/// follows from the time alone while no fact changes.
+pub(crate) fn status_timeline(facts: &StatusFacts, config: &OverviewConfig) -> Vec<StatusChange> {
+    let pending_since = facts.verdict.as_ref().and(facts.first_uncovered_at);
+    let direct_evidence = facts
+        .head
+        .then_some(facts.observed_heads_since_evidence == 0);
+    let age = |time: DateTime<Utc>| pending_since.map(|since| (time - since).num_seconds().max(0));
+    let (state, step) = status(
+        facts.verdict.is_some(),
+        direct_evidence,
+        age(facts.now),
+        config,
+    );
+    let outcome = |state| recorded_outcome(state, facts.verdict.as_deref());
+    let mut timeline = vec![StatusChange {
+        valid_from: facts.now,
+        outcome: outcome(state),
+        step: step.and_then(|step| i32::try_from(step).ok()),
+    }];
+    if let (Some(since), RepositoryState::Pending | RepositoryState::Overdue) =
+        (pending_since, state)
+    {
+        let overdue_from = since + TimeDelta::seconds(config.grace_seconds);
+        for (step, &boundary) in (1_i32..).zip(&config.overdue_step_seconds) {
+            let valid_from = overdue_from + TimeDelta::seconds(boundary);
+            if valid_from > facts.now {
+                timeline.push(StatusChange {
+                    valid_from,
+                    outcome: outcome(RepositoryState::Overdue),
+                    step: Some(step),
+                });
+            }
+        }
+    }
+    timeline
 }
 
 fn stale(completed_at: Option<DateTime<Utc>>, now: DateTime<Utc>, config: &OverviewConfig) -> bool {

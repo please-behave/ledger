@@ -24,7 +24,7 @@ scope:
   - >-
     Defines the tables for the current and historical property values of repositories and for the normalized classes, assignments, stages and waivers of policy registrations.
   - >-
-    Defines the tables for state intervals, monitoring events, rule result aggregates, commit summaries and Rule Set versions seen, and the result duration column, which later issues fill.
+    Defines the tables for state intervals, monitoring events, rule result aggregates, commit summaries and Rule Set versions seen, and the result duration column.
   - >-
     Defines the tables for the current attestations, deployments, release, head, evidenced head and Rule Set completeness of each repository and the indexes that serve their rebuild.
   - >-
@@ -36,7 +36,7 @@ scope:
   - >-
     Summarizes, per assignment of the policies an owner binds, the visible repositories in scope, the outcomes against the stage in force and the readiness for the next stage from the kept requirements, with the member count of each class.
   - >-
-    Evaluates the repositories visible to a viewer against the active policy bindings of their owners from the stored classes, assignments, stages, waivers, property values and Rule Set completeness, and serves the policy read of one repository from it.
+    Evaluates the repositories visible to a viewer against the active policy bindings of their owners from the stored classes, assignments, stages, waivers, property values and Rule Set completeness, and serves the policy read of one repository from it, with the start of the interval in force of each outcome.
   - >-
     Serves the paged and filtered reads of attestations, rules, Rule Sets, releases, deployments and commit evidence.
   - >-
@@ -142,6 +142,7 @@ files:
   - migrations/20261219000015_index_rule_set_versions_by_version.sql
   - migrations/20261220000000_seed_monitoring_events.sql
 depends_on:
+  - COMP-0001
   - COMP-0003
   - COMP-0004
   - COMP-0005

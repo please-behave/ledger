@@ -48,6 +48,7 @@
         "head": { "anyOf": [{ "$ref": "#/$defs/head" }, { "type": "null" }] },
         "policy": { "anyOf": [{ "$ref": "#/$defs/policy" }, { "type": "null" }] },
         "policy_next": { "anyOf": [{ "$ref": "#/$defs/policy_next" }, { "type": "null" }] },
+        "since": { "$ref": "#/$defs/optional_timestamp" },
         "pending_since": { "$ref": "#/$defs/optional_timestamp" },
         "pending_age_seconds": { "type": ["integer", "null"], "minimum": 0 },
         "overdue_step": { "type": ["integer", "null"], "minimum": 1 },

@@ -7,7 +7,7 @@ mod support {
     pub mod postgres;
 }
 
-use chrono::{TimeDelta, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use ledger::http;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -1373,3 +1373,329 @@ async fn the_overview_reports_the_next_change_of_the_summary() {
 
 const STEADY: &str = "github.com/governance/steady";
 const ROLLOUT: &str = "github.com/governance/rollout";
+
+type Interval = (
+    String,
+    Option<String>,
+    String,
+    Option<i32>,
+    DateTime<Utc>,
+    bool,
+);
+
+impl World {
+    /// The state intervals of a repository as `(dimension, Rule Set ID, outcome, step, valid_from,
+    /// forecast)`, in the order they apply.
+    async fn intervals(&self, repository: &str) -> Vec<Interval> {
+        sqlx::query_as(
+            "select dimension, rule_set_id, outcome, step, valid_from, forecast
+             from repository_state_intervals
+             where repository = $1
+             order by dimension, rule_set_id, valid_from, id",
+        )
+        .bind(format!("github.com/{repository}"))
+        .fetch_all(&self.pool)
+        .await
+        .expect("read the intervals")
+    }
+
+    /// A fresh heartbeat of the owner and the observed head of the repository with the number of
+    /// observations since its evidenced head and the first of them.
+    async fn observed(&self, name: &str, since_evidence: i64, first_uncovered_at: DateTime<Utc>) {
+        sqlx::query(
+            "with heartbeat as (
+                 insert into collector_heartbeats (sender, platform, host, scope, completed_at)
+                 values ('test', 'github', 'github.com', 'acme/*', now())
+                 on conflict (sender, platform, host, scope) do update set completed_at = now()
+             ), head as (
+                 insert into repository_current_heads
+                     (platform, host, owner, name, branch, commit_sha, committed_at, observed_at)
+                 values ('github', 'github.com', 'acme', $1, 'main', $4, now(), now())
+                 on conflict (platform, host, owner, name) do nothing
+             )
+             insert into repository_current_observation_gaps
+                 (platform, host, owner, name, first_uncovered_at, observed_heads_since_evidence)
+             values ('github', 'github.com', 'acme', $1, $3, $2)
+             on conflict (platform, host, owner, name) do update set
+                 first_uncovered_at = excluded.first_uncovered_at,
+                 observed_heads_since_evidence = excluded.observed_heads_since_evidence",
+        )
+        .bind(name)
+        .bind(since_evidence)
+        .bind((since_evidence > 0).then_some(first_uncovered_at))
+        .bind(COMMIT)
+        .execute(&self.pool)
+        .await
+        .expect("store the observation");
+    }
+
+    async fn overview_entry(&self, repository: &str) -> Value {
+        let body = self.read("/v1/repositories/overview".to_owned(), "1").await;
+        body["repositories"]
+            .as_array()
+            .expect("repositories")
+            .iter()
+            .find(|entry| entry["repository"] == format!("github.com/{repository}"))
+            .unwrap_or_else(|| panic!("{repository} is in the overview"))
+            .clone()
+    }
+}
+
+fn since(value: &Value) -> Option<DateTime<Utc>> {
+    value["since"].as_str().map(|since| {
+        DateTime::parse_from_rfc3339(since)
+            .expect("an RFC 3339 time")
+            .to_utc()
+    })
+}
+
+fn midnight(offset: i64) -> DateTime<Utc> {
+    (Utc::now().date_naive() + TimeDelta::days(offset))
+        .and_hms_opt(0, 0, 0)
+        .expect("midnight")
+        .and_utc()
+}
+
+// @verifies REQ-0121, REQ-0059: the status history starts with a first interval, appends one only on a change of state or verdict, and dates the status in the overview.
+#[tokio::test]
+async fn the_status_history_records_changes_only_and_dates_the_status_in_the_overview() {
+    let (mut world, _database) = World::start().await;
+    world.repository("acme", "app", false, false).await;
+    world.check("github.com/acme/app", &[]).await;
+    world.observed("app", 0, Utc::now()).await;
+    assert_eq!(since(&world.overview_entry("acme/app").await), None);
+
+    world.keep().await;
+    world.keep().await;
+    let first = world.intervals("acme/app").await;
+    assert_eq!(first.len(), 1, "{first:?}");
+    assert_eq!(
+        (
+            first[0].0.as_str(),
+            first[0].2.as_str(),
+            first[0].3,
+            first[0].5
+        ),
+        ("status", "current:PASS", None, false)
+    );
+
+    sqlx::query("update repository_current_attestations set overall = 'FAIL'")
+        .execute(&world.pool)
+        .await
+        .expect("fail the check");
+    world.keep().await;
+    let changed = world.intervals("acme/app").await;
+    assert_eq!(
+        changed
+            .iter()
+            .map(|interval| interval.2.as_str())
+            .collect::<Vec<_>>(),
+        ["current:PASS", "current:FAIL"]
+    );
+    assert!(changed[1].4 > changed[0].4);
+    assert_eq!(
+        since(&world.overview_entry("acme/app").await),
+        Some(changed[1].4)
+    );
+
+    sqlx::query("update collector_heartbeats set completed_at = now() - interval '2 hours'")
+        .execute(&world.pool)
+        .await
+        .expect("let the heartbeat go stale");
+    assert_eq!(since(&world.overview_entry("acme/app").await), None);
+}
+
+// @verifies REQ-0122, REQ-0059: a pending head forecasts each overdue step, and evidence that arrives before them replaces the forecasts.
+#[tokio::test]
+async fn a_pending_head_forecasts_its_overdue_steps_until_evidence_replaces_them() {
+    let (mut world, _database) = World::start().await;
+    world.repository("acme", "app", false, false).await;
+    world.check("github.com/acme/app", &[]).await;
+    let pending_since = Utc::now() - TimeDelta::minutes(30);
+    world.observed("app", 1, pending_since).await;
+
+    world.keep().await;
+    let forecast = world.intervals("acme/app").await;
+    let overdue_from = pending_since + TimeDelta::hours(1);
+    let expected_steps = [
+        (1, overdue_from),
+        (2, overdue_from + TimeDelta::days(1)),
+        (3, overdue_from + TimeDelta::days(3)),
+        (4, overdue_from + TimeDelta::days(7)),
+    ];
+    assert_eq!(
+        (forecast[0].2.as_str(), forecast[0].5),
+        ("pending:PASS", false)
+    );
+    assert_eq!(
+        forecast[1..]
+            .iter()
+            .map(|interval| (interval.2.as_str(), interval.3, interval.4, interval.5))
+            .collect::<Vec<_>>(),
+        expected_steps
+            .iter()
+            .map(|&(step, valid_from)| ("overdue:PASS", Some(step), valid_from, true))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        since(&world.overview_entry("acme/app").await),
+        Some(forecast[0].4)
+    );
+
+    world.observed("app", 0, pending_since).await;
+    world.keep().await;
+    let replaced = world.intervals("acme/app").await;
+    assert_eq!(
+        replaced
+            .iter()
+            .map(|interval| (interval.2.as_str(), interval.5))
+            .collect::<Vec<_>>(),
+        [("pending:PASS", false), ("current:PASS", false)]
+    );
+}
+
+// @verifies REQ-0121, REQ-0122, REQ-0109: the outcome of a required Rule Set is recorded on change with a forecast for a later stage, a later change replaces the forecast, the end of the requirement closes it, and the policy read dates the outcome.
+#[tokio::test]
+async fn the_outcome_history_of_a_rule_set_forecasts_stages_and_dates_the_policy_read() {
+    let (mut world, _database) = World::start().await;
+    world.repository("acme", "app", false, false).await;
+    world
+        .check("github.com/acme/app", &[("base", "1.0", true, true)])
+        .await;
+    world
+        .policy(
+            POLICY,
+            "1.0",
+            json!([assignment(
+                "base",
+                &["everyone"],
+                &[(day(-1), "1.0"), (day(2), "2.0")]
+            )]),
+            everyone(),
+        )
+        .await;
+    world.bind("acme", POLICY, "bound").await;
+    assert_eq!(since(&world.detail("acme/app", "1").await[0]), None);
+
+    world.keep().await;
+    world.keep().await;
+    let first = world.intervals("acme/app").await;
+    let rule_set = |intervals: &[Interval]| {
+        intervals
+            .iter()
+            .filter(|interval| interval.0 == "rule_set")
+            .map(|interval| (interval.1.clone(), interval.2.clone(), interval.5))
+            .collect::<Vec<_>>()
+    };
+    let base = Some("base".to_owned());
+    assert_eq!(
+        rule_set(&first),
+        [
+            (base.clone(), "met".to_owned(), false),
+            (base.clone(), "outdated".to_owned(), true)
+        ]
+    );
+    assert_eq!(first[1].4, midnight(2));
+    assert_eq!(
+        since(&world.detail("acme/app", "1").await[0]),
+        Some(first[0].4)
+    );
+
+    sqlx::query(
+        "insert into repository_current_rule_set_completeness
+             (repository, rule_set_source, rule_set_path, rule_set_id, version, attestation_id,
+              registered, complete)
+         select repository, rule_set_source, rule_set_path, rule_set_id, '2.0', attestation_id, true, true
+         from repository_current_rule_set_completeness",
+    )
+    .execute(&world.pool)
+    .await
+    .expect("bind 2.0 as well");
+    world.keep().await;
+    assert_eq!(
+        rule_set(&world.intervals("acme/app").await),
+        [(base.clone(), "met".to_owned(), false)]
+    );
+
+    sqlx::query("update repository_current_rule_set_completeness set complete = false")
+        .execute(&world.pool)
+        .await
+        .expect("fail the Rule Set");
+    world.keep().await;
+    let failing = world.intervals("acme/app").await;
+    assert_eq!(
+        rule_set(&failing),
+        [
+            (base.clone(), "met".to_owned(), false),
+            (base.clone(), "failing".to_owned(), false)
+        ]
+    );
+    assert_eq!(
+        since(&world.detail("acme/app", "1").await[0]),
+        Some(failing[1].4)
+    );
+
+    world.bind("acme", POLICY, "unbound").await;
+    world.keep().await;
+    assert_eq!(
+        rule_set(&world.intervals("acme/app").await)
+            .last()
+            .map(|interval| interval.1.as_str()),
+        Some("not_required")
+    );
+}
+
+// @verifies REQ-0122, REQ-0109: a forecast whose date has passed stays as the interval in force, and a recompute after the date appends nothing.
+#[tokio::test]
+async fn a_forecast_stage_date_that_passes_becomes_the_interval_in_force() {
+    let (mut world, _database) = World::start().await;
+    world.repository("acme", "app", false, false).await;
+    world
+        .check("github.com/acme/app", &[("base", "1.0", true, true)])
+        .await;
+    world
+        .policy(
+            POLICY,
+            "1.0",
+            json!([assignment("base", &["everyone"], &[(day(2), "1.0")])]),
+            everyone(),
+        )
+        .await;
+    world.bind("acme", POLICY, "bound").await;
+    world.keep().await;
+    let announced = world.intervals("acme/app").await;
+    let rule_set: Vec<_> = announced
+        .iter()
+        .filter(|interval| interval.0 == "rule_set")
+        .collect();
+    assert_eq!(rule_set.len(), 1, "{announced:?}");
+    assert_eq!(
+        (rule_set[0].2.as_str(), rule_set[0].4, rule_set[0].5),
+        ("met", midnight(2), true)
+    );
+    assert_eq!(since(&world.detail("acme/app", "1").await[0]), None);
+
+    // Three days pass: the stage and the forecast move into the past.
+    sqlx::raw_sql(
+        "update repository_state_intervals set valid_from = valid_from - interval '3 days';
+         update policy_assignment_stages set stage_date = stage_date - 3;",
+    )
+    .execute(&world.pool)
+    .await
+    .expect("move the stage and the forecast into the past");
+    world.keep().await;
+    let passed = world.intervals("acme/app").await;
+    let rule_set: Vec<_> = passed
+        .iter()
+        .filter(|interval| interval.0 == "rule_set")
+        .collect();
+    assert_eq!(rule_set.len(), 1, "{passed:?}");
+    assert_eq!(
+        (rule_set[0].2.as_str(), rule_set[0].4, rule_set[0].5),
+        ("met", midnight(-1), true)
+    );
+    assert_eq!(
+        since(&world.detail("acme/app", "1").await[0]),
+        Some(midnight(-1))
+    );
+}

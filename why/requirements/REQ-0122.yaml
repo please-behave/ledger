@@ -1,0 +1,21 @@
+id: REQ-0122
+name: Forecast the State Changes That Follow From Dates
+area: platform
+description: >-
+  Together with the intervals of REQ-0121, the ledger must append as
+  forecasts, with their future start, the changes that follow from the time
+  alone while no fact changes: for a Rule Set the outcome at each later date
+  of the summary timeline of REQ-0112 at which it differs from the one before,
+  and for the status each later overdue step that a pending or overdue head
+  reaches under the configured grace period and step boundaries. Each write
+  must first delete the forecasts of the affected repositories that have not
+  begun, so that a later change replaces them, and a forecast that has begun
+  must stay as an interval of the history.
+rationale: >-
+  A stage taking force, a waiver expiring or a head turning overdue is dated
+  without a scheduler, and a forecast that a later fact makes wrong never
+  becomes history.
+decisions:
+  - why:DEC-0024
+  - why:DEC-0046
+  - why:DEC-0048

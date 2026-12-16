@@ -1,0 +1,24 @@
+id: REQ-0121
+name: Record the Status and Policy Outcome History of Each Repository
+area: platform
+description: >-
+  At each trigger of REQ-0110, in the same transaction, the ledger must
+  compare for each affected inventory repository the status and the outcome
+  of each Rule Set that a stage in force requires of it with the newest
+  interval of the same dimension that has begun, and append an interval that
+  begins at the time of the write only when they differ. The status is the
+  state on the ladder of REQ-0060 without regard to the heartbeat, with its
+  overdue step and the verdict of the newest check attestation. The outcome
+  of a Rule Set is the one REQ-0108 evaluates, or `not_required` once no stage
+  in force requires a Rule Set that had an outcome. An interval that has begun
+  must never be changed or deleted, and the history starts at the first write
+  after it was introduced, without a reconstruction of the time before.
+rationale: >-
+  Reports and the reads can tell since when a repository or a required Rule
+  Set holds its state without storing a value per day, while the current
+  status stays derived on read.
+decisions:
+  - why:DEC-0024
+  - why:DEC-0045
+  - why:DEC-0046
+  - why:DEC-0048

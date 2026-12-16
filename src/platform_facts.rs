@@ -1,3 +1,4 @@
+use crate::config::OverviewConfig;
 use crate::contract::{Contract, is_valid, parse_schema};
 use crate::policy_requirements;
 use crate::repository_identity::RepositoryIdentity;
@@ -321,7 +322,11 @@ impl PlatformSync {
         Some((owner, (name != "*").then_some(name)))
     }
 
-    pub(crate) async fn store(&self, pool: &PgPool) -> Result<(), sqlx::Error> {
+    pub(crate) async fn store(
+        &self,
+        pool: &PgPool,
+        config: &OverviewConfig,
+    ) -> Result<(), sqlx::Error> {
         let (owner, scoped_name) = self
             .scope_parts()
             .ok_or_else(|| sqlx::Error::Protocol("scope was not validated".into()))?;
@@ -362,7 +367,7 @@ impl PlatformSync {
                 .await?;
             self.store_properties(&mut transaction, owner).await?;
             self.store_heads(&mut transaction, owner).await?;
-            self.keep_policy_requirements(&mut transaction, owner)
+            self.keep_policy_requirements(&mut transaction, owner, config)
                 .await?;
         }
         transaction.commit().await
@@ -373,6 +378,7 @@ impl PlatformSync {
         &self,
         connection: &mut PgConnection,
         owner: &str,
+        config: &OverviewConfig,
     ) -> Result<(), sqlx::Error> {
         let names: Vec<&str> = self
             .inventory
@@ -387,6 +393,7 @@ impl PlatformSync {
                 owner,
                 names: &names,
             },
+            config,
         )
         .await
     }

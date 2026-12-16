@@ -22,6 +22,8 @@ scope:
   - >-
     Keeps the summary of each repository as a timeline of the dates at which its requirements or waivers change, in the transaction of the kept requirements.
   - >-
+    Records the changes of each repository's status and of the outcome of each required Rule Set as dated intervals in the transaction of the kept requirements, with forecasts for the changes that follow from dates, and reads the start of the status interval in force with each overview entry.
+  - >-
     Reads the policy summary of each overview entry from the kept timeline.
   - >-
     Narrows the overview to the repositories of one policy assignment and outcome against it, from the kept requirements.
@@ -34,13 +36,14 @@ out_of_scope:
     owner: COMP-0002
 must_not:
   - >-
-    Store a derived status.
+    Read the current status from a stored one; the status history only dates it.
   - >-
     Store a platform sync partially.
 files:
   - src/platform_facts.rs
   - src/policy_requirements.rs
   - src/policy_timeline.sql
+  - src/rule_set_intervals.sql
   - src/repository_overview.rs
   - src/repository_overview.sql
   - src/repository_monitoring.rs
@@ -72,3 +75,5 @@ requirements:
   - REQ-0113
   - REQ-0115
   - REQ-0120
+  - REQ-0121
+  - REQ-0122

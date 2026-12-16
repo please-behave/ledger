@@ -15,6 +15,8 @@ repositories as (
            policy_next.applies_from as policy_next_date, policy_next.outcome as policy_next_outcome,
            policy_next.reasons as policy_next_reasons,
            gap.first_uncovered_at, coalesce(gap.observed_heads_since_evidence, 0) as observed_heads_since_evidence,
+           status_interval.outcome as status_outcome, status_interval.step as status_step,
+           status_interval.valid_from as status_since,
            release.version as release_version, release.commit as release_commit,
            release.received_at as release_received_at,
            deployment.owner as deployment_owner, deployment.name as deployment_name,
@@ -97,6 +99,20 @@ repositories as (
     ) policy_next on policy_next.repository = r.repository
     left join repository_current_observation_gaps gap
         on (gap.platform, gap.host, gap.owner, gap.name) = (r.platform, r.host, r.owner, r.name)
+    -- The status interval in force is the newest one that has begun. The expressions match the
+    -- index on the dimension, so that each repository costs one probe of it.
+    left join lateral (
+        select i.outcome, i.step, i.valid_from
+        from repository_state_intervals i
+        where i.repository = r.repository
+          and i.dimension = 'status'
+          and coalesce(i.rule_set_source, '') = ''
+          and coalesce(i.rule_set_path, '') = ''
+          and coalesce(i.rule_set_id, '') = ''
+          and i.valid_from <= statement_timestamp()
+        order by i.valid_from desc, i.id desc
+        limit 1
+    ) status_interval on true
     left join lateral (
         select version, commit_sha as commit, received_at
         from repository_current_releases

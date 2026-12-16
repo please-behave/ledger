@@ -110,6 +110,7 @@ select coalesce(jsonb_agg(jsonb_build_object(
         'assignment', e.assignment) end,
     'bound_version', e.bound_version,
     'outcome', e.outcome,
+    'since', to_char(since.valid_from at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
     'non_passing_members', coalesce(e.non_passing_members, '[]'::jsonb),
     'waiver', case when w.repository is not null then jsonb_build_object(
         'reason', w.reason, 'expires', w.expires::text,
@@ -132,5 +133,23 @@ left join evaluated as e
 left join waiver_readiness as w
   on (w.repository, w.rule_set_source, w.rule_set_path, w.rule_set_id)
      = (s.repository, s.rule_set_source, s.rule_set_path, s.rule_set_id)
+-- The interval in force is the newest one of the Rule Set that has begun. It dates the outcome only
+-- when it records the same one, which it does not before the history began.
+left join lateral (
+    select i.valid_from
+    from (
+        select i.valid_from, i.outcome
+        from repository_state_intervals as i
+        where i.repository = s.repository
+          and i.dimension = 'rule_set'
+          and coalesce(i.rule_set_source, '') = s.rule_set_source
+          and coalesce(i.rule_set_path, '') = s.rule_set_path
+          and coalesce(i.rule_set_id, '') = s.rule_set_id
+          and i.valid_from <= statement_timestamp()
+        order by i.valid_from desc, i.id desc
+        limit 1
+    ) as i
+    where i.outcome = e.outcome
+) as since on true
 )
 select case when exists (select 1 from repositories) then (select sets from detail) end

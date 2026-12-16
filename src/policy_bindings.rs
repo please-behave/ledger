@@ -137,6 +137,7 @@ impl BindingRequest {
         action: Action,
         max_age: TimeDelta,
         max_bindings: usize,
+        config: &crate::config::OverviewConfig,
     ) -> Result<Outcome, sqlx::Error> {
         let mut transaction = pool.begin().await?;
         let owner = &self.owner;
@@ -207,6 +208,7 @@ impl BindingRequest {
                 host: &owner.host,
                 owner: &owner.name,
             },
+            config,
         )
         .await?;
         transaction.commit().await?;

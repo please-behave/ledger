@@ -6,7 +6,8 @@ description: >-
   return each Rule Set a stage in force or an announced stage requires of it,
   with the minimum version in force, its stage date and its source of policy
   repository, directory, branch, version and assignment position, the bound
-  version, the outcome with its non-passing members, the waiver in force with
+  version, the outcome with its non-passing members and the start of the
+  interval of REQ-0121 in which it holds, or null without one, the waiver in force with
   its reason, expiry, policy and readiness for the expiry, and the announced
   stages with their readiness, evaluated as REQ-0108 requires. A repository the viewer
   cannot see, an unknown repository and an archived repository must return no
@@ -18,3 +19,4 @@ decisions:
   - why:DEC-0045
   - why:DEC-0046
   - why:DEC-0037
+  - why:DEC-0048
