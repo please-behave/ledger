@@ -466,6 +466,49 @@ async fn deployments_cover_only_visible_repositories() {
     }
 }
 
+// @verifies REQ-0080, REQ-0120: the monitoring history and its cursor cover only visible repositories.
+#[tokio::test(flavor = "multi_thread")]
+async fn monitoring_history_covers_only_visible_repositories() {
+    let (address, _postgres) = scoped_service().await;
+    for repository in [SHARED, HIDDEN] {
+        let request = json!({
+            "sender": "cockpit", "repository": repository, "actor": OWNER.to_string(),
+            "actor_name": "Owner", "mode": "ignored", "note": "Not governed here"
+        });
+        post_ok(address, "/v1/repositories/monitoring", request, 204).await;
+    }
+    let history = |repository: &str| {
+        format!(
+            "/v1/repositories/monitoring-history?repository={}",
+            encoded(repository)
+        )
+    };
+    for (viewer, repository, events) in [
+        (MEMBER, SHARED, 1),
+        (OWNER, SHARED, 1),
+        (OWNER, HIDDEN, 1),
+        (FOREIGN, SHARED, 0),
+        (FOREIGN, HIDDEN, 0),
+        (MEMBER, HIDDEN, 0),
+        (MEMBER, STALE, 0),
+        (OWNER, UNKNOWN, 0),
+    ] {
+        let (status, page) = read_as(address, viewer, history(repository)).await;
+        assert_eq!(status, 200, "viewer {viewer} {repository}");
+        assert_eq!(
+            page.as_array().map(Vec::len),
+            Some(events),
+            "viewer {viewer} {repository}"
+        );
+    }
+    let (_, page) = read_as(address, OWNER, history(HIDDEN)).await;
+    let id = page[0]["id"].as_str().unwrap().to_owned();
+    let (status, _) = read_as(address, FOREIGN, format!("{}&before={id}", history(HIDDEN))).await;
+    assert_eq!(status, 400);
+    let (status, _) = read_as(address, OWNER, format!("{}&before={id}", history(SHARED))).await;
+    assert_eq!(status, 400);
+}
+
 // @verifies REQ-0080, REQ-0119: commit detail, commit evidence and the push records of a commit
 // of an invisible repository read as those of an unknown one.
 #[tokio::test(flavor = "multi_thread")]

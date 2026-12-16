@@ -14,7 +14,9 @@ use crate::push::Push;
 use crate::registration::{JsonObject, Outcome, OutcomeKind, RegistrationRequest};
 use crate::release_fact::{ReleaseFact, valid_release_key_part};
 use crate::repository_identity::RepositoryIdentity;
-use crate::repository_monitoring::{MonitoringAction, MonitoringOutcome, MonitoringRequest};
+use crate::repository_monitoring::{
+    self, MonitoringAction, MonitoringEvent, MonitoringOutcome, MonitoringRequest,
+};
 use crate::repository_overview::{self, AssignmentFilter, RepositoryOverview};
 use crate::rule_set_registration::{RuleSetRequest, SetOutcome};
 use crate::target_registration::{TargetOutcome, TargetRequest};
@@ -73,6 +75,10 @@ fn router_with_policy_limits(
         .route("/v1/commits/pushes", get(commit_pushes))
         .route("/v1/repositories/commit-evidence", get(commit_evidence))
         .route("/v1/repositories/policy", get(repository_policy))
+        .route(
+            "/v1/repositories/monitoring-history",
+            get(monitoring_history),
+        )
         .route(
             "/v1/repositories/overview",
             get(repository_overview).layer(Extension(config)),
@@ -1120,6 +1126,32 @@ async fn deployments(
     let limit = page_limit(page.limit)?;
     paged_response(
         database::deployment_page(&pool, repository, page.before, limit, visible.0).await,
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MonitoringHistoryPage {
+    repository: RepositoryIdentity,
+    limit: Option<i64>,
+    before: Option<i64>,
+}
+
+async fn monitoring_history(
+    State(pool): State<PgPool>,
+    visible: Visible,
+    Query(page): Query<MonitoringHistoryPage>,
+) -> Result<Json<Vec<MonitoringEvent>>, StatusCode> {
+    if page.repository.is_empty()
+        || page.repository.contains('\0')
+        || page.before.is_some_and(|id| id <= 0)
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let limit = page_limit(page.limit)?;
+    paged_response(
+        repository_monitoring::history_page(&pool, &page.repository, page.before, limit, visible.0)
+            .await,
     )
 }
 

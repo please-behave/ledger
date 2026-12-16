@@ -3121,6 +3121,208 @@ async fn repository_monitoring_round_trips_through_the_overview() {
     }
 }
 
+const MONITORING_HISTORY: &str = "/v1/repositories/monitoring-history";
+
+async fn monitoring_history(address: SocketAddr, query: &str) -> Vec<Value> {
+    let (status, body) = read_json(address, format!("{MONITORING_HISTORY}?{query}")).await;
+    assert_eq!(status, 200, "{body}");
+    let schema = |text: &str| serde_json::from_str::<Value>(text).unwrap();
+    let registry = jsonschema::Registry::new()
+        .add(
+            "https://ledger.example/read/attestation.schema.json",
+            schema(include_str!(
+                "../why/contracts/read/attestation.schema.json"
+            )),
+        )
+        .unwrap()
+        .add(
+            "https://ledger.example/ingest/repository-monitoring.schema.json",
+            schema(include_str!(
+                "../why/contracts/ingest/repository-monitoring.schema.json"
+            )),
+        )
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let validator = jsonschema::draft202012::options()
+        .should_validate_formats(true)
+        .with_base_uri("https://ledger.example/read/monitoring-history.schema.json")
+        .with_registry(&registry)
+        .build(&schema(include_str!(
+            "../why/contracts/read/monitoring-history.schema.json"
+        )))
+        .unwrap();
+    assert!(validator.is_valid(&body), "{body}");
+    body.as_array().expect("an array").clone()
+}
+
+// @verifies REQ-0071, REQ-0120: every change and clear is kept as an event, a write that changes nothing is not.
+#[tokio::test]
+async fn monitoring_changes_are_appended_as_events() {
+    let postgres = postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_service(pool.clone()).await;
+    let repository = "github.com/owner/profile";
+    sync_at(
+        address,
+        "owner/*",
+        database_now(&pool).await,
+        &[("profile", false)],
+        &[],
+    )
+    .await;
+    grant_administrator(&pool, repository, 123).await;
+    grant_administrator(&pool, repository, 456).await;
+    let query = format!("repository={repository}");
+    assert_eq!(
+        monitoring_history(address, &query).await,
+        Vec::<Value>::new()
+    );
+
+    let actor = monitoring_actor(repository);
+    let mut lenient = actor.clone();
+    lenient["mode"] = json!("lenient");
+    lenient["note"] = json!("Checks run in another repository");
+    let mut ignored = actor.clone();
+    ignored["mode"] = json!("ignored");
+    ignored["note"] = json!("Profile README only");
+    ignored["actor"] = json!("456");
+    ignored["actor_name"] = json!("B. Viewer");
+    let writes = [
+        (SET_MONITORING, &lenient, 1),
+        (SET_MONITORING, &lenient, 1),
+        (SET_MONITORING, &ignored, 2),
+        (CLEAR_MONITORING, &actor, 3),
+        (CLEAR_MONITORING, &actor, 3),
+    ];
+    for (path, request, events) in writes {
+        assert_eq!(write_monitoring(address, path, request.clone()).await, 204);
+        assert_eq!(monitoring_history(address, &query).await.len(), events);
+    }
+
+    let history = monitoring_history(address, &query).await;
+    let fields = |event: &Value| {
+        ["event", "mode", "note", "actor", "actor_name"].map(|field| event[field].clone())
+    };
+    assert_eq!(
+        fields(&history[0]),
+        [
+            json!("clear"),
+            Value::Null,
+            Value::Null,
+            json!("123"),
+            json!("A. Viewer")
+        ]
+    );
+    assert_eq!(
+        fields(&history[1]),
+        [
+            json!("set"),
+            json!("ignored"),
+            ignored["note"].clone(),
+            json!("456"),
+            json!("B. Viewer")
+        ]
+    );
+    assert_eq!(
+        fields(&history[2]),
+        [
+            json!("set"),
+            json!("lenient"),
+            lenient["note"].clone(),
+            json!("123"),
+            json!("A. Viewer")
+        ]
+    );
+    let times: Vec<chrono::DateTime<chrono::Utc>> = history
+        .iter()
+        .map(|event| serde_json::from_value(event["occurred_at"].clone()).unwrap())
+        .collect();
+    assert!(times[0] >= times[1] && times[1] >= times[2]);
+    let (_, current): (u16, Value) = read_json(address, OVERVIEW.to_string()).await;
+    assert_full_monitoring(overview_entry(&current, repository));
+}
+
+// @verifies REQ-0120, REQ-0117: the history pages newest first with a cursor, names the repository in any case and rejects invalid parameters.
+#[tokio::test]
+async fn monitoring_history_pages_newest_first() {
+    let postgres = postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_service(pool.clone()).await;
+    let repository = "github.com/owner/profile";
+    let other = "github.com/owner/other";
+    sync_at(
+        address,
+        "owner/*",
+        database_now(&pool).await,
+        &[("profile", false), ("other", false)],
+        &[],
+    )
+    .await;
+    for name in [repository, other] {
+        grant_administrator(&pool, name, 123).await;
+    }
+    for (name, note) in [
+        (repository, "one"),
+        (repository, "two"),
+        (repository, "three"),
+        (other, "elsewhere"),
+    ] {
+        let mut request = monitoring_actor(name);
+        request["mode"] = json!("lenient");
+        request["note"] = json!(note);
+        assert_eq!(
+            write_monitoring(address, SET_MONITORING, request).await,
+            204
+        );
+    }
+    let notes = |events: &[Value]| -> Vec<Value> {
+        events.iter().map(|event| event["note"].clone()).collect()
+    };
+
+    let all = monitoring_history(address, "repository=GitHub.com/Owner/Profile").await;
+    assert_eq!(notes(&all), [json!("three"), json!("two"), json!("one")]);
+    let first = monitoring_history(address, &format!("repository={repository}&limit=2")).await;
+    assert_eq!(notes(&first), [json!("three"), json!("two")]);
+    let cursor = first[1]["id"].as_str().unwrap();
+    let second = monitoring_history(
+        address,
+        &format!("repository={repository}&limit=2&before={cursor}"),
+    )
+    .await;
+    assert_eq!(notes(&second), [json!("one")]);
+    let past = second[0]["id"].as_str().unwrap();
+    assert_eq!(
+        monitoring_history(address, &format!("repository={repository}&before={past}")).await,
+        Vec::<Value>::new()
+    );
+
+    let other_cursor = monitoring_history(address, &format!("repository={other}")).await[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for query in [
+        String::new(),
+        "repository=".into(),
+        format!("repository={repository}%00"),
+        format!("repository={repository}&repository={repository}"),
+        format!("repository={repository}&limit=0"),
+        format!("repository={repository}&limit=201"),
+        format!("repository={repository}&before=0"),
+        format!("repository={repository}&before=x"),
+        format!("repository={repository}&before=999999999"),
+        format!("repository={repository}&before={other_cursor}"),
+        format!("repository={repository}&offset=1"),
+    ] {
+        let (status, _) = read_json(address, format!("{MONITORING_HISTORY}?{query}")).await;
+        assert_eq!(status, 400, "{query}");
+    }
+    assert_eq!(
+        monitoring_history(address, "repository=github.com/owner/unknown").await,
+        Vec::<Value>::new()
+    );
+}
+
 // @verifies REQ-0071, REQ-0072, REQ-0117: only known repositories, named in any case, and valid writes are accepted.
 #[tokio::test]
 async fn repository_monitoring_validates_the_request_and_the_repository_key() {

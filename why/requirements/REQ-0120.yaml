@@ -1,0 +1,24 @@
+id: REQ-0120
+name: Read Repository Monitoring History
+area: platform
+description: >-
+  `GET /v1/repositories/monitoring-history` must return the changes of the
+  monitoring mode of one repository, newest first, with each event's identifier,
+  kind (`set` or `clear`), the mode and note that became current (null for
+  `clear`), the actor's immutable provider ID and display name, and the time.
+  Entries must be ordered by descending time and then descending identifier and
+  paged with a limit from 1 to 200, defaulting to 100, and an exclusive cursor
+  that names an event of the same repository. Only a repository the viewer can
+  see has a history; any other repository, including an unknown one, returns an
+  empty array and its cursor is rejected. A missing, empty, repeated or unknown
+  parameter returns `400`. The history must hold, for a setting that existed
+  before the history was introduced, one `set` event with its stored time and
+  actor.
+rationale: >-
+  The auditor's question which repositories were exempt, since when and why can
+  be answered for a period after the exception was cleared, and the cockpit and
+  the exemptions report read the same history within the viewer's visibility.
+decisions:
+  - why:DEC-0032
+  - why:DEC-0036
+  - why:DEC-0048

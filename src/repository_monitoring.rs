@@ -1,9 +1,10 @@
 use crate::contract::{Contract, is_valid, parse_schema, validator};
 use crate::repository_identity::RepositoryIdentity;
+use crate::viewer_access::Visibility;
 use anyhow::{Result, ensure};
 use chrono::TimeDelta;
-use serde::Deserialize;
-use sqlx::PgPool;
+use serde::{Deserialize, Serialize};
+use sqlx::{FromRow, PgPool};
 use std::sync::LazyLock;
 
 static VALIDATOR: Contract = LazyLock::new(|| {
@@ -73,14 +74,20 @@ impl MonitoringRequest {
 
         if let Some((mode, note)) = self.mode.zip(self.note) {
             sqlx::query(
-                "insert into repository_monitoring as current
-                     (repository, mode, note, set_by, set_by_name, set_at)
-                 values ($1, $2, $3, $4, $5, clock_timestamp())
-                 on conflict (repository) do update
-                 set mode = excluded.mode, note = excluded.note, set_by = excluded.set_by,
-                     set_by_name = excluded.set_by_name, set_at = clock_timestamp()
-                 where (current.mode, current.note, current.set_by, current.set_by_name)
-                    is distinct from (excluded.mode, excluded.note, excluded.set_by, excluded.set_by_name)",
+                "with changed as (
+                     insert into repository_monitoring as current
+                         (repository, mode, note, set_by, set_by_name, set_at)
+                     values ($1, $2, $3, $4, $5, clock_timestamp())
+                     on conflict (repository) do update
+                     set mode = excluded.mode, note = excluded.note, set_by = excluded.set_by,
+                         set_by_name = excluded.set_by_name, set_at = clock_timestamp()
+                     where (current.mode, current.note, current.set_by, current.set_by_name)
+                        is distinct from (excluded.mode, excluded.note, excluded.set_by, excluded.set_by_name)
+                     returning repository, mode, note, set_by, set_by_name, set_at
+                 )
+                 insert into repository_monitoring_events
+                     (repository, event, mode, note, actor_id, actor_name, occurred_at)
+                 select repository, 'set', mode, note, set_by, set_by_name, set_at from changed",
             )
             .bind(self.repository)
             .bind(mode)
@@ -90,10 +97,19 @@ impl MonitoringRequest {
             .execute(pool)
             .await?;
         } else {
-            sqlx::query("delete from repository_monitoring where repository = $1")
-                .bind(self.repository)
-                .execute(pool)
-                .await?;
+            sqlx::query(
+                "with removed as (
+                     delete from repository_monitoring where repository = $1 returning repository
+                 )
+                 insert into repository_monitoring_events
+                     (repository, event, actor_id, actor_name, occurred_at)
+                 select repository, 'clear', $2, $3, clock_timestamp() from removed",
+            )
+            .bind(self.repository)
+            .bind(self.actor)
+            .bind(self.actor_name)
+            .execute(pool)
+            .await?;
         }
         Ok(MonitoringOutcome::Stored)
     }
@@ -124,4 +140,58 @@ impl MonitoringRequest {
         .fetch_one(pool)
         .await
     }
+}
+
+#[derive(Serialize, FromRow)]
+pub struct MonitoringEvent {
+    id: String,
+    event: String,
+    mode: Option<String>,
+    note: Option<String>,
+    actor: String,
+    actor_name: String,
+    occurred_at: String,
+}
+
+/// One page of the monitoring history of a repository, newest first. A repository the viewer
+/// cannot see has no history. `None` means that the cursor names no event in scope.
+pub(crate) async fn history_page(
+    pool: &PgPool,
+    repository: &str,
+    before: Option<i64>,
+    limit: i64,
+    visible: Visibility,
+) -> Result<Option<Vec<MonitoringEvent>>, sqlx::Error> {
+    if !visible.includes(pool, repository).await? {
+        return Ok(before.is_none().then(Vec::new));
+    }
+    if let Some(id) = before {
+        let in_scope: bool = sqlx::query_scalar(
+            "select exists (select from repository_monitoring_events
+                            where id = $1 and repository = $2)",
+        )
+        .bind(id)
+        .bind(repository)
+        .fetch_one(pool)
+        .await?;
+        if !in_scope {
+            return Ok(None);
+        }
+    }
+    sqlx::query_as(
+        r#"select id::text as id, event, mode, note, actor_id as actor, actor_name,
+                  to_char(occurred_at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as occurred_at
+           from repository_monitoring_events
+           where repository = $1
+             and ($2::bigint is null or (occurred_at, id) < (
+                 select occurred_at, id from repository_monitoring_events where id = $2))
+           order by occurred_at desc, id desc
+           limit $3"#,
+    )
+    .bind(repository)
+    .bind(before)
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+    .map(Some)
 }

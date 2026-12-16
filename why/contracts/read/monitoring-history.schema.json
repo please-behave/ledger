@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Repository monitoring history",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["id", "event", "mode", "note", "actor", "actor_name", "occurred_at"],
+    "properties": {
+      "id": { "type": "string", "pattern": "^[1-9][0-9]{0,18}$" },
+      "event": { "enum": ["set", "clear"] },
+      "mode": { "enum": ["lenient", "ignored", null] },
+      "note": {
+        "anyOf": [
+          { "type": "null" },
+          { "$ref": "../ingest/repository-monitoring.schema.json#/properties/note" }
+        ]
+      },
+      "actor": { "$ref": "../ingest/repository-monitoring.schema.json#/properties/actor" },
+      "actor_name": { "$ref": "../ingest/repository-monitoring.schema.json#/properties/actor_name" },
+      "occurred_at": { "$ref": "attestation.schema.json#/$defs/summary/properties/received_at" }
+    },
+    "oneOf": [
+      { "properties": { "event": { "const": "set" }, "mode": { "type": "string" }, "note": { "type": "string" } } },
+      { "properties": { "event": { "const": "clear" }, "mode": { "type": "null" }, "note": { "type": "null" } } }
+    ]
+  }
+}

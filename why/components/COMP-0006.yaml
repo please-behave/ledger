@@ -10,6 +10,8 @@ scope:
   - >-
     Stores current repository monitoring settings and reads them alongside inventory and evidence.
   - >-
+    Appends each change of a monitoring setting as an event in the transaction of the change and reads the events of one visible repository, newest first and paged.
+  - >-
     Decides from stored, fresh repository access whether a viewer may sign in.
   - >-
     Stores the administrators of an owner from owner-scope syncs and decides from the fresh, known list whether a viewer administers the owner.
@@ -69,3 +71,4 @@ requirements:
   - REQ-0112
   - REQ-0113
   - REQ-0115
+  - REQ-0120

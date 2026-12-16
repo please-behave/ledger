@@ -140,6 +140,7 @@ files:
   - migrations/20261219000013_index_commit_summaries_by_first_push.sql
   - migrations/20261219000014_index_commit_summaries_by_first_check.sql
   - migrations/20261219000015_index_rule_set_versions_by_version.sql
+  - migrations/20261220000000_seed_monitoring_events.sql
 depends_on:
   - COMP-0003
   - COMP-0004
@@ -220,3 +221,4 @@ requirements:
   - REQ-0114
   - REQ-0118
   - REQ-0119
+  - REQ-0120

@@ -210,6 +210,16 @@ contracts:
       - REQ-0080
       - REQ-0117
       - REQ-0119
+  - id: CON-0041
+    name: Repository Monitoring History
+    document: monitoring-history.md
+    schema: monitoring-history.schema.json
+    requirements:
+      - REQ-0063
+      - REQ-0078
+      - REQ-0080
+      - REQ-0117
+      - REQ-0120
   - id: CON-0028
     name: Viewer Access
     document: viewer-access.md

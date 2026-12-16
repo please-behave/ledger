@@ -10,7 +10,11 @@ description: >-
   repository; otherwise it must be rejected. Administration of one repository,
   including a public one, grants nothing for another. Setting monitoring
   records the current actor and time. Repeating an identical setting preserves its timestamp,
-  and clearing removes the stored setting.
+  and clearing removes the stored setting. Every set that changes the stored
+  setting and every clear that removes one must also append a monitoring event
+  with the mode, note, actor ID, actor display name and time, in the same
+  transaction as the change. A set that changes nothing and a clear of full
+  monitoring append no event.
 rationale: >-
   Administrators can maintain one attributed monitoring exception per
   repository, and nobody else can change it.
@@ -18,3 +22,4 @@ decisions:
   - why:DEC-0007
   - why:DEC-0032
   - why:DEC-0036
+  - why:DEC-0048

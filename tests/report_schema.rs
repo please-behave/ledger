@@ -172,3 +172,68 @@ async fn a_state_interval_has_the_rule_set_identity_exactly_when_its_dimension_i
     assert!(status_with_set.is_err());
     assert!(set_without_identity.is_err());
 }
+
+const BEFORE_SEED: i64 = 20_261_219_000_015;
+const SETTING: &str = "
+    insert into repository_monitoring (repository, mode, note, set_by, set_by_name, set_at)
+    values ($1, 'ignored', 'Profile README only', '123', 'A. Viewer', '2026-12-01T10:00:00Z')";
+
+// @verifies REQ-0120: a setting from before the history gets one set event with its stored time and actor, once.
+#[tokio::test]
+async fn the_seed_appends_one_event_for_each_setting_without_one() {
+    let database = postgres().await;
+    let pool = ledger::database::connect(&database.url)
+        .await
+        .expect("connect");
+    MIGRATIONS
+        .run_to(BEFORE_SEED, &pool)
+        .await
+        .expect("apply the schema before the seed");
+    for repository in ["github.com/owner/seeded", "github.com/owner/recorded"] {
+        sqlx::query(SETTING)
+            .bind(repository)
+            .execute(&pool)
+            .await
+            .expect("store a current setting");
+    }
+    sqlx::query(
+        "insert into repository_monitoring_events
+             (repository, event, mode, note, actor_id, actor_name, occurred_at)
+         values ('github.com/owner/recorded', 'set', 'lenient', 'Earlier', '9', 'C. Viewer',
+                 '2026-11-01T10:00:00Z')",
+    )
+    .execute(&pool)
+    .await
+    .expect("store an event");
+
+    ledger::database::migrate(&pool).await.expect("seed");
+
+    let events: Vec<(String, String, Option<String>, String, String, String)> = sqlx::query_as(
+        "select repository, event, mode, actor_id, actor_name, occurred_at::text
+         from repository_monitoring_events order by repository",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("read the events");
+    assert_eq!(
+        events,
+        vec![
+            (
+                "github.com/owner/recorded".to_owned(),
+                "set".to_owned(),
+                Some("lenient".to_owned()),
+                "9".to_owned(),
+                "C. Viewer".to_owned(),
+                "2026-11-01 10:00:00+00".to_owned()
+            ),
+            (
+                "github.com/owner/seeded".to_owned(),
+                "set".to_owned(),
+                Some("ignored".to_owned()),
+                "123".to_owned(),
+                "A. Viewer".to_owned(),
+                "2026-12-01 10:00:00+00".to_owned()
+            ),
+        ]
+    );
+}
