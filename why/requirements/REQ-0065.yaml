@@ -12,7 +12,8 @@ description: >-
   is stored as such a commit link.
 
   Push records must be stored append-only in three tables: the push (repository,
-  sender label, an optional pre-push run ID and the receipt time), its reference
+  sender label, an optional pre-push run ID, an optional flag that the
+  outgoing range had more commits than the record and the receipt time), its reference
   updates (position, reference name, an optional old and a new full Git object ID,
   the old one absent for a created reference) and its outgoing commits (position,
   repository and full Git object ID). The repository and object ID checks are

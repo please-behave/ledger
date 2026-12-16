@@ -121,6 +121,7 @@ files:
   - migrations/20261217000005_index_push_commits_by_commit.sql
   - migrations/20261217000006_index_push_ref_updates_by_push.sql
   - migrations/20261217000007_index_push_commits_by_push.sql
+  - migrations/20261218000000_add_push_truncated.sql
 depends_on:
   - COMP-0003
   - COMP-0004

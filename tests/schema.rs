@@ -1422,6 +1422,56 @@ async fn push_storage_migrations_keep_the_old_commit_link_shape() {
     assert!(bad.is_err(), "a short object ID is refused");
 }
 
+// @verifies REQ-0065: the truncated flag of a push is optional, so pushes stored before it and
+// inserts that omit it stay valid.
+#[tokio::test]
+async fn push_truncated_migration_keeps_pushes_without_the_flag() {
+    const MIGRATIONS: Migrator = sqlx::migrate!();
+    const PUSH_SCHEMA: i64 = 20_261_217_000_007;
+    let insert_push =
+        "insert into pushes (repository, sender) values ('github.com/owner/name', 'ci')
+         returning id";
+
+    let database = postgres().await;
+    let pool = ledger::database::connect(&database.url)
+        .await
+        .expect("connect");
+    MIGRATIONS
+        .run_to(PUSH_SCHEMA, &pool)
+        .await
+        .expect("apply the preceding schema");
+    let earlier: i64 = sqlx::query_scalar(insert_push)
+        .fetch_one(&pool)
+        .await
+        .expect("store a push of the previous release");
+
+    ledger::database::migrate(&pool)
+        .await
+        .expect("expand the schema");
+    assert!(ledger::database::schema_ready(&pool).await);
+    let omitted: i64 = sqlx::query_scalar(insert_push)
+        .fetch_one(&pool)
+        .await
+        .expect("store a push through the old columns");
+    let flagged: i64 = sqlx::query_scalar(
+        "insert into pushes (repository, sender, truncated)
+         values ('github.com/owner/name', 'ci', true) returning id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("store a truncated push");
+
+    let flags: Vec<(i64, Option<bool>)> =
+        sqlx::query_as("select id, truncated from pushes order by id")
+            .fetch_all(&pool)
+            .await
+            .expect("read the flags");
+    assert_eq!(
+        flags,
+        [(earlier, None), (omitted, None), (flagged, Some(true))]
+    );
+}
+
 // @verifies REQ-0070: the expansion leaves existing data and reads intact and creates no settings.
 #[tokio::test]
 async fn monitoring_migration_preserves_existing_reads_and_writes() {
