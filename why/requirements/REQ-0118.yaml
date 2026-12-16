@@ -9,7 +9,7 @@ description: >-
   or null and a new one, 1 to 100 outgoing commits in push order, each a full
   Git object ID with 0 to 100 hyphenated UUIDs of its runs and at most 1,000
   run IDs in the record, and a boolean that tells whether the outgoing range
-  had more commits. It must append the push, its reference updates and its
+  had more commits. It must append the push with that flag, its reference updates and its
   commits in their order and one commit link per commit and run ID that
   references the push, all in one transaction. Success returns an empty 201
   response. Invalid input returns 400 and stores nothing, and a storage

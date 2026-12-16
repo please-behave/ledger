@@ -1,0 +1,22 @@
+id: REQ-0119
+name: Push Records by Commit
+area: attestations
+description: >-
+  For an exact repository and commit, `GET /v1/commits/pushes` must return
+  the up to 3 newest push records whose outgoing commits contain the commit,
+  newest first by storage order. Each record must carry its receipt time,
+  sender label and truncation flag, null when the record predates the flag,
+  the summary of the stored attestation of its pre-push run or null, its
+  reference updates in record order with the newest check attestation that
+  reports each new object ID or null, and its commits in push order with,
+  for each execution point, the number of attestations that resolve to the
+  commit through a link of the record under the newest-link rule and how many
+  of them did not pass. An unmatched pair or a repository the viewer cannot
+  see returns an empty array. Missing, invalid, repeated or unknown query
+  parameters must return `400`.
+rationale: >-
+  The cockpit's commit page shows the push that sent the commit out, with its
+  local commits and hook runs, the pre-push run and the check at the pushed
+  tip.
+decisions:
+  - why:DEC-0047

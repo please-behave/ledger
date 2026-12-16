@@ -257,11 +257,13 @@ pub(crate) async fn append_commit_links(
 pub(crate) async fn append_push(pool: &PgPool, push: Push) -> Result<(), sqlx::Error> {
     let mut transaction = pool.begin().await?;
     let push_id: i64 = sqlx::query_scalar(
-        "insert into pushes (repository, sender, run_id) values ($1, $2, $3) returning id",
+        "insert into pushes (repository, sender, run_id, truncated) values ($1, $2, $3, $4)
+         returning id",
     )
     .bind(&push.repository)
     .bind(&push.sender)
     .bind(push.run_id.map(|run_id| run_id.0))
+    .bind(push.truncated)
     .fetch_one(&mut *transaction)
     .await?;
     let mut names = Vec::new();
@@ -2135,6 +2137,77 @@ pub(crate) async fn commit_attestations(
             })
         })
         .collect()
+}
+
+/// The newest three push records that contain a commit, newest first by storage order, as the
+/// JSON array of the push records read (CON-0040).
+pub(crate) async fn commit_pushes(
+    pool: &PgPool,
+    repository: &str,
+    commit: &str,
+) -> Result<Value, sqlx::Error> {
+    sqlx::query_scalar(
+        "with matched as (
+             select p.id, p.received_at, p.sender, p.truncated, p.run_id, p.repository
+             from pushes p
+             where p.id in (select c.push_id from push_commits c
+                            where c.repository = $1 and c.commit_sha = $2)
+             order by p.id desc limit 3
+         )
+         select coalesce(jsonb_agg(jsonb_build_object(
+             'received_at', to_char(m.received_at at time zone 'utc', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),
+             'sender', m.sender,
+             'truncated', m.truncated,
+             'pre_push', (
+                 select jsonb_build_object('id', a.id::text,
+                                           'execution_points', a.execution_points,
+                                           'overall', a.overall)
+                 from attestations a
+                 where a.run_id = m.run_id and a.repository = m.repository and a.sender = m.sender
+                 order by a.id desc limit 1),
+             'ref_updates', (
+                 select jsonb_agg(jsonb_build_object(
+                     'ref', u.ref_name, 'old', u.old_sha, 'new', u.new_sha,
+                     'check', (
+                         select jsonb_build_object('id', a.id::text, 'overall', a.overall)
+                         from attestations a
+                         where a.repository = m.repository and a.commit_sha = u.new_sha
+                           and 'check' = any(a.execution_points)
+                         order by a.received_at desc, a.id desc limit 1)
+                 ) order by u.position)
+                 from push_ref_updates u where u.push_id = m.id),
+             'commits', (
+                 select jsonb_agg(jsonb_build_object(
+                     'commit', c.commit_sha,
+                     'runs', coalesce((
+                         select jsonb_agg(jsonb_build_object(
+                             'execution_point', runs.point, 'count', runs.total,
+                             'not_passed', runs.not_passed
+                         ) order by runs.point)
+                         from (
+                             select point, count(*) as total,
+                                    count(*) filter (where a.overall <> 'PASS') as not_passed
+                             from commit_links l
+                             join attestations a on a.run_id = l.run_id
+                              and a.repository = l.repository and a.sender = l.sender
+                             cross join unnest(a.execution_points) as points(point)
+                             where l.push_id = m.id and l.commit_sha = c.commit_sha
+                               and l.id = (select max(newest.id) from commit_links newest
+                                           where newest.run_id = a.run_id
+                                             and newest.repository = a.repository
+                                             and newest.sender = a.sender)
+                             group by point
+                         ) runs
+                     ), '[]'::jsonb)
+                 ) order by c.position)
+                 from push_commits c where c.push_id = m.id)
+         ) order by m.id desc), '[]'::jsonb)
+         from matched m",
+    )
+    .bind(repository)
+    .bind(commit)
+    .fetch_one(pool)
+    .await
 }
 
 pub async fn attestation(

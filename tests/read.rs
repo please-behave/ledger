@@ -89,6 +89,7 @@ const SET_COMPLIANCE: &str =
 const COMPLETED_SETS: &str = "/v1/repositories/completed-rule-sets";
 const COMMIT_EVIDENCE: &str = "/v1/repositories/commit-evidence";
 const COMMIT_DETAIL: &str = "/v1/commits/detail";
+const COMMIT_PUSHES: &str = "/v1/commits/pushes";
 
 async fn commit_evidence(address: SocketAddr, repository: &str, commit: &str) -> Value {
     let (status, body) = read_json(
@@ -137,11 +138,18 @@ async fn record_push(address: SocketAddr, repository: &str, commits: &[(&str, &[
         .map(|(commit, run_ids)| json!({"commit": commit, "run_ids": run_ids}))
         .collect();
     let tip = commits.last().unwrap()["commit"].clone();
-    let body = json!({
-        "repository": repository, "sender": "ci", "truncated": false, "commits": commits,
-        "ref_updates": [{"ref": "refs/heads/main", "old": null, "new": tip}]
-    })
-    .to_string();
+    post_push(
+        address,
+        json!({
+            "repository": repository, "sender": "ci", "truncated": false, "commits": commits,
+            "ref_updates": [{"ref": "refs/heads/main", "old": null, "new": tip}]
+        }),
+    )
+    .await;
+}
+
+async fn post_push(address: SocketAddr, record: Value) {
+    let body = record.to_string();
     let response = tokio::task::spawn_blocking(move || post(address, "/v1/pushes", &body))
         .await
         .unwrap();
@@ -2240,6 +2248,217 @@ async fn a_run_pushed_again_resolves_to_its_later_commit() {
     );
 }
 
+fn hook_run(repository: &str, point: &str, overall: &str, run_id: &str) -> Value {
+    let mut report = envelope(repository, &[point], COMMIT, &[]);
+    let attestation = report["attestation"].as_object_mut().unwrap();
+    attestation.remove("commit");
+    attestation.insert("overall".into(), json!(overall));
+    attestation.insert("run_id".into(), json!(run_id));
+    report
+}
+
+fn validate_commit_pushes(page: &Value) {
+    let detail_schema = serde_json::from_str::<Value>(include_str!(
+        "../why/contracts/read/attestation.schema.json"
+    ))
+    .unwrap();
+    let schema = serde_json::from_str(include_str!(
+        "../why/contracts/read/commit-pushes.schema.json"
+    ))
+    .unwrap();
+    let registry = jsonschema::Registry::new()
+        .add(
+            "https://ledger.example/attestation.schema.json",
+            detail_schema,
+        )
+        .unwrap()
+        .prepare()
+        .unwrap();
+    jsonschema::draft202012::options()
+        .with_base_uri("https://ledger.example/commit-pushes.schema.json")
+        .with_registry(&registry)
+        .build(&schema)
+        .unwrap()
+        .validate(page)
+        .unwrap();
+}
+
+// @verifies REQ-0119: the newest push records of a commit carry the pre-push run, the check at
+// each new object ID and the runs per commit, and a later push takes a relinked run away from the
+// earlier record.
+#[tokio::test]
+async fn commit_pushes_return_the_records_that_contain_a_commit() {
+    let postgres = postgres().await;
+    let address = start_open_service(migrated_pool(&postgres).await).await;
+    let repository = "github.com/owner/project";
+    let run = |number: u8| format!("0192f0a0-0000-7000-8000-0000000000{number:02x}");
+    let (parent, pushed, later) = (commit('1'), commit('2'), commit('3'));
+    let query = |commit: &str| format!("{COMMIT_PUSHES}?repository={repository}&commit={commit}");
+
+    post_push(
+        address,
+        json!({
+            "repository": repository, "sender": "ci", "run_id": run(9), "truncated": true,
+            "ref_updates": [{"ref": "refs/heads/main", "old": null, "new": pushed}],
+            "commits": [
+                {"commit": parent, "run_ids": [run(1)]},
+                {"commit": pushed, "run_ids": [run(2), run(3), run(4)]}
+            ]
+        }),
+    )
+    .await;
+    ingest(address, hook_run(repository, "pre-commit", "FAIL", &run(1))).await;
+    ingest(address, hook_run(repository, "pre-commit", "PASS", &run(2))).await;
+    ingest(
+        address,
+        hook_run(repository, "commit-msg", "ERROR", &run(3)),
+    )
+    .await;
+    ingest(address, hook_run(repository, "pre-commit", "PASS", &run(4))).await;
+    ingest(
+        address,
+        hook_run("github.com/owner/other", "pre-commit", "PASS", &run(2)),
+    )
+    .await;
+
+    let (status, page) = read_json(address, query(&pushed)).await;
+    assert_eq!(status, 200);
+    validate_commit_pushes(&page);
+    let [record] = &page.as_array().unwrap()[..] else {
+        panic!("one record: {page}");
+    };
+    assert_eq!(record["sender"], "ci");
+    assert_eq!(record["truncated"], true);
+    assert_eq!(record["pre_push"], Value::Null);
+    assert_eq!(
+        record["ref_updates"],
+        json!([{"ref": "refs/heads/main", "old": null, "new": pushed, "check": null}])
+    );
+    assert_eq!(
+        record["commits"],
+        json!([
+            {"commit": parent, "runs": [
+                {"execution_point": "pre-commit", "count": 1, "not_passed": 1}
+            ]},
+            {"commit": pushed, "runs": [
+                {"execution_point": "commit-msg", "count": 1, "not_passed": 1},
+                {"execution_point": "pre-commit", "count": 2, "not_passed": 0}
+            ]}
+        ])
+    );
+    assert_eq!(read_json(address, query(&parent)).await.1, page);
+
+    let mut pre_push = envelope(repository, &["pre-push"], &pushed, &[]);
+    pre_push["attestation"]["run_id"] = json!(run(9));
+    let pre_push_id = ingest(address, pre_push).await;
+    let check_id = ingest(address, envelope(repository, &["check"], &pushed, &[])).await;
+    let (_, page) = read_json(address, query(&pushed)).await;
+    assert_eq!(
+        page[0]["pre_push"],
+        json!({"id": pre_push_id, "execution_points": ["pre-push"], "overall": "PASS"})
+    );
+    assert_eq!(
+        page[0]["ref_updates"][0]["check"],
+        json!({"id": check_id, "overall": "PASS"})
+    );
+
+    record_push(address, repository, &[(&pushed, &[]), (&later, &[&run(3)])]).await;
+    let (status, page) = read_json(address, query(&pushed)).await;
+    assert_eq!(status, 200);
+    validate_commit_pushes(&page);
+    let records = page.as_array().unwrap();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0]["truncated"], false);
+    assert_eq!(records[0]["pre_push"], Value::Null);
+    assert_eq!(
+        records[0]["ref_updates"],
+        json!([{"ref": "refs/heads/main", "old": null, "new": later, "check": null}])
+    );
+    assert_eq!(
+        records[0]["commits"],
+        json!([
+            {"commit": pushed, "runs": []},
+            {"commit": later, "runs": [
+                {"execution_point": "commit-msg", "count": 1, "not_passed": 1}
+            ]}
+        ])
+    );
+    assert_eq!(
+        records[1]["commits"][1]["runs"],
+        json!([{"execution_point": "pre-commit", "count": 2, "not_passed": 0}])
+    );
+    assert_eq!(
+        read_json(address, query(&later)).await.1,
+        json!([records[0]])
+    );
+
+    for _ in 0..2 {
+        record_push(address, repository, &[(&pushed, &[])]).await;
+    }
+    let (_, page) = read_json(address, query(&pushed)).await;
+    assert_eq!(page.as_array().unwrap().len(), 3);
+    assert_eq!(page[2], records[0]);
+    for (repo, commit) in [
+        (repository, commit('4')),
+        ("github.com/owner/other", pushed.clone()),
+    ] {
+        assert_eq!(
+            read_json(
+                address,
+                format!("{COMMIT_PUSHES}?repository={repo}&commit={commit}")
+            )
+            .await,
+            (200, json!([]))
+        );
+    }
+}
+
+// @verifies REQ-0119: a record stored before the ledger kept the truncation flag returns null.
+#[tokio::test]
+async fn commit_pushes_return_an_unknown_truncation_as_null() {
+    let postgres = postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_open_service(pool.clone()).await;
+    let repository = "github.com/owner/project";
+    let push_id: i64 = sqlx::query_scalar(
+        "insert into pushes (repository, sender) values ($1, 'ci') returning id",
+    )
+    .bind(repository)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "insert into push_ref_updates (push_id, position, ref_name, old_sha, new_sha)
+         values ($1, 0, 'refs/heads/main', null, $2)",
+    )
+    .bind(push_id)
+    .bind(COMMIT)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "insert into push_commits (push_id, repository, position, commit_sha)
+         values ($1, $2, 0, $3)",
+    )
+    .bind(push_id)
+    .bind(repository)
+    .bind(COMMIT)
+    .execute(&pool)
+    .await
+    .unwrap();
+    ingest(address, envelope(repository, &["check"], &commit('9'), &[])).await;
+    let (status, page) = read_json(
+        address,
+        format!("{COMMIT_PUSHES}?repository={repository}&commit={COMMIT}"),
+    )
+    .await;
+    assert_eq!(status, 200);
+    validate_commit_pushes(&page);
+    assert_eq!(page.as_array().map(Vec::len), Some(1));
+    assert_eq!(page[0]["truncated"], Value::Null);
+    assert_eq!(page[0]["commits"], json!([{"commit": COMMIT, "runs": []}]));
+}
+
 // @verifies REQ-0069: the bound applies after matching and retains the newest rows in order.
 #[tokio::test]
 async fn commit_detail_limits_results_to_the_newest_100_matches() {
@@ -2273,7 +2492,7 @@ async fn commit_detail_limits_results_to_the_newest_100_matches() {
     );
 }
 
-// @verifies REQ-0069: missing, malformed, repeated and unknown parameters return 400.
+// @verifies REQ-0069, REQ-0119: missing, malformed, repeated and unknown parameters return 400.
 #[tokio::test]
 async fn commit_detail_rejects_invalid_parameters() {
     let postgres = postgres().await;
@@ -2289,13 +2508,13 @@ async fn commit_detail_rejects_invalid_parameters() {
         format!("repository=repo&commit={COMMIT}&commit={COMMIT}"),
         format!("repository=repo&commit={COMMIT}&limit=1"),
     ] {
-        assert_eq!(
-            read_json(address, format!("{COMMIT_DETAIL}?{query}"))
-                .await
-                .0,
-            400,
-            "{query}"
-        );
+        for path in [COMMIT_DETAIL, COMMIT_PUSHES] {
+            assert_eq!(
+                read_json(address, format!("{path}?{query}")).await.0,
+                400,
+                "{path}?{query}"
+            );
+        }
     }
 }
 

@@ -297,7 +297,11 @@ async fn a_valid_push_is_stored_with_its_links() {
         send_push(address, without_runs.to_string()).await,
         (201, String::new())
     );
-    assert_eq!(count(&pool, "pushes").await, 2);
+    let flags: Vec<bool> = sqlx::query_scalar("select truncated from pushes order by id")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(flags, [false, true]);
     assert_eq!(count(&pool, "push_commits").await, 3);
     assert_eq!(count(&pool, "commit_links").await, 3);
 }

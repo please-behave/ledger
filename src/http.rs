@@ -70,6 +70,7 @@ fn router_with_policy_limits(
         .route("/v1/attestations/newest-by-point", get(newest_by_point))
         .route("/v1/attestations/{id}", get(read))
         .route("/v1/commits/detail", get(commit_detail))
+        .route("/v1/commits/pushes", get(commit_pushes))
         .route("/v1/repositories/commit-evidence", get(commit_evidence))
         .route("/v1/repositories/policy", get(repository_policy))
         .route(
@@ -869,26 +870,46 @@ struct CommitQuery {
     commit: String,
 }
 
+impl CommitQuery {
+    /// Whether the viewer may read the commit, after the parameters are checked.
+    async fn readable(&self, pool: &PgPool, visible: &Visible) -> Result<bool, StatusCode> {
+        if self.repository.is_empty()
+            || self.repository.contains('\0')
+            || !valid_commit(&self.commit)
+        {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        visible
+            .0
+            .includes(pool, &self.repository)
+            .await
+            .map_err(|error| read_failure(&error))
+    }
+}
+
 async fn commit_detail(
     State(pool): State<PgPool>,
     visible: Visible,
     Query(query): Query<CommitQuery>,
 ) -> Result<Json<Vec<database::CommitAttestation>>, StatusCode> {
-    if query.repository.is_empty()
-        || query.repository.contains('\0')
-        || !valid_commit(&query.commit)
-    {
-        return Err(StatusCode::BAD_REQUEST);
-    }
-    if !visible
-        .0
-        .includes(&pool, &query.repository)
-        .await
-        .map_err(|error| read_failure(&error))?
-    {
+    if !query.readable(&pool, &visible).await? {
         return Ok(Json(Vec::new()));
     }
     database::commit_attestations(&pool, &query.repository, &query.commit)
+        .await
+        .map(Json)
+        .map_err(|error| read_failure(&error))
+}
+
+async fn commit_pushes(
+    State(pool): State<PgPool>,
+    visible: Visible,
+    Query(query): Query<CommitQuery>,
+) -> Result<Json<Value>, StatusCode> {
+    if !query.readable(&pool, &visible).await? {
+        return Ok(Json(json!([])));
+    }
+    database::commit_pushes(&pool, &query.repository, &query.commit)
         .await
         .map(Json)
         .map_err(|error| read_failure(&error))

@@ -26,7 +26,7 @@ The ledger stores its data in PostgreSQL and is configured through environment v
 
 The ledger accepts attestations with `POST /v1/attestations` and serves them with `GET /v1/attestations`, `GET /v1/attestations/latest`, `GET /v1/attestations/newest-by-point` and `GET /v1/attestations/{id}`; the contracts are in [why/contracts](why/contracts).
 
-`GET /v1/commits/detail` serves the attestations that reported or were linked to a commit, with their rule results. See the [commit detail contract](why/contracts/read/commit-detail.md). The gateway forwards the push records of the CLI with `POST /v1/pushes`, which link each pushed commit to its Git-hook runs; a run resolves to its newest link. See the [push record contract](why/contracts/ingest/push.md).
+`GET /v1/commits/detail` serves the attestations that reported or were linked to a commit, with their rule results. See the [commit detail contract](why/contracts/read/commit-detail.md). The gateway forwards the push records of the CLI with `POST /v1/pushes`, which link each pushed commit to its Git-hook runs; a run resolves to its newest link. See the [push record contract](why/contracts/ingest/push.md). `GET /v1/commits/pushes` serves the newest push records that contain a commit, with their hook runs per commit, the pre-push run and the check at each pushed tip; see the [contract](why/contracts/read/commit-pushes.md).
 
 The gateway submits policies with `POST /v1/policy-registrations`. The [registration contract](why/contracts/ingest/policy-registration.md) lists the `LEDGER_POLICY_*` bounds and their defaults. `GET /v1/policy-registrations` serves the [registration history](why/contracts/read/policy-registrations.md) and highest version for one visible policy source. The ledger compares repository identities ignoring case and stores them in lowercase ([repository identities](why/contracts/README.md#repository-identities)), so a policy may name a repository as the platform displays it.
 
@@ -128,8 +128,8 @@ the first of the fixture, and 29 of the other active repositories, which take
 them six at a time. Push records link each repository's runs to new commits,
 three commits of two runs per push, with the last push of a repository taking
 the remaining runs, and move `refs/heads/main` from one push to the next. The
-reads include the commit detail of the newest pushed commit of the busy
-repository. Every repository lists viewer 1, who issues the timed
+reads include the commit detail and the push records of the newest pushed
+commit of the busy repository. Every repository lists viewer 1, who issues the timed
 reads and is an administrator of every owner; the remaining access rows belong
 to the other viewers and to further collaborators. The benchmark extends the
 overview's heartbeat freshness window to cover the fixture's fixed timeline.

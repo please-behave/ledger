@@ -466,12 +466,42 @@ async fn deployments_cover_only_visible_repositories() {
     }
 }
 
-// @verifies REQ-0080: commit detail and commit evidence of an invisible repository read as
-// those of an unknown one.
+// @verifies REQ-0080, REQ-0119: commit detail, commit evidence and the push records of a commit
+// of an invisible repository read as those of an unknown one.
 #[tokio::test(flavor = "multi_thread")]
 async fn commit_reads_hide_invisible_repositories() {
     let (address, _postgres) = scoped_service().await;
+    for repository in REPOSITORIES.into_iter().chain([UNKNOWN]) {
+        let record = json!({
+            "repository": repository, "sender": "ci", "truncated": false,
+            "ref_updates": [{"ref": "refs/heads/main", "old": null, "new": COMMIT}],
+            "commits": [{"commit": COMMIT, "run_ids": []}]
+        })
+        .to_string();
+        let response = tokio::task::spawn_blocking(move || post(address, "/v1/pushes", &record))
+            .await
+            .expect("the request finishes");
+        assert_eq!(response, (201, String::new()));
+    }
     let query = |repository: &str| format!("repository={}&commit={COMMIT}", encoded(repository));
+    let pushes = |repository: &str| format!("/v1/commits/pushes?{}", query(repository));
+    let (status, visible) = read_as(address, FOREIGN, pushes(OPEN)).await;
+    assert_eq!((status, visible.as_array().map(Vec::len)), (200, Some(1)));
+    for repository in [HIDDEN, SHARED, STALE, UNKNOWN] {
+        assert_eq!(
+            read_as(address, FOREIGN, pushes(repository)).await,
+            (200, json!([])),
+            "{repository}"
+        );
+    }
+    assert_eq!(
+        read_as(address, MEMBER, pushes(SHARED))
+            .await
+            .1
+            .as_array()
+            .map(Vec::len),
+        Some(1)
+    );
     let detail = |repository: &str| format!("/v1/commits/detail?{}", query(repository));
     let evidence =
         |repository: &str| format!("/v1/repositories/commit-evidence?{}", query(repository));

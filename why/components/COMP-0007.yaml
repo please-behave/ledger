@@ -10,7 +10,7 @@ scope:
   - >-
     Serves the newest attestation of each combination to the latest, compliance and overview reads from them.
   - >-
-    Appends commit links and push records with their links and resolves runs to their newest link for attestation history, attestation detail and commit detail.
+    Appends commit links and push records with their links and resolves runs to their newest link for attestation history, attestation detail, commit detail and the push records of a commit.
   - >-
     Stores rule and Rule Set registrations append-only and verifies Rule Set members against stored rules.
   - >-
@@ -201,3 +201,4 @@ requirements:
   - REQ-0109
   - REQ-0114
   - REQ-0118
+  - REQ-0119

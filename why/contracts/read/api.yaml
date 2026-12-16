@@ -198,6 +198,18 @@ contracts:
       - REQ-0078
       - REQ-0080
       - REQ-0117
+  - id: CON-0040
+    name: Push Records of a Commit
+    document: commit-pushes.md
+    schema: commit-pushes.schema.json
+    requirements:
+      - REQ-0019
+      - REQ-0063
+      - REQ-0067
+      - REQ-0078
+      - REQ-0080
+      - REQ-0117
+      - REQ-0119
   - id: CON-0028
     name: Viewer Access
     document: viewer-access.md

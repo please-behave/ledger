@@ -201,8 +201,8 @@ select 'github.com/' || (p.push->>'owner') || '/' || (p.push->>'repository') as 
 from fixture
 cross join lateral jsonb_array_elements(data->'pushes') with ordinality as p(push, ordinal);
 
-insert into pushes (repository, sender, received_at)
-select identity, 'benchmark', received_at from fixture_pushes order by ordinal;
+insert into pushes (repository, sender, received_at, truncated)
+select identity, 'benchmark', received_at, false from fixture_pushes order by ordinal;
 
 -- A push is the only one of its repository at its time, which maps it to its stored row.
 create temporary table fixture_stored_pushes on commit drop as

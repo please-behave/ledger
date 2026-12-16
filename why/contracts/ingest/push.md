@@ -26,7 +26,7 @@ Object IDs and run IDs use the syntax of the [commit link](commit-link.md).
 
 The ledger appends the push, its reference updates and its commits in their
 order, and one commit link per commit and run ID that references the push, all
-in one transaction. It validates `truncated` without storing it. A run may be
+in one transaction, and stores `truncated` with the push. A run may be
 linked by several records and by [commit links](commit-link.md); the
 [read contract](../read/attestation.md) defines which link resolves it. A record states which commits a pre-push run sent out,
 not that the remote accepted them.

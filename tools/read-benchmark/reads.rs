@@ -59,10 +59,9 @@ pub async fn cases(
     ];
     reads.push(uri("/v1/policy-bindings/summary", binding_query));
     if let Some((repository, commit)) = &busy {
-        reads.push(uri(
-            "/v1/commits/detail",
-            [("repository", repository.as_str()), ("commit", commit)],
-        ));
+        let pushed = [("repository", repository.as_str()), ("commit", *commit)];
+        reads.push(uri("/v1/commits/detail", pushed));
+        reads.push(uri("/v1/commits/pushes", pushed));
     }
     reads.push(uri(
         "/v1/repositories/overview",

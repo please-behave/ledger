@@ -18,9 +18,7 @@ pub(crate) struct Push {
     pub run_id: Option<RunId>,
     pub ref_updates: Vec<RefUpdate>,
     pub commits: Vec<PushedCommit>,
-    // The contract requires the flag, but the push storage has no column for it yet.
-    #[serde(rename = "truncated")]
-    _truncated: bool,
+    pub truncated: bool,
 }
 
 #[derive(Deserialize)]
