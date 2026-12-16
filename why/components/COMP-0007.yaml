@@ -113,6 +113,14 @@ files:
   - migrations/20261215000000_create_policy_waivers.sql
   - migrations/20261215000001_validate_policy_summary_outcomes.sql
   - migrations/20261216000000_normalize_repository_identities.sql
+  - migrations/20261217000000_create_push_records.sql
+  - migrations/20261217000001_add_commit_link_push.sql
+  - migrations/20261217000002_validate_commit_link_push.sql
+  - migrations/20261217000003_index_commit_links_by_commit.sql
+  - migrations/20261217000004_index_attestations_by_run.sql
+  - migrations/20261217000005_index_push_commits_by_commit.sql
+  - migrations/20261217000006_index_push_ref_updates_by_push.sql
+  - migrations/20261217000007_index_push_commits_by_push.sql
 depends_on:
   - COMP-0003
   - COMP-0004

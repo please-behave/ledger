@@ -1,0 +1,1 @@
+alter table commit_links validate constraint commit_links_push_id_fkey;

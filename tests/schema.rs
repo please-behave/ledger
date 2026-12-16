@@ -105,6 +105,9 @@ async fn migrate_creates_the_schema_and_is_idempotent() {
     assert!(exists(&pool, "repository_head_observations").await);
     assert!(exists(&pool, "collector_heartbeats").await);
     assert!(exists(&pool, "commit_links").await);
+    for table in ["pushes", "push_ref_updates", "push_commits"] {
+        assert!(exists(&pool, table).await, "{table} exists");
+    }
     assert!(exists(&pool, "repository_monitoring").await);
     for index in [
         "attestations_latest_idx",
@@ -113,6 +116,11 @@ async fn migrate_creates_the_schema_and_is_idempotent() {
         "attestation_results_rule_identity_version_idx",
         "deployment_events_current_idx",
         "commit_links_run_idx",
+        "commit_links_commit_idx",
+        "attestations_run_idx",
+        "push_commits_commit_idx",
+        "push_ref_updates_push_idx",
+        "push_commits_push_idx",
         "attestations_latest_context_idx",
         "attestations_repository_context_recent_idx",
     ] {
@@ -1319,6 +1327,99 @@ async fn run_storage_migrations_preserve_legacy_rows_and_keep_links_in_receipt_o
             .await
             .expect("read the links in receipt order");
     assert_eq!(commits, [FIRST_COMMIT, SECOND_COMMIT, FIRST_COMMIT]);
+}
+
+// @verifies REQ-0065: the push expansion keeps the old shape of commit links and stores push records.
+#[tokio::test]
+async fn push_storage_migrations_keep_the_old_commit_link_shape() {
+    const MIGRATIONS: Migrator = sqlx::migrate!();
+    const PRE_PUSH_SCHEMA: i64 = 20_261_216_000_000;
+    const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    let database = postgres().await;
+    let pool = ledger::database::connect(&database.url)
+        .await
+        .expect("connect");
+    MIGRATIONS
+        .run_to(PRE_PUSH_SCHEMA, &pool)
+        .await
+        .expect("apply the preceding schema");
+    let run_id = uuid::Uuid::now_v7();
+    sqlx::query(
+        "insert into commit_links (run_id, repository, sender, commit_sha)
+         values ($1, 'github.com/owner/name', 'ci', $2)",
+    )
+    .bind(run_id)
+    .bind(COMMIT)
+    .execute(&pool)
+    .await
+    .expect("store a link of the previous release");
+
+    ledger::database::migrate(&pool)
+        .await
+        .expect("expand the schema");
+    assert!(ledger::database::schema_ready(&pool).await);
+    sqlx::query(
+        "insert into commit_links (run_id, repository, sender, commit_sha)
+         values ($1, 'github.com/owner/name', 'ci', $2)",
+    )
+    .bind(run_id)
+    .bind(COMMIT)
+    .execute(&pool)
+    .await
+    .expect("insert a link through the old columns");
+
+    let push_ids: Vec<Option<i64>> =
+        sqlx::query_scalar("select push_id from commit_links where run_id = $1 order by id")
+            .bind(run_id)
+            .fetch_all(&pool)
+            .await
+            .expect("read the links through the old columns");
+    assert_eq!(push_ids, [None, None]);
+
+    let push_id: i64 = sqlx::query_scalar(
+        "insert into pushes (repository, sender) values ('github.com/owner/name', 'ci')
+         returning id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("store a push without a pre-push run");
+    sqlx::query(
+        "insert into push_ref_updates (push_id, position, ref_name, old_sha, new_sha)
+         values ($1, 0, 'refs/heads/main', null, $2)",
+    )
+    .bind(push_id)
+    .bind(COMMIT)
+    .execute(&pool)
+    .await
+    .expect("store a created ref");
+    sqlx::query(
+        "insert into push_commits (push_id, repository, position, commit_sha)
+         values ($1, 'github.com/owner/name', 0, $2)",
+    )
+    .bind(push_id)
+    .bind(COMMIT)
+    .execute(&pool)
+    .await
+    .expect("store an outgoing commit");
+    sqlx::query(
+        "insert into commit_links (run_id, repository, sender, commit_sha, push_id)
+         values ($1, 'github.com/owner/name', 'ci', $2, $3)",
+    )
+    .bind(run_id)
+    .bind(COMMIT)
+    .bind(push_id)
+    .execute(&pool)
+    .await
+    .expect("store a link that belongs to a push");
+    let bad = sqlx::query(
+        "insert into push_commits (push_id, repository, position, commit_sha)
+         values ($1, 'github.com/owner/name', 1, 'abc')",
+    )
+    .bind(push_id)
+    .execute(&pool)
+    .await;
+    assert!(bad.is_err(), "a short object ID is refused");
 }
 
 // @verifies REQ-0070: the expansion leaves existing data and reads intact and creates no settings.

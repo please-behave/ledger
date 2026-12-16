@@ -7,9 +7,21 @@ description: >-
   be stored separately, with one row per reported run ID and with the repository,
   sender label and full Git object ID. Storage must allow a link to arrive before
   its attestation and retain multiple links for the same run in receipt order,
-  with an index on the run ID.
+  with an index on the run ID. A commit link may also reference the push record
+  that delivered it; links without one stay valid.
+
+  Push records must be stored append-only in three tables: the push (repository,
+  sender label, an optional pre-push run ID and the receipt time), its reference
+  updates (position, reference name, an optional old and a new full Git object ID,
+  the old one absent for a created reference) and its outgoing commits (position,
+  repository and full Git object ID). The repository and object ID checks are
+  those of commit links. Storage must allow the lookup of the links of a commit,
+  of the attestations of a run and of the pushes of a commit, and of the reference
+  updates and commits of a push, each by an index.
 rationale: >-
   A commit can be associated with an earlier Git-hook run without changing the
-  recorded attestation.
+  recorded attestation. A push record states which commits a pre-push run sent
+  out, so a link can follow a commit that was rewritten and pushed again.
 decisions:
   - why:DEC-0031
+  - why:DEC-0047
