@@ -19,7 +19,7 @@ use support::http_post::post;
 use support::migrated::migrated_pool;
 use support::platform_sync::{access as access_with, inventory_entry, post_sync, sync_now, user};
 use support::postgres::postgres;
-use support::registered_rules::seed_v2_check;
+use support::registered_rules::{check_digest, seed_v2_check};
 use tokio::net::TcpListener;
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -154,7 +154,8 @@ async fn facts(address: SocketAddr, repository: &str) {
         "execution_points": ["check"]
     }]);
     report["attestation"]["results"][0]["rule"] = json!({
-        "source": rule()["source"], "path": rule()["path"], "id": "member"
+        "source": rule()["source"], "path": rule()["path"], "id": "member",
+        "version": "1.0", "digest": check_digest(&rule())
     });
     post_ok(address, "/v1/attestations", report, 201).await;
     post_ok(
@@ -187,7 +188,8 @@ async fn bind_private_set(address: SocketAddr) {
         "execution_points": ["check"]
     }]);
     report["attestation"]["results"][0]["rule"] = json!({
-        "source": rule()["source"], "path": rule()["path"], "id": "member"
+        "source": rule()["source"], "path": rule()["path"], "id": "member",
+        "version": "1.0", "digest": check_digest(&rule())
     });
     post_ok(address, "/v1/attestations", report, 201).await;
 }

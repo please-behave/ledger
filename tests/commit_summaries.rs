@@ -8,6 +8,7 @@ mod support {
     pub mod postgres;
 }
 
+use ledger::config::OverviewConfig;
 use ledger::{backfill, http};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -420,11 +421,15 @@ async fn the_backfill_derives_summaries_and_versions_once() {
     .await
     .expect("forget part of the summaries");
 
-    let first = backfill::run_pending(&pool).await.expect("backfill");
+    let first = backfill::run_pending(&pool, &OverviewConfig::default())
+        .await
+        .expect("backfill");
     let after_first = (summaries(&pool).await, runs(&pool).await, seen(&pool).await);
     // A rerun as on a database that `ledger backfill` filled before the ledger recorded backfills.
     forget_backfills(&pool).await;
-    let second = backfill::run_pending(&pool).await.expect("backfill again");
+    let second = backfill::run_pending(&pool, &OverviewConfig::default())
+        .await
+        .expect("backfill again");
 
     assert_eq!((first, second), (true, true));
     assert_eq!(after_first, ingested);

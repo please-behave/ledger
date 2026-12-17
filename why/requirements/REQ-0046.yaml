@@ -7,10 +7,12 @@ description: >-
   explicitly report no evidence if none qualifies. It must report the selected
   attestation's ID, overall status, receipt time, sender and authentication
   method when known. It must evaluate the Rule Set bindings at check with the
-  same completeness and non-passing member statuses as the repository
-  compliance read.
+  same completeness and non-passing member statuses and verification reasons
+  as the repository compliance read, verifying results against the
+  registrations current at the read, also for an older commit.
 rationale: >-
   Readers can assess reported evidence for a particular commit from a single
   run, even after other commits have been checked.
 decisions:
   - why:DEC-0021
+  - why:DEC-0051

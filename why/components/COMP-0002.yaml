@@ -4,7 +4,7 @@ purpose: >-
   Starts the ledger and exposes its HTTP API.
 scope:
   - >-
-    Parses the command line and starts the server, with the background backfill of the report aggregates, or the migration run.
+    Parses the command line and starts the server, with the background backfills of the report aggregates and the kept completeness, or the migration run.
   - >-
     Routes every request of the ledger API and maps each outcome to its status code.
   - >-

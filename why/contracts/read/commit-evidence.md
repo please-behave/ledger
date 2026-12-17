@@ -27,7 +27,10 @@ Repeated bindings of the same version count once, treating A.B as A.B.0.
 The list is ordered by source, path, ID and numeric major, minor and patch
 (an omitted patch is zero). Each set includes its registered display
 name, falling back to its local ID. Registration, completeness and
-`non_passing_members` follow the [repository compliance contract](rule-set-compliance.md).
+`non_passing_members`, including the `verification` reason of an unverified
+`PASS`, follow the [repository compliance contract](rule-set-compliance.md),
+evaluated on each read with the registrations current then, also for an
+older commit.
 An attestation with no bindings at `check` has an empty `rule_sets` list.
 
 The read changes no stored data. Consumers must escape stored text for display

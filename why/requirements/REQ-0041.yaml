@@ -4,7 +4,8 @@ area: rule-sets
 description: >-
   The ledger must return the completed Rule Sets grouped by repository, using
   the same completeness as the per-set read, including which members count
-  under why:DEC-0035. Each entry must include the bound
+  under why:DEC-0035 and that only verified PASS results satisfy them under
+  why:DEC-0051. Each entry must include the bound
   set identity, version and display name. The read orders versions numerically
   within each set identity. The read must omit repositories with
   no completed set.
@@ -13,3 +14,4 @@ rationale: >-
 decisions:
   - why:DEC-0019
   - why:DEC-0035
+  - why:DEC-0051

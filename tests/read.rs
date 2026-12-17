@@ -24,7 +24,7 @@ use support::open_repositories::open_repositories;
 use support::platform_sync::{access, inventory_entry, post_sync, sync_now, user};
 use support::postgres::postgres;
 use support::rebuilt_current_state::rebuild_current_state;
-use support::registered_rules::seed_v2_check;
+use support::registered_rules::{check_digest, seed_v2_check};
 use tokio::net::TcpListener;
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -216,7 +216,8 @@ fn compliance_evidence(
     assert_eq!(results.len(), rules.len());
     for (result, rule) in results.iter_mut().zip(rules) {
         result["rule"] = json!({
-            "source": rule["source"], "path": rule["path"], "id": rule["id"]
+            "source": rule["source"], "path": rule["path"], "id": rule["id"],
+            "version": rule["version"], "digest": check_digest(rule)
         });
     }
     report
@@ -3624,10 +3625,7 @@ async fn rule_set_completeness_counts_only_members_that_apply_at_check() {
     )
     .await;
 
-    let applied: Vec<Value> = rules
-        .iter()
-        .map(|rule| json!({"source": rule["source"], "path": rule["path"], "id": format!("applies-{}", rule["id"].as_str().unwrap())}))
-        .collect();
+    let applied = checks;
     let report = |repository: &str, set: &str, rules: &[Value], statuses: &[&str]| {
         compliance_evidence(
             repository,

@@ -448,7 +448,7 @@ async fn starting_the_ledger_backfills_in_the_background() {
     .await;
     held.commit().await.expect("release the backfills");
     wait_until(
-        "the ledger records both backfills as complete",
+        "the ledger records every backfill as complete",
         async || {
             sqlx::query_scalar::<_, i64>(
                 "select count(*) from backfills where completed_at is not null",
@@ -456,7 +456,7 @@ async fn starting_the_ledger_backfills_in_the_background() {
             .fetch_one(&pool)
             .await
             .expect("count the completed backfills")
-                == 2
+                == 3
         },
     )
     .await;

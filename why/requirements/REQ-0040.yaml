@@ -8,10 +8,14 @@ description: >-
   numerically within each repository. An optional version query parameter
   filters the bindings with the same equivalence.
   Each entry must state whether the bound version is registered and whether it
-  is complete under why:DEC-0019 as amended by why:DEC-0035. For a registered
-  version, the entry must identify every member that counts at `check` with a
-  non-PASS result or no matching result and report its status, using NOT_RUN
-  for a missing result. A member counts only if its registered execution
+  is complete under why:DEC-0019 as amended by why:DEC-0035 and why:DEC-0051.
+  A member that counts is satisfied only by a matching PASS result that is
+  verified against the current registrations as the attestation read verifies
+  it. For a registered version, the entry must identify every member that
+  counts at `check` with a non-PASS result, an unverified PASS result or no
+  matching result and report its status, using NOT_RUN for a missing result,
+  and for an unverified PASS the verification reason, `unregistered` or
+  `mismatch`, which no other status carries. A member counts only if its registered execution
   points contain `check`; a member with file-change triggers and no result
   counts as satisfied; an explicit NOT_RUN, WARN, FAIL or ERROR stays
   non-passing. A version registered without these member fields keeps every
@@ -23,3 +27,4 @@ decisions:
   - why:DEC-0019
   - why:DEC-0035
   - why:DEC-0039
+  - why:DEC-0051

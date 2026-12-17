@@ -6,6 +6,7 @@ mod support {
     pub mod migrated;
     pub mod platform_sync;
     pub mod postgres;
+    pub mod registered_rules;
 }
 
 use chrono::{DateTime, Duration, NaiveDate, TimeDelta, Utc};
@@ -21,6 +22,7 @@ use support::platform_sync::{
     access, inventory_entry, post_sync, post_sync_body, sync_body, sync_now, user,
 };
 use support::postgres::postgres;
+use support::registered_rules::{check_digest, seed_v2_check};
 use tokio::net::TcpListener;
 
 const POLICY: &str = "github.com/governance/policies";
@@ -651,4 +653,85 @@ async fn a_long_repository_name_is_kept_in_the_requirements_and_summaries() {
     .await
     .expect("read the kept rows");
     assert!(kept.0 > 0 && kept.1 > 0, "{kept:?}");
+}
+
+// @verifies REQ-0107, REQ-0108: a rule registration that verifies the PASS result a required Rule
+// Set rests on completes the set and updates the policy summary and the outcome history.
+#[tokio::test]
+async fn a_rule_registration_that_verifies_a_result_updates_the_policy_summary() {
+    let (mut world, _database) = World::start().await;
+    world.sync("acme", &[repository("app", "silver")]).await;
+    world
+        .register(
+            "1.0",
+            classes(),
+            json!([assignment("base", &["everyone"], &[(day(-30), "1.0")])]),
+        )
+        .await;
+    world.binding("/v1/policy-bindings").await;
+    let registered = json!({"source": "github.com/standards/rules", "path": ".please/checks",
+                            "id": "lint", "version": "1.0", "kind": "check"});
+    let digest = seed_v2_check(&world.pool, &registered, COMMIT).await;
+    let (status, body) = world
+        .submit(
+            "/v1/rule-set-registrations",
+            json!({"sender": "ci", "commit": COMMIT, "sets": [{
+                "source": SETS, "path": "sets", "id": "base", "version": "1.0", "definition": {},
+                "members": [{"source": registered["source"], "path": registered["path"],
+                             "id": "lint", "version": "1.0", "digest": digest, "enabled": true}]
+            }]}),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let mut reported = registered.clone();
+    reported["version"] = json!("1.1");
+    let mut evidence = attestation_envelope("github.com/acme/app", &["check"], COMMIT, &["PASS"]);
+    evidence["attestation"]["rule_sets"] = json!([{"source": SETS, "path": "sets", "id": "base",
+                                                   "version": "1.0", "execution_points": ["check"]}]);
+    evidence["attestation"]["results"][0]["rule"] = json!({
+        "source": reported["source"], "path": reported["path"], "id": "lint",
+        "version": "1.1", "digest": check_digest(&reported)
+    });
+    let (status, body) = world.submit("/v1/attestations", evidence).await;
+    assert_eq!(status, 201, "{body}");
+    let summaries = world
+        .assert_summaries_equal_fresh("an unverified PASS", &[0])
+        .await;
+    assert_eq!(summaries[0][0].1, "failing");
+    assert_eq!(
+        world.detail("acme%2Fapp").await[0]["non_passing_members"],
+        json!([{"source": reported["source"], "path": reported["path"], "id": "lint",
+                "version": "1.0", "status": "PASS", "verification": "unregistered"}])
+    );
+
+    let mut rule = reported.clone();
+    rule["definition"] = json!({});
+    rule["files"] = json!({});
+    let (status, body) = world
+        .submit(
+            "/v1/rule-registrations",
+            json!({"sender": "ci", "commit": COMMIT, "rules": [rule]}),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let receipt: Value = serde_json::from_str(&body).expect("a receipt");
+    assert_eq!(receipt["outcomes"][0]["digest"], check_digest(&reported));
+
+    let summaries = world
+        .assert_summaries_equal_fresh("a verifying registration", &[0])
+        .await;
+    assert_eq!(summaries[0][0].1, "met");
+    assert_eq!(
+        world.detail("acme%2Fapp").await[0]["non_passing_members"],
+        json!([])
+    );
+    let history: Vec<String> = sqlx::query_scalar(
+        "select outcome from repository_state_intervals
+         where repository = 'github.com/acme/app' and dimension = 'rule_set' and not forecast
+         order by valid_from, id",
+    )
+    .fetch_all(&world.pool)
+    .await
+    .expect("read the outcome history");
+    assert_eq!(history[history.len() - 2..], ["failing", "met"]);
 }

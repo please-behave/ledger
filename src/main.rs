@@ -60,7 +60,7 @@ async fn serve() -> Result<()> {
         .await
         .with_context(|| format!("cannot listen on {address}"))?;
     tracing::info!(%address, "the ledger is listening");
-    tokio::spawn(backfill::run_in_background(pool.clone()));
+    tokio::spawn(backfill::run_in_background(pool.clone(), overview.clone()));
     http::run_with_policy_limits(listener, pool, overview, viewer, policy)
         .await
         .context("the server failed")

@@ -10,7 +10,8 @@ mod support {
     pub mod registered_rules;
 }
 
-use ledger::http;
+use ledger::config::OverviewConfig;
+use ledger::{backfill, http};
 use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, PgPool};
 use std::net::SocketAddr;
@@ -20,7 +21,7 @@ use support::http_post::post;
 use support::migrated::migrated_pool;
 use support::open_repositories::open_repositories;
 use support::postgres::postgres;
-use support::registered_rules::seed_v2_check;
+use support::registered_rules::{check_digest, seed_v2_check};
 use tokio::net::TcpListener;
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -101,11 +102,76 @@ async fn attest(address: SocketAddr, repository: &str, statuses: &[&str]) -> Str
         .enumerate()
     {
         let rule = rule(index);
-        result["rule"] = json!({"source": rule["source"], "path": rule["path"], "id": rule["id"]});
+        result["rule"] = json!({"source": rule["source"], "path": rule["path"], "id": rule["id"],
+                                "version": "1.0", "digest": check_digest(&rule)});
     }
     let (status, body) = post_json(address, "/v1/attestations", report).await;
     assert_eq!(status, 201, "{body}");
     body["id"].as_str().expect("the id").to_string()
+}
+
+async fn read_path(address: SocketAddr, path: String) -> Value {
+    let (status, body) = tokio::task::spawn_blocking(move || get(address, &path))
+        .await
+        .expect("the request finishes");
+    assert_eq!(status, 200, "{body}");
+    serde_json::from_str(&body).expect("a JSON body")
+}
+
+/// The rule of member `index` as a result reports it, verified unless changed afterwards.
+fn reported(index: usize) -> Value {
+    let rule = rule(index);
+    json!({"source": rule["source"], "path": rule["path"], "id": rule["id"],
+           "version": "1.0", "digest": check_digest(&rule)})
+}
+
+/// A check attestation of the commit with a PASS result for each reported rule.
+async fn attest_reported(
+    address: SocketAddr,
+    repository: &str,
+    commit: &str,
+    reported: &[Value],
+) -> String {
+    let mut report = envelope(
+        repository,
+        &["check"],
+        commit,
+        &vec!["PASS"; reported.len()],
+    );
+    report["attestation"]["rule_sets"] = json!([{
+        "source": SET_SOURCE, "path": ".", "id": "baseline", "version": "1.0",
+        "execution_points": ["check"]
+    }]);
+    for (result, rule) in report["attestation"]["results"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .zip(reported)
+    {
+        result["rule"] = rule.clone();
+    }
+    let (status, body) = post_json(address, "/v1/attestations", report).await;
+    assert_eq!(status, 201, "{body}");
+    body["id"].as_str().expect("the id").to_string()
+}
+
+async fn register_rule(address: SocketAddr, rule: &Value) {
+    let rule = json!({"source": rule["source"], "path": rule["path"], "id": rule["id"],
+                      "version": rule["version"], "kind": "check", "definition": {}, "files": {}});
+    let (status, receipt) = post_json(
+        address,
+        "/v1/rule-registrations",
+        json!({"sender": "ci", "commit": COMMIT, "rules": [rule]}),
+    )
+    .await;
+    assert_eq!(status, 200, "{receipt}");
+    assert_eq!(receipt["outcomes"][0]["outcome"], "created", "{receipt}");
+}
+
+fn unverified(index: usize, reason: &str) -> Value {
+    let rule = rule(index);
+    json!({"source": rule["source"], "path": rule["path"], "id": rule["id"],
+           "version": "1.0", "status": "PASS", "verification": reason})
 }
 
 async fn received_from(pool: &PgPool, time: &str) {
@@ -233,4 +299,176 @@ async fn a_long_repository_name_is_kept_in_the_completeness() {
     assert_eq!(kept.len(), 1);
     assert_eq!(kept[0]["repository"], repository.as_str());
     assert_eq!(kept[0]["complete"], true);
+}
+
+// @verifies REQ-0040, REQ-0041, REQ-0107: only a verified PASS satisfies a member; an unregistered
+// and a mismatching PASS leave the set incomplete and are reported with their reason, while the
+// attestation read keeps the verification of each result.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unverified_pass_leaves_the_set_incomplete_with_its_reason() {
+    let postgres = postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_service(pool.clone()).await;
+    let members = seed_rules(&pool, 2).await;
+    register_set(address, &members, "Baseline").await;
+    let mut unregistered = reported(0);
+    unregistered["version"] = json!("1.1");
+    unregistered["digest"] = json!(check_digest(&json!({
+        "source": unregistered["source"], "path": unregistered["path"],
+        "id": unregistered["id"], "version": "1.1"
+    })));
+    let mut mismatch = reported(1);
+    mismatch["digest"] = json!(format!("{}0", &check_digest(&rule(1))[..70]));
+    assert_ne!(mismatch["digest"], reported(1)["digest"]);
+
+    attest_reported(
+        address,
+        "github.com/o/verified",
+        COMMIT,
+        &[reported(0), reported(1)],
+    )
+    .await;
+    let id = attest_reported(
+        address,
+        "github.com/o/unverified",
+        COMMIT,
+        &[unregistered, mismatch],
+    )
+    .await;
+
+    assert_eq!(
+        read_json(address, COMPLIANCE).await,
+        json!([
+            entry(
+                "github.com/o/unverified",
+                true,
+                false,
+                &json!([unverified(0, "unregistered"), unverified(1, "mismatch")])
+            ),
+            entry("github.com/o/verified", true, true, &json!([]))
+        ])
+    );
+    let detail = read_path(address, format!("/v1/attestations/{id}")).await;
+    let verifications: Vec<&Value> = detail["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|result| &result["verification"])
+        .collect();
+    assert_eq!(
+        verifications,
+        [
+            &json!({"status": "unverified", "reason": "unregistered"}),
+            &json!({"status": "unverified", "reason": "mismatch"})
+        ]
+    );
+}
+
+// @verifies REQ-0107: a registration of the rule version that a kept PASS reports verifies it and
+// completes the set, and a registration of an unrelated rule changes no row.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rule_registration_that_verifies_a_pass_completes_the_set() {
+    let postgres = postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_service(pool.clone()).await;
+    let members = seed_rules(&pool, 1).await;
+    register_set(address, &members, "Baseline").await;
+    let mut later = rule(0);
+    later["version"] = json!("1.1");
+    let mut result = reported(0);
+    result["version"] = json!("1.1");
+    result["digest"] = json!(check_digest(&later));
+    attest_reported(address, "github.com/o/name", COMMIT, &[result]).await;
+    let before = kept_rows(&pool).await;
+    assert_eq!(before[0]["complete"], false);
+
+    let mut unrelated = rule(7);
+    unrelated["version"] = json!("1.1");
+    register_rule(address, &unrelated).await;
+    assert_eq!(kept_rows(&pool).await, before);
+
+    register_rule(address, &later).await;
+    assert_eq!(
+        read_json(address, COMPLIANCE).await,
+        json!([entry("github.com/o/name", true, true, &json!([]))])
+    );
+}
+
+// @verifies REQ-0046: the commit evidence of an older commit counts only verified PASS results,
+// with the registrations current at the read.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_evidence_of_an_older_commit_counts_only_verified_passes() {
+    let postgres = postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_service(pool.clone()).await;
+    let members = seed_rules(&pool, 1).await;
+    register_set(address, &members, "Baseline").await;
+    let older = "1111111111111111111111111111111111111111";
+    let mut later = rule(0);
+    later["version"] = json!("1.1");
+    let mut result = reported(0);
+    result["version"] = json!("1.1");
+    result["digest"] = json!(check_digest(&later));
+    received_from(&pool, OLDER).await;
+    attest_reported(address, "github.com/o/name", older, &[result]).await;
+    received_from(&pool, NEWER).await;
+    attest_reported(address, "github.com/o/name", COMMIT, &[reported(0)]).await;
+    let evidence = || {
+        read_path(
+            address,
+            format!(
+                "/v1/repositories/commit-evidence?repository=github.com%2Fo%2Fname&commit={older}"
+            ),
+        )
+    };
+
+    let sets = evidence().await["evidence"]["rule_sets"].clone();
+    assert_eq!(sets[0]["complete"], false);
+    assert_eq!(
+        sets[0]["non_passing_members"],
+        json!([unverified(0, "unregistered")])
+    );
+
+    register_rule(address, &later).await;
+    let sets = evidence().await["evidence"]["rule_sets"].clone();
+    assert_eq!(sets[0]["complete"], true);
+    assert_eq!(sets[0]["non_passing_members"], json!([]));
+}
+
+// @verifies REQ-0126: the backfill recomputes the completeness kept before only verified PASS
+// results counted, and runs once.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_backfill_recomputes_completeness_kept_before_verification_counted() {
+    let postgres = postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_service(pool.clone()).await;
+    let members = seed_rules(&pool, 1).await;
+    register_set(address, &members, "Baseline").await;
+    let mut result = reported(0);
+    result["version"] = json!("1.1");
+    attest_reported(address, "github.com/o/name", COMMIT, &[result]).await;
+    let recomputed = kept_rows(&pool).await;
+    sqlx::query(
+        "update repository_current_rule_set_completeness
+         set complete = true, non_passing_members = '[]'",
+    )
+    .execute(&pool)
+    .await
+    .expect("keep the rows as before");
+    assert_eq!(
+        read_json(address, COMPLETED)
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let complete = backfill::run_pending(&pool, &OverviewConfig::default())
+        .await
+        .expect("backfill");
+
+    assert!(complete);
+    assert_eq!(kept_rows(&pool).await, recomputed);
+    assert_eq!(read_json(address, COMPLETED).await, json!([]));
 }

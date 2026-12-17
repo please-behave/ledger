@@ -5,6 +5,7 @@ mod support {
     pub mod postgres;
 }
 
+use ledger::config::OverviewConfig;
 use ledger::{backfill, http};
 use serde_json::json;
 use sqlx::PgPool;
@@ -105,9 +106,13 @@ async fn recorded(pool: &PgPool) -> Recorded {
 }
 
 fn complete_after(repository: &str) -> Recorded {
-    ["commit-summaries", "rule-result-aggregates"]
-        .map(|name| (name.to_owned(), repository.to_owned(), true))
-        .to_vec()
+    [
+        "commit-summaries",
+        "rule-result-aggregates",
+        "verified-rule-set-completeness",
+    ]
+    .map(|name| (name.to_owned(), repository.to_owned(), true))
+    .to_vec()
 }
 
 // @verifies REQ-0126: a backfill fills the aggregates from the stored facts and records its
@@ -119,7 +124,9 @@ async fn a_backfill_fills_the_aggregates_and_records_its_completion() {
     let ingested = stored_before_the_aggregates(&pool).await;
     assert_eq!(recorded(&pool).await, []);
 
-    let complete = backfill::run_pending(&pool).await.expect("backfill");
+    let complete = backfill::run_pending(&pool, &OverviewConfig::default())
+        .await
+        .expect("backfill");
 
     assert!(complete);
     assert_eq!(aggregates(&pool).await, ingested);
@@ -132,10 +139,14 @@ async fn a_completed_backfill_does_not_run_again() {
     let postgres = postgres().await;
     let pool = migrated_pool(&postgres).await;
     stored_before_the_aggregates(&pool).await;
-    backfill::run_pending(&pool).await.expect("backfill");
+    backfill::run_pending(&pool, &OverviewConfig::default())
+        .await
+        .expect("backfill");
     forget(&pool, "").await;
 
-    let complete = backfill::run_pending(&pool).await.expect("backfill again");
+    let complete = backfill::run_pending(&pool, &OverviewConfig::default())
+        .await
+        .expect("backfill again");
 
     assert!(complete);
     assert_eq!(aggregates(&pool).await, (vec![], vec![]));
@@ -158,7 +169,7 @@ async fn concurrent_runners_count_each_result_once() {
         .expect("hold back the writes to the aggregates");
     let runner = || {
         let pool = pool.clone();
-        tokio::spawn(async move { backfill::run_pending(&pool).await })
+        tokio::spawn(async move { backfill::run_pending(&pool, &OverviewConfig::default()).await })
     };
     let (first, second) = (runner(), runner());
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
@@ -166,7 +177,9 @@ async fn concurrent_runners_count_each_result_once() {
     let (first, second) = tokio::join!(first, second);
     first.expect("the first runner ends").expect("backfill");
     second.expect("the second runner ends").expect("backfill");
-    let complete = backfill::run_pending(&pool).await.expect("backfill again");
+    let complete = backfill::run_pending(&pool, &OverviewConfig::default())
+        .await
+        .expect("backfill again");
 
     assert!(complete);
     assert_eq!(aggregates(&pool).await, ingested);
@@ -179,7 +192,9 @@ async fn a_restart_resumes_after_the_last_recorded_batch() {
     let postgres = postgres().await;
     let pool = migrated_pool(&postgres).await;
     let ingested = stored_before_the_aggregates(&pool).await;
-    backfill::run_pending(&pool).await.expect("backfill");
+    backfill::run_pending(&pool, &OverviewConfig::default())
+        .await
+        .expect("backfill");
     // As if the ledger stopped after the batch of the first repository.
     forget(&pool, SECOND).await;
     sqlx::query("update backfills set resume_after = $1, completed_at = null")
@@ -188,7 +203,9 @@ async fn a_restart_resumes_after_the_last_recorded_batch() {
         .await
         .expect("record an interrupted backfill");
 
-    let complete = backfill::run_pending(&pool).await.expect("resume");
+    let complete = backfill::run_pending(&pool, &OverviewConfig::default())
+        .await
+        .expect("resume");
 
     assert!(complete);
     assert_eq!(aggregates(&pool).await, ingested);
@@ -202,7 +219,7 @@ async fn a_backfill_by_hand_before_counts_nothing_twice() {
     let postgres = postgres().await;
     let pool = migrated_pool(&postgres).await;
     stored_before_the_aggregates(&pool).await;
-    backfill::run_pending(&pool)
+    backfill::run_pending(&pool, &OverviewConfig::default())
         .await
         .expect("backfill by hand");
     sqlx::raw_sql("truncate backfills")
@@ -212,7 +229,9 @@ async fn a_backfill_by_hand_before_counts_nothing_twice() {
     ingest(start_service(pool.clone()).await, FIRST).await;
     let kept = aggregates(&pool).await;
 
-    let complete = backfill::run_pending(&pool).await.expect("backfill");
+    let complete = backfill::run_pending(&pool, &OverviewConfig::default())
+        .await
+        .expect("backfill");
 
     assert!(complete);
     assert_eq!(aggregates(&pool).await, kept);

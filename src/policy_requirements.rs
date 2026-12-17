@@ -18,6 +18,7 @@ use sqlx::{FromRow, PgConnection, postgres::PgArguments, query::Query};
 /// The repositories whose kept requirements a change recomputes.
 pub enum Selection<'a> {
     Repository(&'a str),
+    Repositories(&'a [String]),
     Owner {
         platform: &'a str,
         host: &'a str,
@@ -43,6 +44,7 @@ impl Selection<'_> {
     ) -> Query<'q, sqlx::Postgres, PgArguments> {
         match self {
             Self::Repository(repository) => query.bind(repository),
+            Self::Repositories(repositories) => query.bind(repositories),
             Self::Owner {
                 platform,
                 host,
@@ -301,6 +303,7 @@ const RECORD_STATUS: &str = "
     order by repository, position";
 
 const REPOSITORY: Statements = statements!("repository = $1");
+const REPOSITORIES: Statements = statements!("repository = any($1)");
 const OWNER: Statements = statements!("(platform, host, owner) = ($1, $2, $3)");
 const NAMED: Statements = statements!("(platform, host, owner) = ($1, $2, $3) and name = any($4)");
 const BOUND_TO: Statements = statements!(
@@ -320,6 +323,7 @@ pub async fn keep(
 ) -> Result<(), sqlx::Error> {
     let statements = match selection {
         Selection::Repository(_) => &REPOSITORY,
+        Selection::Repositories(_) => &REPOSITORIES,
         Selection::Owner { .. } => &OWNER,
         Selection::Named { .. } => &NAMED,
         Selection::BoundTo { .. } => &BOUND_TO,

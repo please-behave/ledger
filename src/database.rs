@@ -535,6 +535,42 @@ macro_rules! alternate_version {
     };
 }
 
+// Joins the registration of the result `r` as `registration`, for its verification.
+macro_rules! join_result_registration {
+    () => {
+        concat!(
+            "left join rule_registrations registration
+               on registration.source = r.rule_source and registration.path = r.rule_path
+              and registration.id = r.rule_local_id
+              and registration.version in (r.rule_version, ",
+            alternate_version!("r.rule_version"),
+            ")"
+        )
+    };
+}
+
+// Why the result `r` is unverified against `registration`, or null when it is verified. A
+// registration in another digest scheme leaves the result unregistered.
+macro_rules! unverified_reason {
+    () => {
+        "case when split_part(r.rule_digest, ':', 1) = split_part(registration.digest, ':', 1)
+              then case when r.rule_digest <> registration.digest then 'mismatch' end
+              else 'unregistered' end"
+    };
+}
+
+// The lock of a registration, as `lock_registration` takes it, of each rule version that the
+// results of attestation $1 report, in order.
+const REPORTED_RULE_LOCKS: &str = concat!(
+    "select pg_advisory_xact_lock(hashtextextended(key, 0))
+     from (select distinct jsonb_build_array('rule'::text, rule_source, rule_path, rule_local_id, ",
+    version_key!("rule_version"),
+    ")::text as key
+           from attestation_results
+           where attestation_id = $1 and rule_version is not null
+           order by key) as reported"
+);
+
 // The primary key preserves the original spelling, so equivalent spellings share a transaction lock.
 async fn lock_registration(
     pool: &PgPool,
@@ -567,6 +603,7 @@ pub(crate) async fn register_rule(
     commit: &str,
     rule: &Rule,
     digest: String,
+    config: &OverviewConfig,
 ) -> Result<Outcome, sqlx::Error> {
     let mut transaction = lock_registration(
         pool,
@@ -610,6 +647,7 @@ pub(crate) async fn register_rule(
     .execute(&mut *transaction)
     .await?;
     if inserted.rows_affected() == 1 {
+        recompute_for_registered_rule(&mut transaction, rule, config).await?;
         transaction.commit().await?;
         return Ok(Outcome {
             outcome: OutcomeKind::Created,
@@ -1365,23 +1403,27 @@ macro_rules! rule_set_compliance_query {
                    on (s.source, s.path, s.id) = (b.source, b.path, b.id)
                   and s.version in (b.version, ", alternate_version!("b.version"), ")
                  cross join lateral (
-                     select json_agg(json_build_object(
+                     select json_agg(jsonb_build_object(
                          'source', member->>'source', 'path', member->>'path',
                          'id', member->>'id', 'version', member->>'version',
                          'status', coalesce(result.status, 'NOT_RUN')
-                     ) order by m.position, result.status) as members
+                     ) || case when result.verification is null then '{}'::jsonb
+                               else jsonb_build_object('verification', result.verification) end
+                     order by m.position, result.status, result.verification) as members
                      from json_array_elements(s.members) with ordinality as m(member, position)
                      left join json_array_elements(s.member_facts) with ordinality as f(facts, position)
                        on f.position = m.position
                      left join lateral (
-                         select distinct r.status
-                         from attestation_results r
+                         select distinct r.status,
+                                case when r.status = 'PASS' then ", unverified_reason!(), " end
+                                    as verification
+                         from attestation_results r ", join_result_registration!(), "
                          where r.attestation_id = b.attestation_id
                            and r.rule_source = member->>'source'
                            and r.rule_path = member->>'path'
                            and r.rule_local_id = member->>'id'
                      ) result on true
-                     where result.status is distinct from 'PASS'
+                     where (result.status is distinct from 'PASS' or result.verification is not null)
                        and (f.facts->'execution_points' is null
                             or (f.facts->'execution_points')::jsonb ? 'check')
                        and not (result.status is null and coalesce((f.facts->>'file_change_triggers')::boolean, false))
@@ -1460,13 +1502,13 @@ const BOUND_SET_LOCK_KEYS: &str = concat!(
     ")::text as key
      from attestations a
      cross join lateral jsonb_array_elements(a.rule_sets) as binding
-     where a.id = $1 and binding->'execution_points' ? 'check'
+     where a.id = any($1) and binding->'execution_points' ? 'check'
      order by key"
 );
 
 const STORE_COMPLETENESS: &str = rule_set_compliance_query!(
     "",
-    "select repository, id, rule_sets from attestations where id = $1",
+    "select repository, id, rule_sets from attestations where id = any($1)",
     "",
     "insert into repository_current_rule_set_completeness
          (repository, rule_set_source, rule_set_path, rule_set_id, version, attestation_id,
@@ -1515,10 +1557,14 @@ pub(crate) async fn record_rule_set_completeness(
     .bind(attestation_id)
     .fetch_optional(&mut *connection)
     .await?;
-    match repository {
-        Some(repository) => refresh_rule_set_completeness(connection, &repository).await,
-        None => Ok(()),
-    }
+    let Some(repository) = repository else {
+        return Ok(());
+    };
+    sqlx::query(REPORTED_RULE_LOCKS)
+        .bind(attestation_id)
+        .execute(&mut *connection)
+        .await?;
+    refresh_rule_set_completeness(connection, &repository).await
 }
 
 // Replaces the rows of a repository with those of its newest check attestation unless they are
@@ -1558,8 +1604,17 @@ pub async fn refresh_rule_set_completeness(
     if kept {
         return Ok(());
     }
+    store_rule_set_completeness(connection, &[repository.to_owned()], &[newest]).await
+}
+
+// Locks the bound sets of the attestations, then replaces the rows of the repositories with theirs.
+async fn store_rule_set_completeness(
+    connection: &mut PgConnection,
+    repositories: &[String],
+    attestations: &[Uuid],
+) -> Result<(), sqlx::Error> {
     let keys: Vec<String> = sqlx::query_scalar(BOUND_SET_LOCK_KEYS)
-        .bind(newest)
+        .bind(attestations)
         .fetch_all(&mut *connection)
         .await?;
     for key in keys {
@@ -1568,15 +1623,89 @@ pub async fn refresh_rule_set_completeness(
             .execute(&mut *connection)
             .await?;
     }
-    sqlx::query("delete from repository_current_rule_set_completeness where repository = $1")
-        .bind(repository)
+    sqlx::query("delete from repository_current_rule_set_completeness where repository = any($1)")
+        .bind(repositories)
         .execute(&mut *connection)
         .await?;
     sqlx::query(STORE_COMPLETENESS)
-        .bind(newest)
+        .bind(attestations)
         .execute(connection)
         .await?;
     Ok(())
+}
+
+/// Recomputes the rows of the repositories from their newest check attestations, also where the
+/// rows are of that attestation, since a registration can change how its results verify. It takes
+/// the locks of an ingest of the repositories, every lock of one kind before the next, in order.
+pub async fn recompute_rule_set_completeness(
+    connection: &mut PgConnection,
+    repositories: &[String],
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "select pg_advisory_xact_lock(hashtextextended('completeness/' || repository, 0))
+         from (select distinct repository from unnest($1::text[]) as r(repository)
+               order by repository) as locked",
+    )
+    .bind(repositories)
+    .execute(&mut *connection)
+    .await?;
+    let newest: Vec<Uuid> = sqlx::query_scalar(
+        "select distinct on (repository) attestation_id from repository_current_attestations
+         where repository = any($1) and execution_points @> array['check']
+         order by repository, received_at desc, attestation_id desc",
+    )
+    .bind(repositories)
+    .fetch_all(&mut *connection)
+    .await?;
+    store_rule_set_completeness(connection, repositories, &newest).await
+}
+
+// The repositories whose kept rows rest on a result of the rule version $1 to $4, where the set is
+// unregistered, so that a registration of it that commits first is seen, or has the rule as member.
+const REPOSITORIES_REPORTING_RULE: &str = concat!(
+    "select distinct c.repository from repository_current_rule_set_completeness c
+     where exists (
+         select from attestation_results r
+         where r.attestation_id = c.attestation_id
+           and (r.rule_source, r.rule_path, r.rule_local_id) = ($1, $2, $3)
+           and r.rule_version in ($4, ",
+    alternate_version!("$4::text"),
+    "))
+       and (not c.registered or exists (
+         select from rule_set_registrations s
+         cross join json_array_elements(s.members) as member
+         where (s.source, s.path, s.id) = (c.rule_set_source, c.rule_set_path, c.rule_set_id)
+           and s.version in (c.version, ",
+    alternate_version!("c.version"),
+    ")
+           and (member->>'source', member->>'path', member->>'id') = ($1, $2, $3)))
+     order by c.repository"
+);
+
+// Runs in the transaction that registers the rule version, which holds its lock: an ingest that
+// reports the version takes that lock first, so whichever of the two commits second sees the other.
+async fn recompute_for_registered_rule(
+    connection: &mut PgConnection,
+    rule: &Rule,
+    config: &OverviewConfig,
+) -> Result<(), sqlx::Error> {
+    let repositories: Vec<String> = sqlx::query_scalar(REPOSITORIES_REPORTING_RULE)
+        .bind(&rule.source)
+        .bind(&rule.path)
+        .bind(&rule.id)
+        .bind(&rule.version)
+        .fetch_all(&mut *connection)
+        .await?;
+    if repositories.is_empty() {
+        return Ok(());
+    }
+    recompute_rule_set_completeness(connection, &repositories).await?;
+    policy_requirements::keep(
+        connection,
+        &policy_requirements::Selection::Repositories(&repositories),
+        config,
+    )
+    .await
 }
 
 // Runs in the transaction that registers the version, which holds the lock of the set version.
@@ -2327,14 +2456,9 @@ async fn attestation_results(
 ) -> Result<HashMap<Uuid, Vec<ResultRow>>, sqlx::Error> {
     let rows = sqlx::query_as(concat!(
         "select r.attestation_id, r.rule_id, r.kind, r.status, registration.name, registration.description, \
-                case when split_part(r.rule_digest, ':', 1) = split_part(registration.digest, ':', 1) \
-                     then r.rule_digest = registration.digest end, \
+", unverified_reason!(), ", \
                 r.rule_source, r.rule_path, r.rule_local_id, r.rule_version \
-         from attestation_results r \
-         left join rule_registrations registration \
-           on registration.source = r.rule_source and registration.path = r.rule_path \
-          and registration.id = r.rule_local_id and registration.version in (r.rule_version, ",
-        alternate_version!("r.rule_version"), ") \
+         from attestation_results r ", join_result_registration!(), " \
          where r.attestation_id = any($1) order by r.attestation_id, r.position",
     ))
     .bind(ids)
@@ -2348,7 +2472,7 @@ async fn attestation_results(
         status,
         name,
         description,
-        digest_matches,
+        unverified_reason,
         source,
         path,
         local_id,
@@ -2370,10 +2494,12 @@ async fn attestation_results(
                 }),
                 _ => None,
             },
-            verification: match digest_matches {
-                Some(true) => Verification::Verified,
-                Some(false) => Verification::Unverified(UnverifiedReason::Mismatch),
-                None => Verification::Unverified(UnverifiedReason::Unregistered),
+            verification: match unverified_reason {
+                None::<String> => Verification::Verified,
+                Some(reason) if reason == "mismatch" => {
+                    Verification::Unverified(UnverifiedReason::Mismatch)
+                }
+                Some(_) => Verification::Unverified(UnverifiedReason::Unregistered),
             },
         });
     }

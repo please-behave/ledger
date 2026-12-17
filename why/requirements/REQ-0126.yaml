@@ -1,5 +1,5 @@
 id: REQ-0126
-name: Backfill the Report Aggregates
+name: Backfill Kept Data After Start
 area: operations
 description: >-
   After start, once the schema it requires is present, the ledger must run
@@ -21,7 +21,12 @@ description: >-
   also when a batch runs again after a backfill by hand of an earlier
   release. Results that an instance of a release that does not maintain the
   aggregates stores after ingest began counting their key stay uncounted in
-  the rule result aggregates. A backfill changes no schema, and an aggregate
+  the rule result aggregates. A backfill also recomputes the kept Rule Set
+  completeness of every repository once, under the rules of ingest and with
+  the policy requirements, summaries and outcome history derived from it, so
+  that rows kept before only verified PASS results counted under
+  why:DEC-0051 follow it; outcome history already recorded is not
+  rewritten. A backfill changes no schema, and an aggregate
   added later registers its backfill the same way.
 rationale: >-
   The aggregates then cover the history stored before the release that
@@ -32,3 +37,4 @@ rationale: >-
 decisions:
   - DEC-0003
   - why:DEC-0048
+  - why:DEC-0051

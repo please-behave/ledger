@@ -23,11 +23,19 @@ version count once, treating A.B and A.B.0 as equivalent. The response uses
 the spelling from the first check binding for that version.
 
 A registered bound version is complete when every member that counts has a
-matching `PASS` result and no matching result has another status. The ledger
-matches results by rule source, path and local ID. `non_passing_members`
-contains the registered identity and version of each member that counts with
-a distinct non-`PASS` status, in member order and then by status. A missing
-result is reported as `NOT_RUN`. Disabled members count.
+matching `PASS` result, every matching `PASS` result is verified and no
+matching result has another status
+([why:DEC-0051](https://github.com/please-behave/why/blob/main/why/decisions/DEC-0051.yaml)).
+The ledger matches results by rule source, path and local ID, and verifies each
+result as the [attestation read](attestation.md#result-verification) does, with
+the registrations current at the time the completeness is computed.
+`non_passing_members` contains the registered identity and version of each
+member that counts with a distinct non-`PASS` status or an unverified `PASS`,
+in member order, then by status and then by reason. An entry for an
+unverified `PASS` has the status `PASS` and a `verification` field with the
+reason, `unregistered` or `mismatch`; entries for other statuses have no
+`verification` field. A missing result is reported as `NOT_RUN`. Disabled
+members count.
 
 A member counts only if its registered `execution_points` contain `check`,
 as [why:DEC-0035](https://github.com/please-behave/why/blob/main/why/decisions/DEC-0035.yaml)
@@ -41,5 +49,6 @@ apply the same rule.
 An unregistered bound version has `registered: false`, `complete: false` and
 an empty `non_passing_members` list. The response omits repositories the viewer cannot see
 ([visibility](viewer-access.md#visibility)).
-The read uses current registrations and
-changes no stored data.
+The ledger keeps the completeness when it stores a check attestation and
+recomputes it when a Rule Set or rule registration changes it, so the read
+reflects current registrations. It changes no stored data.

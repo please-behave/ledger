@@ -22,8 +22,12 @@
             "path": { "$ref": "../ingest/rule-set-registration.schema.json#/$defs/path" },
             "id": { "$ref": "../ingest/rule-set-registration.schema.json#/$defs/id" },
             "version": { "$ref": "../ingest/rule-set-registration.schema.json#/$defs/version" },
-            "status": { "enum": ["FAIL", "ERROR", "WARN", "NOT_RUN"] }
-          }
+            "status": { "enum": ["PASS", "FAIL", "ERROR", "WARN", "NOT_RUN"] },
+            "verification": { "enum": ["unregistered", "mismatch"] }
+          },
+          "if": { "properties": { "status": { "const": "PASS" } } },
+          "then": { "required": ["verification"] },
+          "else": { "not": { "required": ["verification"] } }
         }
       }
     }

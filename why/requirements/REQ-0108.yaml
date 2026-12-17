@@ -19,7 +19,8 @@ description: >-
   bind the set, `outdated` when no bound version reaches the minimum,
   `failing` when a bound version reaches it but none of those is registered
   and complete, and `met` otherwise, read from the kept Rule Set completeness
-  of why:DEC-0019. An announced stage must be merged over the assignments: for
+  of why:DEC-0019, which counts only verified PASS results under
+  why:DEC-0051. An announced stage must be merged over the assignments: for
   each date of an announced stage the minimum is the highest over the
   applying assignments, each at its stage in force on that date, and only a
   date at which it exceeds the minimum before it, beginning with the minimum
@@ -43,3 +44,4 @@ decisions:
   - why:DEC-0046
   - why:DEC-0037
   - DEC-0011
+  - why:DEC-0051

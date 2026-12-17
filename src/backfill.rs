@@ -1,4 +1,5 @@
-use crate::{commit_summaries, database, rule_results};
+use crate::config::OverviewConfig;
+use crate::{commit_summaries, database, policy_requirements, rule_results};
 use sqlx::{Connection, PgConnection, PgPool};
 use std::time::Duration;
 
@@ -9,22 +10,29 @@ const BACKFILL_REPOSITORIES: i64 = 100;
 /// backfill that another instance runs, or one that failed.
 const RETRY_AFTER: Duration = Duration::from_secs(30);
 
-/// A backfill that adds what ingest has not maintained to data that ingest keeps. Its batches add
-/// nothing twice, so that a batch repeated after a restart or after a run by hand counts once.
+/// A backfill that adds what ingest has not maintained to data that ingest keeps, or recomputes
+/// what ingest keeps after its computation changed. Its batches add nothing twice, so that a batch
+/// repeated after a restart or after a run by hand counts once.
 #[derive(Clone, Copy)]
 enum Backfill {
     RuleResultAggregates,
     CommitSummaries,
+    VerifiedRuleSetCompleteness,
 }
 
 /// Every backfill, in the order in which the ledger runs them.
-const BACKFILLS: [Backfill; 2] = [Backfill::RuleResultAggregates, Backfill::CommitSummaries];
+const BACKFILLS: [Backfill; 3] = [
+    Backfill::RuleResultAggregates,
+    Backfill::CommitSummaries,
+    Backfill::VerifiedRuleSetCompleteness,
+];
 
 impl Backfill {
     fn name(self) -> &'static str {
         match self {
             Self::RuleResultAggregates => "rule-result-aggregates",
             Self::CommitSummaries => "commit-summaries",
+            Self::VerifiedRuleSetCompleteness => "verified-rule-set-completeness",
         }
     }
 
@@ -32,20 +40,30 @@ impl Backfill {
         self,
         connection: &mut PgConnection,
         repositories: &[String],
+        config: &OverviewConfig,
     ) -> Result<(), sqlx::Error> {
         match self {
             Self::RuleResultAggregates => rule_results::backfill(connection, repositories).await,
             Self::CommitSummaries => commit_summaries::backfill(connection, repositories).await,
+            Self::VerifiedRuleSetCompleteness => {
+                database::recompute_rule_set_completeness(connection, repositories).await?;
+                policy_requirements::keep(
+                    connection,
+                    &policy_requirements::Selection::Repositories(repositories),
+                    config,
+                )
+                .await
+            }
         }
     }
 }
 
 /// Runs every incomplete backfill once the schema is ready, retrying until all are complete.
 /// The server spawns it after start, so that it delays neither readiness nor ingest.
-pub async fn run_in_background(pool: PgPool) {
+pub async fn run_in_background(pool: PgPool, config: OverviewConfig) {
     loop {
         if database::schema_ready(&pool).await {
-            match run_pending(&pool).await {
+            match run_pending(&pool, &config).await {
                 Ok(true) => return,
                 Ok(false) => {}
                 Err(error) => tracing::warn!(%error, "a backfill failed and will be retried"),
@@ -57,17 +75,21 @@ pub async fn run_in_background(pool: PgPool) {
 
 /// Runs each backfill that is not recorded as complete and that no other runner holds, and
 /// returns whether all are complete.
-pub async fn run_pending(pool: &PgPool) -> Result<bool, sqlx::Error> {
+pub async fn run_pending(pool: &PgPool, config: &OverviewConfig) -> Result<bool, sqlx::Error> {
     let mut complete = true;
     for backfill in BACKFILLS {
-        complete &= run(pool, backfill).await?;
+        complete &= run(pool, backfill, config).await?;
     }
     Ok(complete)
 }
 
 /// Runs one backfill under its advisory lock, a batch of repositories per transaction that also
 /// records where to resume, and records it as complete. Returns false when another runner holds it.
-async fn run(pool: &PgPool, backfill: Backfill) -> Result<bool, sqlx::Error> {
+async fn run(
+    pool: &PgPool,
+    backfill: Backfill,
+    config: &OverviewConfig,
+) -> Result<bool, sqlx::Error> {
     let name = backfill.name();
     let mut connection = pool.acquire().await?;
     // Closing the connection releases the session lock on every way out, also after an error.
@@ -121,7 +143,9 @@ async fn run(pool: &PgPool, backfill: Backfill) -> Result<bool, sqlx::Error> {
             return Ok(true);
         };
         let mut transaction = connection.begin().await?;
-        backfill.add(&mut transaction, &repositories).await?;
+        backfill
+            .add(&mut transaction, &repositories, config)
+            .await?;
         sqlx::query(
             "insert into backfills (name, resume_after) values ($1, $2)
              on conflict (name) do update set resume_after = excluded.resume_after",

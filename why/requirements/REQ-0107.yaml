@@ -10,7 +10,13 @@ description: >-
   receipt time, then identifier; an older attestation must replace nothing. In
   the transaction that registers a Rule Set version, the ledger must recompute
   the rows that bind exactly that version and were stored as unregistered; a
-  conflicting registration changes nothing. The reads of the compliance of a Rule Set and of the completed
+  conflicting registration changes nothing. In the transaction that registers
+  a new rule version, the ledger must recompute the rows of each repository
+  whose kept rows rest on a result of that rule version in a set that has the
+  rule as a member, together with the policy requirements, summaries and
+  outcome history derived from them, since the registration can verify those
+  results under why:DEC-0051; a registration of a version that exists already
+  changes nothing. The reads of the compliance of a Rule Set and of the completed
   Rule Sets must be served from these rows and answer exactly as when they
   evaluate the newest check attestations, whichever of attestation and
   registration arrived first and in whatever order.
@@ -21,3 +27,4 @@ rationale: >-
 decisions:
   - DEC-0008
   - why:DEC-0035
+  - why:DEC-0051

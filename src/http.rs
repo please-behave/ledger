@@ -428,19 +428,26 @@ struct RegistrationReceipt<T> {
 
 async fn register(
     State(pool): State<PgPool>,
+    Extension(overview): Extension<OverviewConfig>,
     body: Bytes,
 ) -> Result<Json<RegistrationReceipt<Outcome>>, StatusCode> {
     let (request, digests) =
         RegistrationRequest::parse(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
     let mut outcomes = Vec::with_capacity(digests.len());
     for (rule, digest) in request.rules.iter().zip(digests) {
-        let outcome =
-            database::register_rule(&pool, &request.sender, &request.commit, rule, digest)
-                .await
-                .map_err(|error| {
-                    tracing::error!(%error, "cannot store the rule registration");
-                    StatusCode::INTERNAL_SERVER_ERROR
-                })?;
+        let outcome = database::register_rule(
+            &pool,
+            &request.sender,
+            &request.commit,
+            rule,
+            digest,
+            &overview,
+        )
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "cannot store the rule registration");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
         outcomes.push(outcome);
     }
     Ok(Json(RegistrationReceipt { outcomes }))

@@ -9,6 +9,7 @@ mod support {
     pub mod registered_rules;
 }
 
+use ledger::config::OverviewConfig;
 use ledger::{backfill, database, http};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -281,7 +282,9 @@ async fn the_day_boundary_is_utc() {
     .await
     .expect("connect in UTC+14");
 
-    backfill::run_pending(&far_east).await.expect("backfill");
+    backfill::run_pending(&far_east, &OverviewConfig::default())
+        .await
+        .expect("backfill");
 
     let format = (SOURCE, "format", "1.0");
     assert_eq!(
@@ -335,11 +338,15 @@ async fn the_backfill_counts_each_result_once() {
     )
     .await;
 
-    let first = backfill::run_pending(&pool).await.expect("backfill");
+    let first = backfill::run_pending(&pool, &OverviewConfig::default())
+        .await
+        .expect("backfill");
     let after_first = (days(&pool).await, totals(&pool).await);
     // A rerun as on a database that `ledger backfill` filled before the ledger recorded backfills.
     forget_backfills(&pool).await;
-    let second = backfill::run_pending(&pool).await.expect("backfill again");
+    let second = backfill::run_pending(&pool, &OverviewConfig::default())
+        .await
+        .expect("backfill again");
 
     let today = utc_today(&pool).await;
     assert_eq!((first, second), (true, true));

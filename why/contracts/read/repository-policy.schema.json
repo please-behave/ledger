@@ -168,6 +168,12 @@
               },
               "status": {
                 "type": "string"
+              },
+              "verification": {
+                "enum": [
+                  "unregistered",
+                  "mismatch"
+                ]
               }
             }
           }
