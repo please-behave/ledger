@@ -6,7 +6,7 @@
   "items": {
     "$ref": "rules.schema.json#/$defs/summary",
     "unevaluatedProperties": false,
-    "required": ["digest", "commit", "registered_at"],
+    "required": ["digest", "commit", "registered_at", "results"],
     "properties": {
       "blocking": { "type": "boolean" },
       "prompt": { "type": "string" },
@@ -16,7 +16,22 @@
       "shared_files": { "type": "object" },
       "digest": { "type": "string", "pattern": "^v[12]:sha256:[0-9a-f]{64}(?![\\s\\S])" },
       "commit": { "type": "string", "pattern": "^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})(?![\\s\\S])" },
-      "registered_at": { "type": "string", "format": "date-time" }
+      "registered_at": { "type": "string", "format": "date-time" },
+      "results": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["execution_point", "runs", "failures", "never_failed"],
+          "properties": {
+            "execution_point": { "type": "string", "minLength": 1 },
+            "runs": { "type": "integer", "minimum": 1 },
+            "failures": { "type": "integer", "minimum": 0 },
+            "last_failure_at": { "type": "string", "format": "date-time" },
+            "never_failed": { "type": "boolean" }
+          }
+        }
+      }
     },
     "if": { "properties": { "kind": { "const": "review" } } },
     "then": { "required": ["blocking", "prompt"] },

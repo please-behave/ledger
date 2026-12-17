@@ -39,6 +39,17 @@ A version registered under scheme 2 also carries its stored `definition`, its
 registered under scheme 1 omits the three fields. The ledger returns the
 definition and both manifests as stored. Consumers must treat them as
 untrusted data and escape them for the display context.
+Each version's `results` array lists, per execution point, how the rule
+version ran in the repositories the viewer can see: `runs` counts its results,
+`failures` the FAIL and ERROR ones among them, `last_failure_at` is the receipt
+time of the newest failure and is omitted when there is none, and
+`never_failed` is true when there are no failures. A result counts for the
+version when it names the rule with either spelling of an equivalent version,
+and for each distinct execution point of its attestation. Entries are ordered
+by execution point in ascending code point order. A version without runs in
+visible repositories has an empty array. Counts include results stored before
+the aggregates were introduced only once the operator has run `ledger backfill`.
+
 Reviews carry their effective `blocking` value and the registered prompt.
 Optional fields are omitted when absent from the registration. The ledger
 returns all texts and the knowledge document as stored. Consumers must treat
@@ -46,6 +57,6 @@ them as untrusted data and escape them for the display context.
 
 The read changes nothing.
 
-The `owner`, `rule_sets`, `definition`, `files` and `shared_files` fields are optional additions; consumers that ignore additional response fields remain compatible.
+The `owner`, `rule_sets`, `definition`, `files`, `shared_files` and `results` fields are optional additions; consumers that ignore additional response fields remain compatible.
 Consumers that ignore additional response fields can continue reading the
 same version.

@@ -22,7 +22,7 @@ The ledger stores its data in PostgreSQL and is configured through environment v
 | `LEDGER_LOG` | Log filter directive in the `tracing` filter syntax, such as `info` or `ledger=debug`. Defaults to `info`. An invalid value fails the start. |
 | `LEDGER_OVERVIEW_OVERDUE_STEP_SECONDS` | Comma-separated step starts in whole seconds after the grace period, beginning at zero and strictly increasing. Defaults to `0,86400,259200,604800` (immediately, then at 1, 3 and 7 days overdue). |
 
-`ledger migrate` applies the embedded migrations and logs each applied migration's version and name. If it applies none, it logs that the schema is already up to date. Starting `ledger` never migrates. `GET /healthz` answers while the process runs, and `GET /readyz` answers only when the database is reachable and has the schema this build requires.
+`ledger migrate` applies the embedded migrations and logs each applied migration's version and name. If it applies none, it logs that the schema is already up to date. Starting `ledger` never migrates. `ledger backfill` adds the results stored before the ingest kept the report aggregates to them, a batch of repositories per transaction, and logs its progress; run it once after every instance runs the release that keeps them. Rerunning it adds nothing, and starting `ledger` never backfills. `GET /healthz` answers while the process runs, and `GET /readyz` answers only when the database is reachable and has the schema this build requires.
 
 The ledger accepts attestations with `POST /v1/attestations` and serves them with `GET /v1/attestations`, `GET /v1/attestations/latest`, `GET /v1/attestations/newest-by-point` and `GET /v1/attestations/{id}`; the contracts are in [why/contracts](why/contracts).
 
@@ -41,7 +41,7 @@ Every read names its viewer in the `X-Viewer-Id` header and is rejected with `40
 
 Only administrators of a repository can set or clear its monitoring, which the cockpit does through the ledger's [internal monitoring endpoints](why/contracts/ingest/repository-monitoring.md).
 
-The ledger and `ledger migrate` log one JSON object per line on standard error, with the fields of each event at the top level next to `timestamp`, `level`, `message` and `target`. Each completed Read API request emits one line with the message `read request`, and each completed Ingest API request that is not a `GET` or `HEAD` one line with the message `write request`. The `route` field contains the route pattern (for example, `/v1/attestations/{id}`), `status` contains the HTTP response code, and `duration_ms` measures server time through response creation in milliseconds. These lines are `INFO` below status 500 and `ERROR` from 500 up, and they include error responses. They omit query parameters, path identifiers, headers and bodies. Every line written while a request is handled carries its request ID as `span.request_id`: the value of the `X-Request-Id` header when the request carries exactly one valid one, otherwise a generated UUID (see the [request correlation contract](why/contracts/ingest/request-correlation.md)). The health probes write no request line.
+The ledger, `ledger migrate` and `ledger backfill` log one JSON object per line on standard error, with the fields of each event at the top level next to `timestamp`, `level`, `message` and `target`. Each completed Read API request emits one line with the message `read request`, and each completed Ingest API request that is not a `GET` or `HEAD` one line with the message `write request`. The `route` field contains the route pattern (for example, `/v1/attestations/{id}`), `status` contains the HTTP response code, and `duration_ms` measures server time through response creation in milliseconds. These lines are `INFO` below status 500 and `ERROR` from 500 up, and they include error responses. They omit query parameters, path identifiers, headers and bodies. Every line written while a request is handled carries its request ID as `span.request_id`: the value of the `X-Request-Id` header when the request carries exactly one valid one, otherwise a generated UUID (see the [request correlation contract](why/contracts/ingest/request-correlation.md)). The health probes write no request line.
 
 It is released as the container image `ghcr.io/please-behave/ledger`. Each release also carries the Read API schemas as `ledger-read-schemas.tar.gz`; see [the Read API schemas](why/contracts/read/README.md). The purpose and principles of Please Behave are in the [Why repository](https://github.com/please-behave/why).
 
@@ -96,6 +96,9 @@ cargo run --locked --release --example read-benchmark -- \
   --seed 1 --repositories 1000 --attestations 20000 --repeats 20
 ```
 
+Before it measures, the benchmark fills the rule result aggregates from the
+seeded attestations with the backfill of `ledger backfill`.
+
 The generated policies look ahead: for a seed, a quarter of the assignments
 announce a third stage dated 2099-01-01, and a third of the assignments whose
 class lists repositories waive one of them with an expiry in 2098. Both shares
@@ -144,6 +147,7 @@ outcome, whose entries depend on the fixture. The budgets are 100 ms for
 ingest, 500 ms for the repository overview and 250 ms for every other read. A factor above 1 is over budget. It replays the three reads
 over budget with the highest medians and prints PostgreSQL's plans with actual execution statistics and
 buffer usage via `auto_explain`. It then times the writes that keep policy
-state, the ingest of a check attestation, the change of a binding and the
+state, the ingest of a check attestation with a passing result for each member
+of its two bound Rule Sets, the change of a binding and the
 registration of a policy version for the repositories of the first owner, in the
 same way, and replays the slowest. The benchmark runs on demand.

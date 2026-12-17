@@ -1267,12 +1267,20 @@ fn paged_response<T>(
 
 async fn rule_detail(
     State(pool): State<PgPool>,
+    visible: Visible,
     Query(identity): Query<RegistryIdentity>,
 ) -> Result<Json<Vec<database::RuleVersion>>, StatusCode> {
     let (source, path, id) = identity.parts()?;
     version_history(
-        database::registered_rule_versions(&pool, source, path, id, identity.version.as_deref())
-            .await,
+        database::registered_rule_versions(
+            &pool,
+            source,
+            path,
+            id,
+            identity.version.as_deref(),
+            visible.0,
+        )
+        .await,
     )
 }
 

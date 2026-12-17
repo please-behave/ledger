@@ -19,6 +19,7 @@ pub mod repository_identity;
 mod repository_monitoring;
 mod repository_overview;
 pub mod rule_digest;
+pub mod rule_results;
 mod rule_set_registration;
 mod target_registration;
 pub mod viewer_access;

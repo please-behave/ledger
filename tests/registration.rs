@@ -204,6 +204,7 @@ async fn registry_pages_summaries_and_reads_all_versions() {
     let read_fields = |mut rule: Value| {
         let fields = rule.as_object_mut().unwrap();
         fields.entry("shared_files").or_insert(json!({}));
+        fields.insert("results".into(), json!([]));
         rule
     };
     for (version, index) in versions.iter().zip([2, 0, 1]) {

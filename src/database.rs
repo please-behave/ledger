@@ -10,6 +10,7 @@ use crate::push::Push;
 use crate::registration::{Outcome, OutcomeKind, Rule};
 use crate::release_fact::ReleaseFact;
 use crate::repository_identity::RepositoryIdentity;
+use crate::rule_results;
 use crate::rule_set_registration::{MemberFailure, RuleSet, SetOutcome};
 use crate::target_registration::{TargetOutcome, TargetOutcomeKind, TargetRequest};
 use crate::viewer_access::{Visibility, visible_repositories_sql};
@@ -209,6 +210,7 @@ pub async fn append_attestation(
         .execute(&mut *transaction)
         .await?;
     }
+    rule_results::add_attestation(&mut transaction, id).await?;
     sqlx::query(concat!(
         "insert into repository_current_attestations
          (repository, execution_points, context, attestation_id, sender, commit_sha, overall, received_at)
@@ -836,6 +838,7 @@ pub(crate) struct RuleVersion {
     #[serde(skip_serializing_if = "Option::is_none")]
     shared_files: Option<Json<Box<RawValue>>>,
     registered_at: String,
+    results: Json<Box<RawValue>>,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -1202,25 +1205,56 @@ pub(crate) async fn registered_rule_versions(
     path: &str,
     id: &str,
     version: Option<&str>,
+    visible: Visibility,
 ) -> Result<Vec<RuleVersion>, sqlx::Error> {
     let query = format!(
         concat!(
-            r#"with selected_rules as (
-               select source, path, id, version, kind, name, description, blocking, prompt, knowledge,
-                      sender as owner, digest, commit_sha as commit,
-                      definition, file_manifest->'files' as files,
-                      file_manifest->'shared_files' as shared_files,
-                      to_char(registered_at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as registered_at
-               from rule_registrations where source = $1 and path = $2 and id = $3
-                 and ($4::text is null or version in ($4, "#,
+            r#"with versions as (
+               with selected_rules as (
+                   select source, path, id, version, kind, name, description, blocking, prompt, knowledge,
+                          sender as owner, digest, commit_sha as commit,
+                          definition, file_manifest->'files' as files,
+                          file_manifest->'shared_files' as shared_files,
+                          to_char(registered_at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as registered_at
+                   from rule_registrations where source = $1 and path = $2 and id = $3
+                     and ($4::text is null or version in ($4, "#,
             alternate_version!("$4"),
             r#"))
-           ), set_versions as (
-               select source, path, id, version, name, members from rule_set_registrations
+               ), set_versions as (
+                   select source, path, id, version, name, members from rule_set_registrations
+               )
+               {READ_RULE_MEMBERSHIPS}
+           ), visible as materialized ("#,
+            visible_repositories_sql!("$5", "$6"),
+            r#"), results as (
+               select versions.version,
+                      json_agg(json_strip_nulls(json_build_object(
+                          'execution_point', point.execution_point, 'runs', point.runs,
+                          'failures', point.failures,
+                          'last_failure_at', to_char(point.last_failure_at at time zone 'utc',
+                                                     'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+                          'never_failed', point.failures = 0
+                      )) order by point.execution_point collate pg_catalog."C") as results
+               from versions
+               cross join lateral (
+                   select total.execution_point, sum(total.runs)::bigint as runs,
+                          sum(total.failures)::bigint as failures,
+                          max(total.last_failure_at) as last_failure_at
+                   from rule_result_totals total
+                   where (total.rule_source, total.rule_path, total.rule_local_id)
+                         = (versions.source, versions.path, versions.id)
+                     and total.rule_version in (versions.version, "#,
+            alternate_version!("versions.version"),
+            r#")
+                     and total.repository in (select repository from visible)
+                   group by total.execution_point
+               ) point
+               group by versions.version
            )
-           {READ_RULE_MEMBERSHIPS}
+           select versions.*, coalesce(results.results, '[]'::json) as results
+           from versions left join results using (version)
            order by "#,
-            version_key!("selected_rules.version")
+            version_key!("versions.version")
         ),
         READ_RULE_MEMBERSHIPS = READ_RULE_MEMBERSHIPS,
     );
@@ -1229,6 +1263,8 @@ pub(crate) async fn registered_rule_versions(
         .bind(path)
         .bind(id)
         .bind(version)
+        .bind(visible.viewer)
+        .bind(visible.max_age_seconds)
         .fetch_all(pool)
         .await
 }

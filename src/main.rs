@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use ledger::{config, database, http};
+use ledger::{config, database, http, rule_results};
 use tokio::net::TcpListener;
 
 #[derive(Parser)]
@@ -14,6 +14,8 @@ struct Cli {
 enum Command {
     /// Apply the embedded database migrations and exit
     Migrate,
+    /// Add the stored results that ingest has not aggregated to the report aggregates and exit
+    Backfill,
 }
 
 #[tokio::main]
@@ -29,6 +31,7 @@ async fn main() -> Result<()> {
         .init();
     match cli.command {
         Some(Command::Migrate) => migrate().await,
+        Some(Command::Backfill) => backfill().await,
         None => serve().await,
     }
 }
@@ -47,6 +50,15 @@ async fn migrate() -> Result<()> {
         );
     }
     tracing::info!("the migrations are applied");
+    Ok(())
+}
+
+async fn backfill() -> Result<()> {
+    let pool = database::connect(&config::database_url()?).await?;
+    let repositories = rule_results::backfill(&pool)
+        .await
+        .context("cannot backfill the rule result aggregates")?;
+    tracing::info!(repositories, "the backfill is complete");
     Ok(())
 }
 

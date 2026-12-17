@@ -1,0 +1,20 @@
+id: REQ-0126
+name: Backfill the Rule Result Aggregates
+area: operations
+description: >-
+  The `backfill` subcommand must add the stored results that ingest has not
+  added to the rule result aggregates, a batch of repositories per
+  transaction, and the ledger must never run it on start. For each key of
+  the aggregates, ingest began counting at its first aggregated run, and the
+  backfill adds only results received before it, so that no result counts
+  twice and a second run adds nothing. The operator runs it once no instance
+  of a release that does not maintain the aggregates still stores
+  attestations; results such an instance stores after ingest began counting
+  their key stay uncounted.
+rationale: >-
+  The aggregates then cover the history stored before the release that
+  maintains them, without a long lock and without a migration that would
+  scan every result.
+decisions:
+  - DEC-0003
+  - why:DEC-0048

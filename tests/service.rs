@@ -393,6 +393,21 @@ async fn the_migrate_subcommand_fails_when_a_migration_fails() {
     assert_eq!(migration_logs(&output), Vec::<serde_json::Value>::new());
 }
 
+// @verifies REQ-0126: the backfill runs as its own subcommand and reports the repositories it covered.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_backfill_subcommand_reports_the_covered_repositories() {
+    let postgres = postgres().await;
+    assert!(ledger(Some(&postgres.url), &["migrate"]).status.success());
+
+    let output = ledger(Some(&postgres.url), &["backfill"]);
+
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        migration_logs(&output),
+        [json!({"message": "the backfill is complete", "repositories": 0})]
+    );
+}
+
 #[test]
 fn the_migrate_subcommand_requires_a_database_url() {
     let output = ledger(None, &["migrate"]);

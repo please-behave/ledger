@@ -38,6 +38,8 @@ scope:
   - >-
     Evaluates the repositories visible to a viewer against the active policy bindings of their owners from the stored classes, assignments, stages, waivers, property values and Rule Set completeness, and serves the policy read of one repository from it, with the start of the interval in force of each outcome.
   - >-
+    Adds the results of each stored attestation to the daily and total rule result aggregates of its repository in the ingest transaction, backfills the results ingest has not added in batches of repositories, and serves the run counts of the rule version read from the totals of the visible repositories.
+  - >-
     Serves the paged and filtered reads of attestations, rules, Rule Sets, releases, deployments and commit evidence.
   - >-
     Plans every statement of every pool connection with its actual parameter values.
@@ -57,6 +59,7 @@ must_not:
     Build a statement from request values other than through bound parameters.
 files:
   - src/database.rs
+  - src/rule_results.rs
   - src/policy_bindings.rs
   - src/policy_evaluation.rs
   - src/policy_scope.sql
@@ -167,6 +170,9 @@ requirements:
   - REQ-0021
   - REQ-0025
   - REQ-0124
+  - REQ-0125
+  - REQ-0126
+  - REQ-0127
   - REQ-0026
   - REQ-0028
   - REQ-0029

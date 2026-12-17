@@ -1,0 +1,17 @@
+id: REQ-0127
+name: Run Counts on the Registered Rule Version Read
+area: rules
+description: >-
+  Each version of the registered rule version read must list, per execution
+  point, the runs and failures of results that name the rule with either
+  spelling of the version, the time of the last failure and whether the
+  version never failed there, summed from the rule result aggregates over the
+  repositories the viewer can see. A version without runs in those
+  repositories has an empty list.
+rationale: >-
+  The cockpit can show whether a rule ever failed or always passes without a
+  scan of the raw results, and a viewer learns nothing about repositories
+  they cannot see.
+decisions:
+  - why:DEC-0037
+  - why:DEC-0048

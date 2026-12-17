@@ -1,0 +1,24 @@
+id: REQ-0125
+name: Keep Rule Result Aggregates at Ingest
+area: attestations
+description: >-
+  In the transaction that stores an attestation, the ledger must add each of
+  its results, with one statement per table, to two aggregates keyed per
+  repository, rule source, path, ID and version, and execution point: per UTC
+  day of the receipt time the runs, the count of each status and the sum,
+  count and maximum of the durations that are present; and over all time the
+  first and last run, the last failure, the runs and the failures, where a
+  failure is a FAIL or ERROR result. A result counts once for each distinct,
+  non-empty execution point of its attestation. A result without rule
+  metadata is keyed by its result ID with empty source, path and version and
+  is left out when that ID is empty; a result whose metadata has no version
+  is keyed with an empty version. The raw results stay the source of truth.
+rationale: >-
+  Whether a rule ever failed, and later trend reports, can then be answered
+  from a row per repository, rule version and execution point instead of a
+  scan of the raw results, and keying per repository lets reads sum only over
+  the repositories the viewer can see.
+decisions:
+  - DEC-0008
+  - why:DEC-0037
+  - why:DEC-0048

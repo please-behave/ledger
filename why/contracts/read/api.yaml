@@ -74,6 +74,8 @@ contracts:
       - REQ-0030
       - REQ-0063
       - REQ-0078
+      - REQ-0080
+      - REQ-0127
   - id: CON-0011
     name: Registered Rule Sets
     document: rule-sets.md

@@ -20,15 +20,26 @@ pub struct Operation {
 
 /// The writes of ledger:REQ-0063 that keep state: the ingest of check attestations, which has a
 /// budget, and the change of the policies of an owner, which the benchmark reports.
-pub fn operations(data: &Dataset, bound: &Policy, repeats: usize) -> Vec<Operation> {
+pub fn operations(data: &Dataset, bound: &Policy, results: u32, repeats: usize) -> Vec<Operation> {
     vec![
-        ingest(data, repeats),
+        ingest(data, results, repeats),
         binding_change(bound, repeats),
         registration(bound, repeats),
     ]
 }
 
-fn ingest(data: &Dataset, repeats: usize) -> Operation {
+/// Check attestations with one passing result for each member of the two bound Rule Sets.
+fn ingest(data: &Dataset, results: u32, repeats: usize) -> Operation {
+    let results: Vec<Value> = (0..results)
+        .map(|number| {
+            json!({
+                "id": format!("check-{number}"), "kind": "check", "status": "PASS",
+                "duration_ms": 100 + number,
+                "rule": { "source": RULES, "path": "checks", "id": format!("check-{number}"),
+                          "version": "1.0", "digest": "v1:sha256:benchmark" }
+            })
+        })
+        .collect();
     let requests = data
         .repositories
         .iter()
@@ -50,7 +61,7 @@ fn ingest(data: &Dataset, repeats: usize) -> Operation {
                     "commit": format!("{:040x}", 0xfeed_0000_u64 + number as u64),
                     "execution_points": ["check"],
                     "overall": "PASS",
-                    "results": [],
+                    "results": results,
                     "rule_sets": bindings
                 }
             });

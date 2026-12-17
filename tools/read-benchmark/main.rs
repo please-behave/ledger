@@ -13,7 +13,7 @@ use axum::http::StatusCode;
 use chrono::{TimeDelta, Utc};
 use clap::Parser;
 use dataset::{Dataset, Scale};
-use ledger::{config::OverviewConfig, database, http};
+use ledger::{config::OverviewConfig, database, http, rule_results};
 use sqlx::{
     AssertSqlSafe, Connection, PgConnection, PgPool,
     postgres::{PgConnectOptions, PgPoolOptions},
@@ -173,6 +173,7 @@ async fn main() -> Result<()> {
     }
     let normalized = normalized_policies::normalize_policy_registrations(&pool).await?;
     rebuilt_current_state::rebuild_current_state(&pool).await?;
+    rule_results::backfill(&pool).await?;
     kept_requirements::keep_policy_requirements(&pool).await?;
     analyze(&pool).await?;
     println!(
@@ -300,7 +301,12 @@ async fn write_operations(
         args.repeats
     );
     let mut timings = Vec::new();
-    for operation in writes::operations(data, bound, args.repeats.get() as usize) {
+    for operation in writes::operations(
+        data,
+        bound,
+        args.scale().results_per_attestation,
+        args.repeats.get() as usize,
+    ) {
         let mut requests = operation.requests.iter();
         let Some((route, body)) = requests.next() else {
             continue;
@@ -430,7 +436,7 @@ async fn analyze(pool: &PgPool) -> Result<()> {
         "analyze attestations, attestation_results, repository_current_attestations, repository_current_releases, \
          repository_current_deployments, repository_current_heads, repository_current_evidenced_heads, repository_current_observation_gaps, \
          repository_current_rule_set_completeness, repository_policy_requirements, \
-         repository_policy_requirement_stages, repository_policy_summaries, repository_state_intervals, rule_registrations, rule_set_registrations, \
+         repository_policy_requirement_stages, repository_policy_summaries, repository_state_intervals, rule_result_days, rule_result_totals, rule_registrations, rule_set_registrations, \
          policy_registrations, policy_classes, policy_class_values, policy_assignments, \
          policy_assignment_classes, policy_assignment_stages, policy_waivers, \
          repository_policy_waivers, policy_binding_events, \
