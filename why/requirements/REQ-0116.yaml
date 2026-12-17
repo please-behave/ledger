@@ -11,10 +11,15 @@ description: >-
   database, one per checkout, must be measurable again without seeding. It
   may restore an archived seeded state
   of the same seed, volumes, PostgreSQL major version and dataset generator
-  instead of seeding again. Before it measures a restored or kept state, it must
-  move the seeded read times that the reads honour only for a limited time,
+  instead of seeding again. Before it measures a restored or kept state, it
+  must move the seeded read times that the reads honour only for a limited
+  time,
   so that the restored state is as fresh as right after seeding. It must fail
   instead of measuring when a read that should return entries returns none.
+  It must stop before it seeds or restores when the database storage has
+  less free space than the profile needs, and say how much it needs. It must
+  measure the code of one build for the whole run and name its commit and
+  whether the tree had uncommitted changes.
   A run must be able to measure only the reads of
   named routes. It must cancel a read that runs longer than a
   timeout it is given and report that read as over budget. For each endpoint

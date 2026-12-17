@@ -55,10 +55,15 @@ times depend on the machine. The report is a snapshot: write it outside the
 repository, for example with `| tee` to a path outside it, and never commit it.
 
 Run it from the repository root with the task, which needs Docker and `zstd`.
-It builds a release, starts a PostgreSQL 17 container with its default
-settings, runs the benchmark against it and removes the container with its
-volume when the run ends, also when it fails or is interrupted. At the scale
-profile the volume needs about 13 GB of free disk space.
+It builds a release once and runs those binaries for the whole run, so that an
+edit during the run does not change what it measures; the report starts with
+the commit and says whether the tree had uncommitted changes. It then starts a
+PostgreSQL 17 container with its default settings, runs the benchmark against
+it and removes the container with its volume when the run ends, also when it
+fails or is interrupted. Before it seeds or restores, it checks the free space
+of the Docker volume: 15 GB from 10,000 repositories, otherwise 2 GB. When less
+is free, it stops with the space needed and lists leftover `ledger-benchmark`
+volumes.
 
 ```sh
 mise run read-benchmark -- --seed 1 --repositories 1000 --attestations 20000 --repeats 20
@@ -74,14 +79,16 @@ mise run read-benchmark -- \
   --viewers 200 --access-per-repository 30
 ```
 
-Seeding the scale profile takes 10 to 20 minutes. When
-`LEDGER_BENCHMARK_CACHE` names a directory outside the repository, the task
-archives the seeded data directory there with `zstd` before the first
-measurement, under a name made of the profile flags given, the PostgreSQL
-major version and the last commit that changed the dataset generator
-(`dataset.rs` and `seed.sql`). A later run with the same name restores the
-archive instead of seeding. Nothing is cached while the generator has
-uncommitted changes. Each run applies the migrations with `ledger migrate` and
+Seeding the scale profile takes 10 to 20 minutes. The task archives the
+seeded data directory with `zstd` before the first measurement, in
+`ledger-benchmark` under the XDG cache home (`~/.cache` unless
+`XDG_CACHE_HOME` is set), or in the directory outside the repository that
+`LEDGER_BENCHMARK_CACHE` names. An archive of the scale profile takes about
+650 MB. Its name is made of the profile with all defaults, however the flags
+are spelled, the PostgreSQL major version and a hash of the contents of the
+dataset generator (`dataset.rs` and `seed.sql`), also of uncommitted changes.
+A later run with the same name restores the archive instead of seeding, and a
+new archive replaces the older ones of the same profile. Each run applies the migrations with `ledger migrate` and
 runs `VACUUM ANALYZE` before it measures. With `--read` and a route path, such
 as `--read /v1/policy-bindings/summary`, a run measures only the reads of that
 route and no writes; repeat the flag for several routes.

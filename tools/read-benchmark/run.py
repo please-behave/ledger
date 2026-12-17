@@ -1,20 +1,22 @@
 """Run the read benchmark against a PostgreSQL container that it starts and removes with its volume.
 
-Usage: run.py [--keep | --reuse] [benchmark flags]. LEDGER_BENCHMARK_CACHE names a directory outside
-the repository for archives of the seeded data directory. --keep leaves the container of the checkout
-running for --reuse, which measures against it again without seeding.
+Usage: run.py [--keep | --reuse] [benchmark flags]. The seeded data directory is archived in
+LEDGER_BENCHMARK_CACHE, by default ledger-benchmark in the XDG cache home. --keep leaves the container
+of the checkout running for --reuse, which measures against it again without seeding.
 """
 
 import hashlib
+import json
 import os
 import re
 import signal
 import subprocess
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from types import FrameType
-from typing import final
+from typing import cast, final
 
 IMAGE = "postgres:17"
 MAJOR = 17
@@ -23,18 +25,17 @@ DATABASE = "ledger_benchmark"
 # The data directory, where the image declares a volume, so that no helper container gets an anonymous one.
 DATA = "/var/lib/postgresql/data"
 GENERATOR = ("tools/read-benchmark/dataset.rs", "tools/read-benchmark/seed.sql")
-# The profile flags in the order of the archive name, each with its short name.
 PROFILE_FLAGS = (
-    ("seed", "seed"),
-    ("repositories", "r"),
-    ("attestations", "a"),
-    ("results", "res"),
-    ("owners", "o"),
-    ("viewers", "v"),
-    ("access-per-repository", "c"),
-    ("bindings", "b"),
-    ("assignments", "as"),
-    ("classes", "cl"),
+    "seed",
+    "repositories",
+    "attestations",
+    "results",
+    "owners",
+    "viewers",
+    "access-per-repository",
+    "bindings",
+    "assignments",
+    "classes",
 )
 TASK_FLAGS = ("--database-url", "--schema", "--setup-only", "--print-profile")
 KEEP = "--keep"
@@ -42,6 +43,12 @@ REUSE = "--reuse"
 PROFILE_LABEL = "ledger-benchmark.profile"
 SCHEMA = re.compile(r"ledger_benchmark_[0-9a-f]{32}")
 READY_SECONDS = 120
+GB = 1_000_000_000
+# The free space that seeding or restoring needs in the Docker volume: at the scale profile, from
+# 10,000 repositories, and below it.
+SCALE_REPOSITORIES = 10_000
+SCALE_SPACE = 15 * GB
+SMALL_SPACE = 2 * GB
 
 
 class BenchmarkError(Exception):
@@ -70,25 +77,70 @@ def profile_value(name: str, arguments: list[str]) -> str:
     return value
 
 
-def fingerprint(arguments: list[str]) -> str:
-    parts = [f"{short}{value}" for name, short in PROFILE_FLAGS if (value := profile_value(name, arguments))]
-    commit = output("git", "log", "-1", "--format=%H", "--", *GENERATOR)
-    return "-".join([*parts, f"pg{MAJOR}", commit[:7]])
+@dataclass(frozen=True)
+class Build:
+    """The binaries of one build, which the whole run uses, so that an edit during the run changes nothing."""
+
+    tool: str
+    ledger: str
 
 
-def cached_archive(repository: Path, arguments: list[str]) -> Path | None:
-    directory = os.environ.get("LEDGER_BENCHMARK_CACHE")
-    if not directory:
-        return None
-    cache = Path(directory).expanduser().resolve()
+def build() -> Build:
+    commit = output("git", "rev-parse", "HEAD")
+    dirty = " with uncommitted changes" if output("git", "status", "--porcelain") else ""
+    print(f"Commit: {commit}{dirty}", flush=True)
+    messages = output(
+        "cargo",
+        "build",
+        "--locked",
+        "--release",
+        "--example",
+        "read-benchmark",
+        "--bin",
+        "ledger",
+        "--message-format=json-render-diagnostics",
+    )
+    executables: dict[str, str] = {}
+    for line in messages.splitlines():
+        message = cast("dict[str, object]", json.loads(line))
+        if message.get("reason") == "compiler-artifact" and isinstance(executable := message.get("executable"), str):
+            executables[Path(executable).name] = executable
+    return Build(tool=executables["read-benchmark"], ledger=executables["ledger"])
+
+
+def profile_name(profile: str) -> str:
+    """The profile as part of an archive name, such as seed1-repositories1000-..."""
+    words = profile.split()
+    return "-".join(f"{flag.removeprefix('--')}{value}" for flag, value in zip(words[::2], words[1::2], strict=True))
+
+
+def profile_repositories(profile: str) -> int:
+    words = profile.split()
+    return int(words[words.index("--repositories") + 1])
+
+
+def cached_archive(repository: Path, profile: str) -> Path:
+    """The archive of the profile, named after it and a hash of the dataset generator."""
+    configured = os.environ.get("LEDGER_BENCHMARK_CACHE")
+    home = os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache"
+    cache = Path(configured or Path(home) / "ledger-benchmark").expanduser().resolve()
     if cache.is_relative_to(repository):
         message = "LEDGER_BENCHMARK_CACHE must name a directory outside the repository"
         raise BenchmarkError(message)
-    if output("git", "status", "--porcelain", "--", *GENERATOR):
-        print("read-benchmark: the dataset generator has uncommitted changes, so nothing is cached", file=sys.stderr)
-        return None
     cache.mkdir(parents=True, exist_ok=True)
-    return cache / f"{fingerprint(arguments)}.tar.zst"
+    generator = hashlib.sha256()
+    for path in GENERATOR:
+        generator.update(hashlib.sha256(Path(path).read_bytes()).digest())
+    return cache / f"{profile_name(profile)}-pg{MAJOR}-{generator.hexdigest()[:16]}.tar.zst"
+
+
+def replace_older(archive: Path) -> None:
+    """Removes the archives of the same profile and PostgreSQL major version from older generators."""
+    prefix = archive.name.rsplit("-", 1)[0]
+    for older in archive.parent.glob(f"{prefix}-*.tar.zst"):
+        if older != archive:
+            print(f"read-benchmark: removing the older archive {older.name}", file=sys.stderr)
+            older.unlink()
 
 
 def kept_name(repository: Path) -> str:
@@ -179,45 +231,73 @@ class Container:
         finally:
             partial.unlink(missing_ok=True)
 
+    def check_space(self, profile: str) -> None:
+        """Stops before seeding or restoring when the Docker volume lacks the space that the profile needs."""
+        need = SCALE_SPACE if profile_repositories(profile) >= SCALE_REPOSITORIES else SMALL_SPACE
+        report = output(
+            "docker",
+            "run",
+            "--rm",
+            "--name",
+            f"{self.name}-df",
+            "--volume",
+            f"{self.name}:{DATA}",
+            "--entrypoint",
+            "df",
+            IMAGE,
+            "-Pk",
+            DATA,
+        )
+        free = int(report.splitlines()[-1].split()[3]) * 1024
+        if free >= need:
+            return
+        volumes = [
+            volume
+            for volume in output("docker", "volume", "ls", "--quiet", "--filter", "name=ledger-benchmark").splitlines()
+            if volume != self.name
+        ]
+        leftovers = f"; leftover benchmark volumes: {', '.join(volumes)}" if volumes else ""
+        message = f"the Docker volume has {free / GB:.1f} GB free, and this profile needs {need // GB} GB{leftovers}"
+        raise BenchmarkError(message)
+
     def psql(self, *arguments: str) -> str:
         return output(
             "docker", "exec", self.name, "psql", "--quiet", "--no-psqlrc", "--username", "postgres", "--dbname", DATABASE, *arguments
         )
 
     def remove(self) -> None:
-        _ = subprocess.run(("docker", "rm", "--force", "--volumes", self.name, f"{self.name}-tar"), check=False, capture_output=True)
+        helpers = (f"{self.name}-tar", f"{self.name}-df")
+        _ = subprocess.run(("docker", "rm", "--force", "--volumes", self.name, *helpers), check=False, capture_output=True)
         _ = subprocess.run(("docker", "volume", "rm", self.name), check=False, capture_output=True)
 
 
-TOOL = ("cargo", "run", "--quiet", "--locked", "--release", "--example", "read-benchmark", "--")
+def benchmark(binaries: Build, container: Container, *arguments: str) -> None:
+    run(binaries.tool, "--database-url", container.url, *arguments)
 
 
-def benchmark(container: Container, *arguments: str) -> None:
-    run(*TOOL, "--database-url", container.url, *arguments)
+def normalized_profile(binaries: Build, arguments: list[str]) -> str:
+    return output(binaries.tool, "--print-profile", *arguments)
 
 
-def normalized_profile(arguments: list[str]) -> str:
-    return output(*TOOL, "--print-profile", *arguments)
-
-
-def seed(container: Container, archive: Path | None, profile: str, arguments: list[str]) -> None:
+def seed(binaries: Build, container: Container, archive: Path, profile: str, arguments: list[str]) -> None:
     docker("volume", "create", container.name)
-    if archive and archive.exists():
+    container.check_space(profile)
+    if archive.exists():
         print(f"read-benchmark: restoring {archive.name}", file=sys.stderr)
         container.restore(archive)
         container.start(profile)
     else:
         container.start(profile)
-        benchmark(container, "--setup-only", *arguments)
-        if archive:
-            print(f"read-benchmark: archiving the seeded data as {archive.name}", file=sys.stderr)
-            docker("stop", "--timeout", "300", container.name)
-            container.archive(archive)
-            docker("start", container.name)
-            container.wait()
+        benchmark(binaries, container, "--setup-only", *arguments)
+        print(f"read-benchmark: archiving the seeded data as {archive.name}", file=sys.stderr)
+        docker("stop", "--timeout", "300", container.name)
+        container.archive(archive)
+        replace_older(archive)
+        docker("start", container.name)
+        container.wait()
 
 
-def measure_seeded(container: Container, arguments: list[str]) -> str:
+def measure_seeded(binaries: Build, container: Container, arguments: list[str]) -> str:
     """Migrates and analyzes the seeded schema, measures it and returns its name."""
     schema = container.psql(
         "--tuples-only", "--no-align", "--command", r"select nspname from pg_namespace where nspname like 'ledger\_benchmark\_%'"
@@ -226,9 +306,9 @@ def measure_seeded(container: Container, arguments: list[str]) -> str:
         message = f"expected one benchmark schema, found: {schema!r}"
         raise BenchmarkError(message)
     environment = {**os.environ, "LEDGER_DATABASE_URL": f"{container.url}?options=-c%20search_path%3D{schema}"}
-    run("cargo", "run", "--quiet", "--locked", "--release", "--bin", "ledger", "--", "migrate", env=environment)
+    run(binaries.ledger, "migrate", env=environment)
     _ = container.psql("--command", "vacuum analyze")
-    benchmark(container, "--schema", schema, *arguments)
+    benchmark(binaries, container, "--schema", schema, *arguments)
     return schema
 
 
@@ -242,20 +322,20 @@ def report_kept(container: Container, schema: str) -> None:
         print(f"read-benchmark: {line}", file=sys.stderr)
 
 
-def reuse(container: Container, arguments: list[str]) -> None:
+def reuse(binaries: Build, container: Container, arguments: list[str]) -> None:
     if not container.exists():
         message = "this checkout has no kept database; seed one with --keep first"
         raise BenchmarkError(message)
     profile = container.profile()
-    if any(profile_value(name, arguments) for name, _ in PROFILE_FLAGS):
-        if normalized_profile(arguments) != profile:
+    if any(profile_value(name, arguments) for name in PROFILE_FLAGS):
+        if normalized_profile(binaries, arguments) != profile:
             message = f"the kept database has the profile {profile}; give no profile flags or these"
             raise BenchmarkError(message)
     else:
         arguments = [*profile.split(), *arguments]
     docker("start", container.name)
     container.wait()
-    report_kept(container, measure_seeded(container, arguments))
+    report_kept(container, measure_seeded(binaries, container, arguments))
 
 
 def keep_new(container: Container) -> None:
@@ -278,12 +358,12 @@ def main(arguments: list[str]) -> int:
             raise BenchmarkError(message)
     keep, reused = KEEP in arguments, REUSE in arguments
     arguments = [argument for argument in arguments if argument not in (KEEP, REUSE)]
-    run("cargo", "build", "--locked", "--release", "--example", "read-benchmark", "--bin", "ledger")
+    binaries = build()
     if reused:
-        reuse(Container(kept_name(repository)), arguments)
+        reuse(binaries, Container(kept_name(repository)), arguments)
         return 0
-    archive = cached_archive(repository, arguments)
-    profile = normalized_profile(arguments)
+    profile = normalized_profile(binaries, arguments)
+    archive = cached_archive(repository, profile)
     if keep:
         container = Container(kept_name(repository))
         keep_new(container)
@@ -291,8 +371,8 @@ def main(arguments: list[str]) -> int:
         container = Container(f"ledger-benchmark-{int(time.time())}-{os.getpid()}")
     schema = ""
     try:
-        seed(container, archive, profile, arguments)
-        schema = measure_seeded(container, arguments)
+        seed(binaries, container, archive, profile, arguments)
+        schema = measure_seeded(binaries, container, arguments)
     finally:
         if keep and schema:
             report_kept(container, schema)
