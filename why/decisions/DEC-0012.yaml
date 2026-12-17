@@ -1,0 +1,30 @@
+id: DEC-0012
+name: Facts Are Kept Without Retention and Partitioned Only When Needed
+context: >-
+  The scale profile of REQ-0063 has 50,000 attestations a day with 20 results
+  each, which grows attestations by about 18 million rows and
+  attestation_results by about 365 million rows a year. The ledger has no
+  retention and no partitioning. Rule result aggregates, state intervals and
+  commit summaries are maintained when a fact arrives, so reads do not scan
+  the raw rows. An operator has not yet asked to delete facts, and no
+  measurement has shown that the size of the tables costs latency.
+decision: >-
+  The ledger does not delete or expire facts until an operator requires it.
+  Once retention is required, or a measurement shows that the size of
+  attestations and attestation_results costs latency, both tables are
+  partitioned by range of the UUIDv7 of their IDs, whose leading bits are
+  the time of creation. The existing table becomes the first partition: a
+  check constraint on the ID range is added NOT VALID and validated in a
+  separate step, and the table is then attached, so that no step holds an
+  exclusive lock for long. Aggregates and histories never require old raw
+  rows to exist. Only a backfill is limited to the raw rows that are present.
+rationale: >-
+  Deleting facts without a requirement loses evidence that cannot be
+  recovered, and partitioning without a measured need adds operational cost.
+  Partitioning by the ID range lets old data leave by detaching a partition
+  and keeps its indexes small without rewriting a table. Adding the constraint
+  NOT VALID takes only a short lock and validating it afterwards does not
+  block writes, and a validated constraint lets PostgreSQL attach the
+  existing table without scanning it under an exclusive lock. Because aggregates
+  and histories are maintained at ingest and never read the raw rows again,
+  retention later removes only the raw rows and leaves the reads unchanged.

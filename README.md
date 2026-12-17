@@ -151,4 +151,6 @@ buffer usage via `auto_explain`. It then times the writes that keep policy
 state, the ingest of a check attestation with a passing result for each member
 of its two bound Rule Sets, the change of a binding and the
 registration of a policy version for the repositories of the first owner, in the
-same way, and replays the slowest. The benchmark runs on demand.
+same way, and replays the slowest. Right after seeding it prints the storage
+of the tables that the ingest writes, with their indexes and TOAST data, per
+1,000 attestations. The benchmark runs on demand.

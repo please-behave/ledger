@@ -191,6 +191,7 @@ async fn main() -> Result<()> {
         scale.access_per_repository,
         data.policies.len(),
     );
+    report_storage(&pool).await?;
     if args.setup_only {
         return Ok(());
     }
@@ -263,6 +264,44 @@ async fn main() -> Result<()> {
             writes::send(&router, route, body).await?;
         }
     }
+    Ok(())
+}
+
+/// The tables that the ingest of an attestation writes to, apart from the small ones.
+const INGEST_TABLES: [&str; 5] = [
+    "attestations",
+    "attestation_results",
+    "rule_result_days",
+    "rule_result_totals",
+    "repository_state_intervals",
+];
+
+/// Prints the storage of the ingest tables, with their indexes and TOAST data, per 1,000
+/// attestations of the seeded schema, which the growth estimates of the retention decision use.
+async fn report_storage(pool: &PgPool) -> Result<()> {
+    let attestations: i64 = sqlx::query_scalar("select count(*) from attestations")
+        .fetch_one(pool)
+        .await?;
+    anyhow::ensure!(attestations > 0, "the fixture has no attestations");
+    println!(
+        "\nStorage per 1,000 attestations ({attestations} attestations), including indexes\n\
+         Total kB  Indexes kB      Rows  Table"
+    );
+    let mut total = 0.0;
+    let mut indexes_total = 0.0;
+    for table in INGEST_TABLES {
+        let (size, indexes, rows): (f64, f64, i64) = sqlx::query_as(AssertSqlSafe(format!(
+            "select pg_total_relation_size('{table}')::float8 / 1024 * 1000 / $1, \
+             pg_indexes_size('{table}')::float8 / 1024 * 1000 / $1, (select count(*) from {table})"
+        )))
+        .bind(attestations)
+        .fetch_one(pool)
+        .await?;
+        total += size;
+        indexes_total += indexes;
+        println!("{size:8.1}  {indexes:10.1}  {rows:>8}  {table}");
+    }
+    println!("{total:8.1}  {indexes_total:10.1}  {:>8}  all of them", "");
     Ok(())
 }
 
