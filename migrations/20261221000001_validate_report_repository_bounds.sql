@@ -1,0 +1,8 @@
+set local lock_timeout = '1s';
+
+alter table repository_state_intervals validate constraint repository_state_intervals_repository_check;
+alter table rule_result_days validate constraint rule_result_days_repository_check;
+alter table rule_result_totals validate constraint rule_result_totals_repository_check;
+alter table commit_summaries validate constraint commit_summaries_repository_check;
+alter table commit_summary_runs validate constraint commit_summary_runs_repository_check;
+alter table rule_set_versions_seen validate constraint rule_set_versions_seen_repository_check;

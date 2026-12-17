@@ -24,7 +24,7 @@ scope:
   - >-
     Defines the tables for the current and historical property values of repositories and for the normalized classes, assignments, stages and waivers of policy registrations.
   - >-
-    Defines the tables for state intervals, monitoring events, rule result aggregates, commit summaries and Rule Set versions seen, and the result duration column.
+    Defines the tables for state intervals, monitoring events, rule result aggregates, commit summaries and Rule Set versions seen, keyed by repository identities of up to 2,048 characters as the gateway's ingest contracts bound them, and the result duration column.
   - >-
     Defines the tables for the current attestations, deployments, release, head, evidenced head and Rule Set completeness of each repository and the indexes that serve their rebuild.
   - >-
@@ -148,6 +148,8 @@ files:
   - migrations/20261219000014_index_commit_summaries_by_first_check.sql
   - migrations/20261219000015_index_rule_set_versions_by_version.sql
   - migrations/20261220000000_seed_monitoring_events.sql
+  - migrations/20261221000000_widen_report_repository_bounds.sql
+  - migrations/20261221000001_validate_report_repository_bounds.sql
 depends_on:
   - COMP-0001
   - COMP-0003

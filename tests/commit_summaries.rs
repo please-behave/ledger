@@ -48,7 +48,7 @@ async fn send(address: SocketAddr, route: &'static str, body: Value) -> String {
     let (status, body) = tokio::task::spawn_blocking(move || post(address, route, &body))
         .await
         .expect("the request finishes");
-    assert!(status == 200 || status == 201, "{status} {body}");
+    assert!(status == 200 || status == 201, "{route}: {status} {body}");
     body
 }
 
@@ -430,4 +430,64 @@ async fn the_backfill_derives_summaries_and_versions_once() {
         (summaries(&pool).await, runs(&pool).await, seen(&pool).await),
         ingested
     );
+}
+
+// @verifies REQ-0125, REQ-0128: a repository identity longer than 256 characters, up to the
+// gateway's bound of 2,048, is ingested and kept in the rule result aggregates and commit summaries.
+#[tokio::test]
+async fn a_long_repository_name_is_kept_in_the_report_tables() {
+    let postgres = postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_open_service(pool.clone()).await;
+    let repository = format!("github.com/owner/{}", "n".repeat(2048 - 17));
+    let result = json!({"id": "format", "kind": "check", "status": "PASS",
+                        "rule": {"source": RULES, "path": "checks", "id": "format",
+                                 "version": "1.0", "digest": "v1:sha256:example"}});
+    send(
+        address,
+        "/v1/attestations",
+        json!({
+            "sender": SENDER,
+            "attestation": {
+                "schema_version": 1, "repository": repository, "run_id": RUN_A,
+                "execution_points": ["pre-commit"], "overall": "PASS", "results": [result]
+            }
+        }),
+    )
+    .await;
+    send(
+        address,
+        "/v1/pushes",
+        json!({
+            "repository": repository, "sender": SENDER, "truncated": false,
+            "commits": [{"commit": FIRST, "run_ids": [RUN_A]}],
+            "ref_updates": [{"ref": "refs/heads/main", "old": null, "new": FIRST}]
+        }),
+    )
+    .await;
+    send(
+        address,
+        "/v1/attestations",
+        json!({
+            "sender": "ci",
+            "attestation": {
+                "schema_version": 1, "repository": repository, "commit": FIRST,
+                "execution_points": ["check"], "overall": "PASS", "results": [result]
+            }
+        }),
+    )
+    .await;
+
+    let counts: (i64, i64, i64, i64) = sqlx::query_as(
+        "select (select count(*) from rule_result_days where repository = $1),
+                (select count(*) from rule_result_totals where repository = $1),
+                (select count(*) from commit_summaries where repository = $1
+                   and first_push_at is not null and first_check_at is not null),
+                (select count(*) from commit_summary_runs where repository = $1)",
+    )
+    .bind(&repository)
+    .fetch_one(&pool)
+    .await
+    .expect("read the report tables");
+    assert_eq!(counts, (2, 2, 1, 1));
 }
