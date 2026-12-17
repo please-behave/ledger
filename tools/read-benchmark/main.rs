@@ -29,8 +29,8 @@ use uuid::Uuid;
 #[command(about = "Seed and benchmark the ledger reads in a new PostgreSQL schema")]
 struct Args {
     /// PostgreSQL URL for a disposable database, using a role that can load `auto_explain`.
-    #[arg(long)]
-    database_url: String,
+    #[arg(long, required_unless_present = "print_profile")]
+    database_url: Option<String>,
     /// Benchmark an already seeded schema of an earlier run instead of creating and seeding one.
     /// The volumes and the seed must be those of the run that seeded it. The migrations and the
     /// rebuild of the current state still run.
@@ -75,6 +75,13 @@ struct Args {
     /// Seeds the schema and exits without measuring.
     #[arg(long)]
     setup_only: bool,
+    /// Replays every measured read once with `auto_explain` instead of only the slowest reads over
+    /// budget.
+    #[arg(long)]
+    explain: bool,
+    /// Prints the seed and volumes as flags, defaults included, and exits.
+    #[arg(long)]
+    print_profile: bool,
 }
 
 const OVERVIEW_BUDGET: Duration = Duration::from_millis(500);
@@ -118,6 +125,24 @@ impl Args {
             results_per_attestation: self.results,
         }
     }
+
+    /// The flags that determine the seeded data, each with its value, in a fixed order.
+    fn profile(&self) -> String {
+        format!(
+            "--seed {} --repositories {} --attestations {} --results {} --owners {} --viewers {} \
+             --access-per-repository {} --bindings {} --assignments {} --classes {}",
+            self.seed,
+            self.repositories,
+            self.attestations,
+            self.results,
+            self.owners,
+            self.viewers,
+            self.access_per_repository,
+            self.bindings,
+            self.assignments,
+            self.classes,
+        )
+    }
 }
 
 #[tokio::main]
@@ -125,8 +150,14 @@ async fn main() -> Result<()> {
     let args = Args::parse();
     let scale = args.scale();
     scale.validate().map_err(anyhow::Error::msg)?;
+    if args.print_profile {
+        println!("{}", args.profile());
+        return Ok(());
+    }
     let options: PgConnectOptions = args
         .database_url
+        .as_deref()
+        .context("--database-url is required")?
         .parse()
         .context("invalid PostgreSQL URL")?;
     let mut setup = PgConnection::connect_with(&options)
@@ -226,36 +257,20 @@ async fn main() -> Result<()> {
         reads::cases(&router, sample, data.busy_commit(), policy).await?,
         &args.reads,
     )?;
-    let mut over_budget = measure(&router, cases, &args).await?;
+    let (measured, over_budget) = measure(&router, cases, &args).await?;
     let writes = if args.reads.is_empty() {
         write_operations(&router, &data, policy, &args).await?
     } else {
         Vec::new()
     };
 
-    // Enable PostgreSQL's EXPLAIN (ANALYZE, BUFFERS) instrumentation only for replay.
-    sqlx::raw_sql(
-        "set auto_explain.log_analyze = on; set auto_explain.log_buffers = on; \
-         set auto_explain.log_level = notice; set client_min_messages = notice; \
-         set auto_explain.log_min_duration = 0",
-    )
-    .execute(&pool)
-    .await?;
-    let notices = tracing_subscriber::fmt::layer()
-        .without_time()
-        .with_level(false)
-        .with_target(false)
-        .with_ansi(false)
-        .with_writer(std::io::stdout);
-    let subscriber = tracing_subscriber::registry()
-        .with(notices)
-        .with(filter_fn(|metadata| {
-            metadata.target() == "sqlx::postgres::notice"
-        }));
-    tracing::subscriber::set_global_default(subscriber)?;
-    over_budget
-        .sort_unstable_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
-    for (_, uri) in over_budget.iter().take(3) {
+    enable_explain(&pool).await?;
+    let replayed = if args.explain {
+        measured
+    } else {
+        slowest(over_budget)
+    };
+    for uri in &replayed {
         println!("\nEXPLAIN (ANALYZE, BUFFERS) via auto_explain: GET {uri}");
         reads::get(&router, uri).await?;
     }
@@ -269,6 +284,42 @@ async fn main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Enables PostgreSQL's EXPLAIN (ANALYZE, BUFFERS) instrumentation, only for the replay, and prints
+/// the plans it logs.
+async fn enable_explain(pool: &PgPool) -> Result<()> {
+    sqlx::raw_sql(
+        "set auto_explain.log_analyze = on; set auto_explain.log_buffers = on; \
+         set auto_explain.log_level = notice; set client_min_messages = notice; \
+         set auto_explain.log_min_duration = 0",
+    )
+    .execute(pool)
+    .await?;
+    let notices = tracing_subscriber::fmt::layer()
+        .without_time()
+        .with_level(false)
+        .with_target(false)
+        .with_ansi(false)
+        .with_writer(std::io::stdout);
+    let subscriber = tracing_subscriber::registry()
+        .with(notices)
+        .with(filter_fn(|metadata| {
+            metadata.target() == "sqlx::postgres::notice"
+        }));
+    tracing::subscriber::set_global_default(subscriber)?;
+    Ok(())
+}
+
+/// The three reads over budget with the highest medians.
+fn slowest(mut over_budget: Vec<(Duration, String)>) -> Vec<String> {
+    over_budget
+        .sort_unstable_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
+    over_budget
+        .into_iter()
+        .take(3)
+        .map(|(_, uri)| uri)
+        .collect()
 }
 
 /// The tables that the ingest of an attestation writes to, apart from the small ones.
@@ -383,11 +434,14 @@ async fn write_operations(
     Ok(timings)
 }
 
+/// Times the reads and returns those it measured, without the cancelled ones, and those over
+/// budget with their medians.
 async fn measure(
     router: &axum::Router,
     cases: Vec<String>,
     args: &Args,
-) -> Result<Vec<(Duration, String)>> {
+) -> Result<(Vec<String>, Vec<(Duration, String)>)> {
+    let mut measured = Vec::new();
     let mut over_budget = Vec::new();
     println!(
         "Median ms     p95 ms  Budget x  Entries  Read ({} timed requests after warm-up)",
@@ -426,11 +480,12 @@ async fn measure(
             budget_factor(p95, Some(budget))
         );
         if p95 > budget {
-            over_budget.push((median, uri));
+            over_budget.push((median, uri.clone()));
         }
+        measured.push(uri);
     }
 
-    Ok(over_budget)
+    Ok((measured, over_budget))
 }
 
 fn summarize(samples: &mut [Duration]) -> (Duration, Duration) {

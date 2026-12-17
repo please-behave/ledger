@@ -7,9 +7,11 @@ description: >-
   at its variant with 3,000,000 access rows, so that the same seed and volumes
   produce the same records. It must run against a PostgreSQL container that
   it starts and removes with its storage when the run ends, also when the
-  run fails or is interrupted, and it may restore an archived seeded state
+  run fails or is interrupted, unless the run is asked to keep it. A kept
+  database, one per checkout, must be measurable again without seeding. It
+  may restore an archived seeded state
   of the same seed, volumes, PostgreSQL major version and dataset generator
-  instead of seeding again. Before it measures a restored state, it must
+  instead of seeding again. Before it measures a restored or kept state, it must
   move the seeded read times that the reads honour only for a limited time,
   so that the restored state is as fresh as right after seeding. It must fail
   instead of measuring when a read that should return entries returns none.
@@ -21,8 +23,9 @@ description: >-
   busy repository,
   it must report the median, the 95th percentile and the factor of that
   percentile to the budget of REQ-0063, and it must print the query plans of
-  the reads over budget. It must write its report outside the repository, and
-  no report or measured number is committed.
+  the reads over budget, and on request of every measured read. It must
+  write its report outside the repository, and no report or measured number
+  is committed.
 rationale: >-
   A repeatable benchmark with the factor to each budget makes a regression
   at scale visible and shows where it comes from, while numbers measured on

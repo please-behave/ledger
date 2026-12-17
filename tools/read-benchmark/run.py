@@ -1,9 +1,11 @@
 """Run the read benchmark against a PostgreSQL container that it starts and removes with its volume.
 
-Usage: run.py [benchmark flags]. LEDGER_BENCHMARK_CACHE names a directory outside the repository for
-archives of the seeded data directory.
+Usage: run.py [--keep | --reuse] [benchmark flags]. LEDGER_BENCHMARK_CACHE names a directory outside
+the repository for archives of the seeded data directory. --keep leaves the container of the checkout
+running for --reuse, which measures against it again without seeding.
 """
 
+import hashlib
 import os
 import re
 import signal
@@ -34,7 +36,10 @@ PROFILE_FLAGS = (
     ("assignments", "as"),
     ("classes", "cl"),
 )
-TASK_FLAGS = ("--database-url", "--schema", "--setup-only")
+TASK_FLAGS = ("--database-url", "--schema", "--setup-only", "--print-profile")
+KEEP = "--keep"
+REUSE = "--reuse"
+PROFILE_LABEL = "ledger-benchmark.profile"
 SCHEMA = re.compile(r"ledger_benchmark_[0-9a-f]{32}")
 READY_SECONDS = 120
 
@@ -86,18 +91,31 @@ def cached_archive(repository: Path, arguments: list[str]) -> Path | None:
     return cache / f"{fingerprint(arguments)}.tar.zst"
 
 
+def kept_name(repository: Path) -> str:
+    """The name of the one kept container of a checkout."""
+    return f"ledger-benchmark-kept-{hashlib.sha256(str(repository).encode()).hexdigest()[:12]}"
+
+
 @final
 class Container:
-    def __init__(self) -> None:
-        self.name = f"ledger-benchmark-{int(time.time())}-{os.getpid()}"
+    def __init__(self, name: str) -> None:
+        self.name = name
         self.url = ""
 
-    def start(self) -> None:
+    def exists(self) -> bool:
+        return subprocess.run(("docker", "container", "inspect", self.name), check=False, capture_output=True).returncode == 0
+
+    def profile(self) -> str:
+        return output("docker", "container", "inspect", "--format", f'{{{{index .Config.Labels "{PROFILE_LABEL}"}}}}', self.name)
+
+    def start(self, profile: str) -> None:
         docker(
             "run",
             "--detach",
             "--name",
             self.name,
+            "--label",
+            f"{PROFILE_LABEL}={profile}",
             "--env",
             f"POSTGRES_PASSWORD={PASSWORD}",
             "--env",
@@ -171,20 +189,25 @@ class Container:
         _ = subprocess.run(("docker", "volume", "rm", self.name), check=False, capture_output=True)
 
 
+TOOL = ("cargo", "run", "--quiet", "--locked", "--release", "--example", "read-benchmark", "--")
+
+
 def benchmark(container: Container, *arguments: str) -> None:
-    run(
-        "cargo", "run", "--quiet", "--locked", "--release", "--example", "read-benchmark", "--", "--database-url", container.url, *arguments
-    )
+    run(*TOOL, "--database-url", container.url, *arguments)
 
 
-def measure(container: Container, archive: Path | None, arguments: list[str]) -> None:
+def normalized_profile(arguments: list[str]) -> str:
+    return output(*TOOL, "--print-profile", *arguments)
+
+
+def seed(container: Container, archive: Path | None, profile: str, arguments: list[str]) -> None:
     docker("volume", "create", container.name)
     if archive and archive.exists():
         print(f"read-benchmark: restoring {archive.name}", file=sys.stderr)
         container.restore(archive)
-        container.start()
+        container.start(profile)
     else:
-        container.start()
+        container.start(profile)
         benchmark(container, "--setup-only", *arguments)
         if archive:
             print(f"read-benchmark: archiving the seeded data as {archive.name}", file=sys.stderr)
@@ -192,6 +215,10 @@ def measure(container: Container, archive: Path | None, arguments: list[str]) ->
             container.archive(archive)
             docker("start", container.name)
             container.wait()
+
+
+def measure_seeded(container: Container, arguments: list[str]) -> str:
+    """Migrates and analyzes the seeded schema, measures it and returns its name."""
     schema = container.psql(
         "--tuples-only", "--no-align", "--command", r"select nspname from pg_namespace where nspname like 'ledger\_benchmark\_%'"
     )
@@ -202,6 +229,39 @@ def measure(container: Container, archive: Path | None, arguments: list[str]) ->
     run("cargo", "run", "--quiet", "--locked", "--release", "--bin", "ledger", "--", "migrate", env=environment)
     _ = container.psql("--command", "vacuum analyze")
     benchmark(container, "--schema", schema, *arguments)
+    return schema
+
+
+def report_kept(container: Container, schema: str) -> None:
+    for line in (
+        f"kept the database in container {container.name} for --reuse",
+        f"URL: {container.url}",
+        f"schema: {schema}",
+        f"remove it with: docker rm --force {container.name} && docker volume rm {container.name}",
+    ):
+        print(f"read-benchmark: {line}", file=sys.stderr)
+
+
+def reuse(container: Container, arguments: list[str]) -> None:
+    if not container.exists():
+        message = "this checkout has no kept database; seed one with --keep first"
+        raise BenchmarkError(message)
+    profile = container.profile()
+    if any(profile_value(name, arguments) for name, _ in PROFILE_FLAGS):
+        if normalized_profile(arguments) != profile:
+            message = f"the kept database has the profile {profile}; give no profile flags or these"
+            raise BenchmarkError(message)
+    else:
+        arguments = [*profile.split(), *arguments]
+    docker("start", container.name)
+    container.wait()
+    report_kept(container, measure_seeded(container, arguments))
+
+
+def keep_new(container: Container) -> None:
+    if container.exists():
+        print(f"read-benchmark: replacing the kept database {container.name}", file=sys.stderr)
+        container.remove()
 
 
 def terminate(_signal: int, _frame: FrameType | None) -> None:
@@ -216,13 +276,28 @@ def main(arguments: list[str]) -> int:
         if argument.split("=", 1)[0] in TASK_FLAGS:
             message = f"{argument} is set by the task; use the manual command of the README for an existing database"
             raise BenchmarkError(message)
-    archive = cached_archive(repository, arguments)
+    keep, reused = KEEP in arguments, REUSE in arguments
+    arguments = [argument for argument in arguments if argument not in (KEEP, REUSE)]
     run("cargo", "build", "--locked", "--release", "--example", "read-benchmark", "--bin", "ledger")
-    container = Container()
+    if reused:
+        reuse(Container(kept_name(repository)), arguments)
+        return 0
+    archive = cached_archive(repository, arguments)
+    profile = normalized_profile(arguments)
+    if keep:
+        container = Container(kept_name(repository))
+        keep_new(container)
+    else:
+        container = Container(f"ledger-benchmark-{int(time.time())}-{os.getpid()}")
+    schema = ""
     try:
-        measure(container, archive, arguments)
+        seed(container, archive, profile, arguments)
+        schema = measure_seeded(container, arguments)
     finally:
-        container.remove()
+        if keep and schema:
+            report_kept(container, schema)
+        else:
+            container.remove()
     return 0
 
 

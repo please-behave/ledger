@@ -86,6 +86,21 @@ runs `VACUUM ANALYZE` before it measures. With `--read` and a route path, such
 as `--read /v1/policy-bindings/summary`, a run measures only the reads of that
 route and no writes; repeat the flag for several routes.
 
+To measure again after a code change without seeding, add `--keep` to the
+task: it leaves the container running and prints its name, URL, schema and the
+command that removes it. Each checkout has one kept database, whose container
+name contains a hash of the repository path; a new `--keep` replaces it. A run
+with `--reuse` instead measures that database again: it applies the migrations,
+runs `VACUUM ANALYZE` and measures, with the profile the database was seeded
+with when the run gives no profile flags. `--explain` replays every measured
+read once and prints its plan, not only the slowest reads over budget; with
+`--read` it prints the plans of the reads of that route.
+
+```sh
+mise run read-benchmark -- --keep
+mise run read-benchmark -- --reuse --explain --read /v1/policy-bindings/summary
+```
+
 To benchmark a PostgreSQL 17 or later database of your own, use a role that
 can create schemas and load the PostgreSQL `auto_explain` module, and run the
 tool directly with the same flags and its URL:
@@ -151,7 +166,7 @@ fails when a read returns no entries, apart from the overview filtered by one
 outcome, whose entries depend on the fixture. The budgets are 100 ms for
 ingest, 500 ms for the repository overview, 5 s for the reports and 250 ms for
 every other read. A factor above 1 is over budget. It replays the three reads
-over budget with the highest medians and prints PostgreSQL's plans with actual execution statistics and
+over budget with the highest medians, or with `--explain` every measured read, and prints PostgreSQL's plans with actual execution statistics and
 buffer usage via `auto_explain`. It then times the writes that keep policy
 state, the ingest of a check attestation with a passing result for each member
 of its two bound Rule Sets, the change of a binding and the
