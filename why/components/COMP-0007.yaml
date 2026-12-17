@@ -44,7 +44,7 @@ scope:
   - >-
     Serves the paged and filtered reads of attestations, rules, Rule Sets, releases, deployments and commit evidence.
   - >-
-    Serves the reports over a period from the state intervals, monitoring events, waivers and policy histories of the visible repositories of a scope, and evaluates the policies of one repository as they stood at the end of a day.
+    Serves the reports over a period from the state intervals, monitoring events, waivers, policy histories, rule result aggregates and commit summaries of the visible repositories of a scope, and evaluates the policies of one repository as they stood at the end of a day.
   - >-
     Plans every statement of every pool connection with its actual parameter values.
 out_of_scope:
@@ -84,6 +84,11 @@ files:
   - src/report_count.sql
   - src/report_point_in_time.sql
   - src/report_point_in_time_select.sql
+  - src/report_rule_effectiveness.sql
+  - src/report_rule_series.sql
+  - src/report_hook_friction.sql
+  - src/report_hook_friction_rules.sql
+  - src/report_hook_coverage.sql
   - migrations/20261121000000_create_attestations.sql
   - migrations/20261122000000_add_rule_identity.sql
   - migrations/20261122000001_index_rule_identity_version.sql
@@ -254,3 +259,6 @@ requirements:
   - REQ-0132
   - REQ-0133
   - REQ-0134
+  - REQ-0135
+  - REQ-0136
+  - REQ-0137

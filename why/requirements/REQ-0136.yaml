@@ -1,0 +1,17 @@
+id: REQ-0136
+name: Report Hook Friction
+area: platform
+description: >-
+  `GET /v1/reports/hook-friction` must count, over the commits of the visible
+  repositories in scope first pushed within the period, per day and over the
+  period and per execution point, the commits with runs and with more than one
+  run, their runs and runs not passed, the mean runs per commit with runs and
+  the share with more than one run, and must rank the rule versions per
+  execution point by their failures in the runs not passed that resolve to
+  these commits, bounded to 100 entries with their total.
+rationale: >-
+  How often developers and agents must retry before a commit passes the local
+  hooks, and which rules cause it, is the question of the hook friction report.
+decisions:
+  - why:DEC-0047
+  - why:DEC-0048

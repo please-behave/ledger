@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Rule effectiveness report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["repositories", "failed", "never_failed", "series"],
+  "properties": {
+    "repositories": { "$ref": "compliance-report.schema.json#/$defs/count" },
+    "failed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["total", "entries"],
+      "properties": {
+        "total": { "$ref": "compliance-report.schema.json#/$defs/count" },
+        "entries": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["rule", "execution_point", "runs", "failures", "failure_rate", "last_failure"],
+            "properties": {
+              "rule": { "$ref": "#/$defs/rule" },
+              "execution_point": { "$ref": "#/$defs/executionPoint" },
+              "runs": { "type": "integer", "minimum": 1 },
+              "failures": { "type": "integer", "minimum": 1 },
+              "failure_rate": { "$ref": "#/$defs/share" },
+              "last_failure": { "$ref": "compliance-report.schema.json#/$defs/date" }
+            }
+          }
+        }
+      }
+    },
+    "never_failed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["total", "entries"],
+      "properties": {
+        "total": { "$ref": "compliance-report.schema.json#/$defs/count" },
+        "entries": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["rule", "execution_point", "runs"],
+            "properties": {
+              "rule": { "$ref": "#/$defs/rule" },
+              "execution_point": { "$ref": "#/$defs/executionPoint" },
+              "runs": { "type": "integer", "minimum": 1 }
+            }
+          }
+        }
+      }
+    },
+    "series": {
+      "anyOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["rule", "execution_point", "days"],
+          "properties": {
+            "rule": { "$ref": "#/$defs/rule" },
+            "execution_point": { "$ref": "#/$defs/executionPoint" },
+            "days": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 400,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["date", "runs", "failures"],
+                "properties": {
+                  "date": { "$ref": "compliance-report.schema.json#/$defs/date" },
+                  "runs": { "$ref": "compliance-report.schema.json#/$defs/count" },
+                  "failures": { "$ref": "compliance-report.schema.json#/$defs/count" }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "path", "id", "version"],
+      "properties": {
+        "source": { "type": "string", "maxLength": 256 },
+        "path": { "type": "string", "maxLength": 256 },
+        "id": { "type": "string", "minLength": 1 },
+        "version": { "type": "string", "maxLength": 64 }
+      }
+    },
+    "executionPoint": { "type": "string", "minLength": 1 },
+    "share": { "type": "number", "minimum": 0, "maximum": 1 }
+  }
+}

@@ -58,7 +58,9 @@ pub async fn cases(
         ("owner", bound.owner.as_str()),
     ];
     reads.push(uri("/v1/policy-bindings/summary", binding_query));
-    reads.extend(report_reads(&binding_query, &policy, &set, &required));
+    let reports = report_reads(&binding_query, &policy, &set, &required);
+    reads.push(rule_series_read(router, &reports[0]).await?);
+    reads.extend(reports);
     if let Some((repository, commit)) = &busy {
         let pushed = [("repository", repository.as_str()), ("commit", *commit)];
         reads.push(uri("/v1/commits/detail", pushed));
@@ -137,7 +139,14 @@ fn report_reads<'a>(
         renamed(set, ["rule_set_source", "rule_set_path", "rule_set_id"]),
     ];
     let mut reads = Vec::new();
-    for report in ["compliance", "violations", "exemptions"] {
+    for report in [
+        "rule-effectiveness",
+        "compliance",
+        "violations",
+        "exemptions",
+        "hook-friction",
+        "hook-coverage",
+    ] {
         for scope in &scopes {
             reads.push(uri(
                 &format!("/v1/reports/{report}"),
@@ -154,6 +163,34 @@ fn report_reads<'a>(
         [("repository", repository), ("date", today.as_str())],
     ));
     reads
+}
+
+/// The read of `report`, the rule effectiveness report of the owner, with the series of the rule
+/// that failed most there.
+async fn rule_series_read(router: &Router, report: &str) -> Result<String> {
+    let ranked: Value = serde_json::from_slice(&get(router, report).await?)?;
+    let entry = &ranked["failed"]["entries"][0];
+    let text = |value: &Value| value.as_str().map(str::to_owned);
+    let rule = &entry["rule"];
+    let (Some(source), Some(path), Some(id), Some(version), Some(point)) = (
+        text(&rule["source"]),
+        text(&rule["path"]),
+        text(&rule["id"]),
+        text(&rule["version"]),
+        text(&entry["execution_point"]),
+    ) else {
+        anyhow::bail!("the rule effectiveness report of the owner lists no failed rule");
+    };
+    let selection = Serializer::new(String::new())
+        .extend_pairs([
+            ("rule_source", source),
+            ("rule_path", path),
+            ("rule_id", id),
+            ("rule_version", version),
+            ("execution_point", point),
+        ])
+        .finish();
+    Ok(format!("{report}&{selection}"))
 }
 
 /// The values of a scope under the parameter names of the reports.

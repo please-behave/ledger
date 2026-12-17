@@ -9,9 +9,12 @@ history of status and policy outcomes (REQ-0121, REQ-0122) and the
 
 ## Scope and period
 
-The four report reads of the ledger, this one, the
-[violation duration](violation-report.md), the [exemptions](exemption-report.md)
-and the [point in time](point-in-time-report.md), share these rules. Every
+The report reads of the ledger, this one, the
+[violation duration](violation-report.md), the [exemptions](exemption-report.md),
+the [point in time](point-in-time-report.md), the
+[rule effectiveness](rule-effectiveness-report.md), the
+[hook friction](hook-friction-report.md) and the
+[hook coverage](hook-coverage-report.md), share these rules. Every
 query parameter appears at most once; a missing, repeated, unknown or invalid
 one returns `400`.
 

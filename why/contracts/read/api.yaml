@@ -326,3 +326,36 @@ contracts:
       - REQ-0117
       - REQ-0130
       - REQ-0134
+  - id: CON-0046
+    name: Rule Effectiveness Report
+    document: rule-effectiveness-report.md
+    schema: rule-effectiveness-report.schema.json
+    requirements:
+      - REQ-0063
+      - REQ-0078
+      - REQ-0080
+      - REQ-0117
+      - REQ-0130
+      - REQ-0135
+  - id: CON-0047
+    name: Hook Friction Report
+    document: hook-friction-report.md
+    schema: hook-friction-report.schema.json
+    requirements:
+      - REQ-0063
+      - REQ-0078
+      - REQ-0080
+      - REQ-0117
+      - REQ-0130
+      - REQ-0136
+  - id: CON-0048
+    name: Hook Coverage Report
+    document: hook-coverage-report.md
+    schema: hook-coverage-report.schema.json
+    requirements:
+      - REQ-0063
+      - REQ-0078
+      - REQ-0080
+      - REQ-0117
+      - REQ-0130
+      - REQ-0137

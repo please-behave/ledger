@@ -2,7 +2,7 @@ use crate::viewer_access::{Visibility, visible_repositories_sql};
 use chrono::NaiveDate;
 use serde::Serialize;
 use serde_json::{Value, json};
-use sqlx::{FromRow, PgPool, postgres::PgArguments, query::Query, types::Json};
+use sqlx::{FromRow, PgPool, Row, postgres::PgArguments, query::Query, types::Json};
 use std::collections::BTreeMap;
 
 // Each report over a period is the CTE `visible` of the viewer followed by `report_scope.sql`,
@@ -505,4 +505,362 @@ pub(crate) async fn point_in_time(
             "policies": [], "sets": []
         }),
     })
+}
+
+/// The most entries of a ranked list of a report; the report states how many there are.
+pub(crate) const MAX_RANKED: i64 = 100;
+
+/// A rule version at an execution point, as the rule result aggregates key it: a rule without
+/// metadata under its result ID with an empty source, path and version.
+pub(crate) struct RuleKey {
+    pub source: String,
+    pub path: String,
+    pub id: String,
+    pub version: String,
+    pub execution_point: String,
+}
+
+#[derive(FromRow)]
+struct RuleRow {
+    rule_source: String,
+    rule_path: String,
+    rule_local_id: String,
+    rule_version: String,
+    execution_point: String,
+}
+
+impl RuleRow {
+    fn rule(&self) -> Value {
+        json!({
+            "source": self.rule_source, "path": self.rule_path, "id": self.rule_local_id,
+            "version": self.rule_version
+        })
+    }
+}
+
+#[derive(FromRow)]
+struct EffectivenessRow {
+    #[sqlx(flatten)]
+    key: RuleRow,
+    runs: i64,
+    failures: i64,
+    last_failure: Option<NaiveDate>,
+    failed: bool,
+    total: i64,
+}
+
+/// A share of a count, or `null` without any.
+fn share(part: i64, whole: i64) -> Value {
+    if whole > 0 {
+        json!(exact(part) / exact(whole))
+    } else {
+        Value::Null
+    }
+}
+
+/// A non-negative count as a float, exact up to 2^53, from its upper and lower 32 bits.
+fn exact(count: i64) -> f64 {
+    let count = u64::try_from(count).unwrap_or_default();
+    let upper = u32::try_from(count >> 32).unwrap_or(u32::MAX);
+    let lower = u32::try_from(count & u64::from(u32::MAX)).unwrap_or_default();
+    f64::from(upper) * 4_294_967_296.0 + f64::from(lower)
+}
+
+fn ranked(total: i64, entries: Vec<Value>) -> Value {
+    json!({ "total": total, "entries": Value::Array(entries) })
+}
+
+fn period_dates(period: &Period) -> impl Iterator<Item = NaiveDate> + '_ {
+    period
+        .first
+        .iter_days()
+        .take_while(|day| *day <= period.last)
+}
+
+/// The runs and failures of each rule version and execution point in the visible repositories of
+/// the scope within the period, those that failed apart from those that never failed, and the runs
+/// and failures per day of a selected one.
+pub(crate) async fn rule_effectiveness(
+    pool: &PgPool,
+    scope: &Scope,
+    period: &Period,
+    rule: Option<&RuleKey>,
+    visible: Visibility,
+) -> Result<Value, sqlx::Error> {
+    let rows = bind_report(
+        report_statement!("report_rule_effectiveness.sql"),
+        visible,
+        scope,
+        period,
+    )
+    .bind(MAX_RANKED)
+    .fetch_all(pool)
+    .await?;
+    let (mut failed, mut never_failed) = ((0, Vec::new()), (0, Vec::new()));
+    for row in &rows {
+        let row = EffectivenessRow::from_row(row)?;
+        let rule = row.key.rule();
+        if row.failed {
+            failed.0 = row.total;
+            failed.1.push(json!({
+                "rule": rule, "execution_point": row.key.execution_point, "runs": row.runs,
+                "failures": row.failures, "failure_rate": share(row.failures, row.runs),
+                "last_failure": row.last_failure
+            }));
+        } else {
+            never_failed.0 = row.total;
+            never_failed.1.push(json!({
+                "rule": rule, "execution_point": row.key.execution_point, "runs": row.runs
+            }));
+        }
+    }
+    let series = match rule {
+        Some(rule) => Some(rule_series(pool, scope, period, rule, visible).await?),
+        None => None,
+    };
+    Ok(json!({
+        "repositories": repository_count(pool, scope, period, visible).await?,
+        "failed": ranked(failed.0, failed.1),
+        "never_failed": ranked(never_failed.0, never_failed.1),
+        "series": series
+    }))
+}
+
+async fn rule_series(
+    pool: &PgPool,
+    scope: &Scope,
+    period: &Period,
+    rule: &RuleKey,
+    visible: Visibility,
+) -> Result<Value, sqlx::Error> {
+    let rows = bind_report(
+        report_statement!("report_rule_series.sql"),
+        visible,
+        scope,
+        period,
+    )
+    .bind(&rule.source)
+    .bind(&rule.path)
+    .bind(&rule.id)
+    .bind(&rule.version)
+    .bind(&rule.execution_point)
+    .fetch_all(pool)
+    .await?;
+    let mut counted = BTreeMap::new();
+    for row in &rows {
+        let day: NaiveDate = row.try_get("day")?;
+        let counts: (i64, i64) = (row.try_get("runs")?, row.try_get("failures")?);
+        counted.insert(day, counts);
+    }
+    let days: Vec<Value> = period_dates(period)
+        .map(|date| {
+            let (runs, failures) = counted.get(&date).copied().unwrap_or_default();
+            json!({ "date": date, "runs": runs, "failures": failures })
+        })
+        .collect();
+    Ok(json!({
+        "rule": {
+            "source": rule.source, "path": rule.path, "id": rule.id, "version": rule.version
+        },
+        "execution_point": rule.execution_point,
+        "days": days
+    }))
+}
+
+#[derive(FromRow)]
+struct FrictionRow {
+    day: NaiveDate,
+    point: Option<String>,
+    commits: i64,
+    repeated: i64,
+    runs: i64,
+    runs_not_passed: i64,
+}
+
+/// The pushed commits, and per execution point those with runs and with more than one run, and
+/// their runs and runs not passed.
+#[derive(Default)]
+struct Friction {
+    commits: i64,
+    points: BTreeMap<String, [i64; 4]>,
+}
+
+impl Friction {
+    fn add(&mut self, row: &FrictionRow) {
+        match &row.point {
+            None => self.commits += row.commits,
+            Some(point) => {
+                let counts = self.points.entry(point.clone()).or_default();
+                for (count, value) in counts.iter_mut().zip([
+                    row.commits,
+                    row.repeated,
+                    row.runs,
+                    row.runs_not_passed,
+                ]) {
+                    *count += value;
+                }
+            }
+        }
+    }
+
+    fn points(&self) -> Vec<Value> {
+        self.points
+            .iter()
+            .map(|(point, [commits, repeated, runs, runs_not_passed])| {
+                json!({
+                    "execution_point": point, "commits_with_runs": commits,
+                    "commits_with_repeats": repeated, "runs": runs,
+                    "runs_not_passed": runs_not_passed, "mean_runs": share(*runs, *commits),
+                    "repeat_share": share(*repeated, *commits)
+                })
+            })
+            .collect()
+    }
+}
+
+/// The runs per commit of the visible repositories of the scope first pushed within the period,
+/// per day and execution point and over the period, and the rules whose failures held up most of
+/// them.
+pub(crate) async fn hook_friction(
+    pool: &PgPool,
+    scope: &Scope,
+    period: &Period,
+    visible: Visibility,
+) -> Result<Value, sqlx::Error> {
+    let rows = bind_report(
+        report_statement!("report_hook_friction.sql"),
+        visible,
+        scope,
+        period,
+    )
+    .fetch_all(pool)
+    .await?;
+    let mut days: BTreeMap<NaiveDate, Friction> = BTreeMap::new();
+    let mut total = Friction::default();
+    for row in &rows {
+        let row = FrictionRow::from_row(row)?;
+        days.entry(row.day).or_default().add(&row);
+        total.add(&row);
+    }
+    let rules = bind_report(
+        report_statement!("report_hook_friction_rules.sql"),
+        visible,
+        scope,
+        period,
+    )
+    .bind(MAX_RANKED)
+    .fetch_all(pool)
+    .await?;
+    let mut rules_total = 0;
+    let mut entries = Vec::new();
+    for row in &rules {
+        let key = RuleRow::from_row(row)?;
+        rules_total = row.try_get("total")?;
+        entries.push(json!({
+            "rule": key.rule(), "execution_point": key.execution_point,
+            "runs_not_passed": row.try_get::<i64, _>("runs_not_passed")?,
+            "commits": row.try_get::<i64, _>("commits")?
+        }));
+    }
+    let days: Vec<Value> = period_dates(period)
+        .map(|date| {
+            let day = days.remove(&date).unwrap_or_default();
+            json!({ "date": date, "commits": day.commits, "points": day.points() })
+        })
+        .collect();
+    Ok(json!({
+        "repositories": repository_count(pool, scope, period, visible).await?,
+        "commits": total.commits,
+        "points": total.points(),
+        "days": days,
+        "rules": ranked(rules_total, entries)
+    }))
+}
+
+#[derive(FromRow)]
+struct CoverageRow {
+    kind: String,
+    day: Option<NaiveDate>,
+    repository: Option<String>,
+    sender: Option<String>,
+    agent: Option<String>,
+    commits: i64,
+    covered: i64,
+    total: i64,
+}
+
+/// The share of the commits of the visible repositories of the scope first checked within the
+/// period to which local runs resolve, per day, per repository and per repository, sender and
+/// agent of their first check.
+pub(crate) async fn hook_coverage(
+    pool: &PgPool,
+    scope: &Scope,
+    period: &Period,
+    visible: Visibility,
+) -> Result<Value, sqlx::Error> {
+    let rows = bind_report(
+        report_statement!("report_hook_coverage.sql"),
+        visible,
+        scope,
+        period,
+    )
+    .bind(MAX_RANKED)
+    .fetch_all(pool)
+    .await?;
+    let mut days = BTreeMap::new();
+    let (mut repositories, mut senders) = ((0, Vec::new()), (0, Vec::new()));
+    let (mut commits, mut covered) = (0, 0);
+    for row in &rows {
+        let row = CoverageRow::from_row(row)?;
+        let counts = json!({
+            "commits": row.commits, "covered": row.covered,
+            "share": share(row.covered, row.commits)
+        });
+        let mut entry = json!({ "repository": row.repository });
+        match (row.kind.as_str(), row.day) {
+            ("day", Some(day)) => {
+                commits += row.commits;
+                covered += row.covered;
+                days.insert(day, (row.commits, row.covered));
+            }
+            ("repository", _) => {
+                merge(&mut entry, counts);
+                repositories.0 = row.total;
+                repositories.1.push(entry);
+            }
+            _ => {
+                merge(
+                    &mut entry,
+                    json!({ "sender": row.sender, "agent": row.agent }),
+                );
+                merge(&mut entry, counts);
+                senders.0 = row.total;
+                senders.1.push(entry);
+            }
+        }
+    }
+    let days: Vec<Value> = period_dates(period)
+        .map(|date| {
+            let (commits, covered) = days.get(&date).copied().unwrap_or_default();
+            json!({
+                "date": date, "commits": commits, "covered": covered,
+                "share": share(covered, commits)
+            })
+        })
+        .collect();
+    Ok(json!({
+        "repositories": repository_count(pool, scope, period, visible).await?,
+        "commits": commits,
+        "covered": covered,
+        "share": share(covered, commits),
+        "days": days,
+        "by_repository": ranked(repositories.0, repositories.1),
+        "by_sender": ranked(senders.0, senders.1)
+    }))
+}
+
+fn merge(entry: &mut Value, fields: Value) {
+    if let (Some(entry), Value::Object(fields)) = (entry.as_object_mut(), fields) {
+        entry.extend(fields);
+    }
 }

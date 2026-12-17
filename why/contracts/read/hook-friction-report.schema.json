@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Hook friction report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["repositories", "commits", "points", "days", "rules"],
+  "properties": {
+    "repositories": { "$ref": "compliance-report.schema.json#/$defs/count" },
+    "commits": { "$ref": "compliance-report.schema.json#/$defs/count" },
+    "points": { "$ref": "#/$defs/points" },
+    "days": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 400,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["date", "commits", "points"],
+        "properties": {
+          "date": { "$ref": "compliance-report.schema.json#/$defs/date" },
+          "commits": { "$ref": "compliance-report.schema.json#/$defs/count" },
+          "points": { "$ref": "#/$defs/points" }
+        }
+      }
+    },
+    "rules": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["total", "entries"],
+      "properties": {
+        "total": { "$ref": "compliance-report.schema.json#/$defs/count" },
+        "entries": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["rule", "execution_point", "runs_not_passed", "commits"],
+            "properties": {
+              "rule": { "$ref": "rule-effectiveness-report.schema.json#/$defs/rule" },
+              "execution_point": { "$ref": "rule-effectiveness-report.schema.json#/$defs/executionPoint" },
+              "runs_not_passed": { "type": "integer", "minimum": 1 },
+              "commits": { "type": "integer", "minimum": 1 }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "points": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "execution_point", "commits_with_runs", "commits_with_repeats", "runs", "runs_not_passed",
+          "mean_runs", "repeat_share"
+        ],
+        "properties": {
+          "execution_point": { "$ref": "rule-effectiveness-report.schema.json#/$defs/executionPoint" },
+          "commits_with_runs": { "type": "integer", "minimum": 1 },
+          "commits_with_repeats": { "$ref": "compliance-report.schema.json#/$defs/count" },
+          "runs": { "type": "integer", "minimum": 1 },
+          "runs_not_passed": { "$ref": "compliance-report.schema.json#/$defs/count" },
+          "mean_runs": { "type": "number", "minimum": 1 },
+          "repeat_share": { "$ref": "rule-effectiveness-report.schema.json#/$defs/share" }
+        }
+      }
+    }
+  }
+}

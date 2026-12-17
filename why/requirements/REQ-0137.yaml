@@ -1,0 +1,17 @@
+id: REQ-0137
+name: Report Hook Coverage
+area: platform
+description: >-
+  `GET /v1/reports/hook-coverage` must count, over the commits of the visible
+  repositories in scope first checked within the period, those to which local
+  runs resolve through a push record's link and their share, per day and over
+  the period, per repository and per repository, sender and agent of the check
+  attestation that first reported the commit, the latter two ranked from the
+  lowest share and bounded to 100 entries with their total. The contract must
+  name the known causes of a gap and must not call a gap a bypass.
+rationale: >-
+  Missing local evidence can be found per repository and sender without
+  claiming intent that the ledger cannot prove.
+decisions:
+  - why:DEC-0047
+  - why:DEC-0048

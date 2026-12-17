@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Hook coverage report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["repositories", "commits", "covered", "share", "days", "by_repository", "by_sender"],
+  "properties": {
+    "repositories": { "$ref": "compliance-report.schema.json#/$defs/count" },
+    "commits": { "$ref": "compliance-report.schema.json#/$defs/count" },
+    "covered": { "$ref": "compliance-report.schema.json#/$defs/count" },
+    "share": { "$ref": "#/$defs/optionalShare" },
+    "days": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 400,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["date", "commits", "covered", "share"],
+        "properties": {
+          "date": { "$ref": "compliance-report.schema.json#/$defs/date" },
+          "commits": { "$ref": "compliance-report.schema.json#/$defs/count" },
+          "covered": { "$ref": "compliance-report.schema.json#/$defs/count" },
+          "share": { "$ref": "#/$defs/optionalShare" }
+        }
+      }
+    },
+    "by_repository": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["total", "entries"],
+      "properties": {
+        "total": { "$ref": "compliance-report.schema.json#/$defs/count" },
+        "entries": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["repository", "commits", "covered", "share"],
+            "properties": {
+              "repository": { "type": "string" },
+              "commits": { "type": "integer", "minimum": 1 },
+              "covered": { "$ref": "compliance-report.schema.json#/$defs/count" },
+              "share": { "$ref": "rule-effectiveness-report.schema.json#/$defs/share" }
+            }
+          }
+        }
+      }
+    },
+    "by_sender": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["total", "entries"],
+      "properties": {
+        "total": { "$ref": "compliance-report.schema.json#/$defs/count" },
+        "entries": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["repository", "sender", "agent", "commits", "covered", "share"],
+            "properties": {
+              "repository": { "type": "string" },
+              "sender": { "$ref": "../ingest/attestation.schema.json#/properties/sender" },
+              "agent": {
+                "anyOf": [
+                  { "type": "null" },
+                  { "$ref": "../ingest/attestation.schema.json#/properties/attestation/properties/agent" }
+                ]
+              },
+              "commits": { "type": "integer", "minimum": 1 },
+              "covered": { "$ref": "compliance-report.schema.json#/$defs/count" },
+              "share": { "$ref": "rule-effectiveness-report.schema.json#/$defs/share" }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "optionalShare": {
+      "anyOf": [{ "type": "null" }, { "$ref": "rule-effectiveness-report.schema.json#/$defs/share" }]
+    }
+  }
+}

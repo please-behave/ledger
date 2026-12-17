@@ -102,7 +102,10 @@ impl World {
             tokio::task::spawn_blocking(move || post(address, route, &body.to_string()))
                 .await
                 .expect("write completes");
-        assert!(status == 200 || status == 204, "{status} {body}");
+        assert!(
+            status == 200 || status == 201 || status == 204,
+            "{status} {body}"
+        );
     }
 
     async fn register(&self, version: &str, document: Value) {
@@ -220,7 +223,8 @@ impl World {
             "compliance" => "compliance-report",
             "violations" => "violation-report",
             "exemptions" => "exemption-report",
-            _ => "point-in-time-report",
+            "point-in-time" => "point-in-time-report",
+            other => &format!("{other}-report"),
         };
         let errors: Vec<String> = validator(schema)
             .iter_errors(&body)
@@ -425,7 +429,7 @@ async fn the_compliance_report_of_a_rule_set_counts_it_per_owner() {
     assert_eq!(series(&single["days"], "outcomes", "failing"), [1]);
 }
 
-// @verifies REQ-0130: the scope and the period are validated, the period is at most 400 days up to today, and an invisible scope reports no repositories.
+// @verifies REQ-0130, REQ-0135, REQ-0136, REQ-0137: the scope and the period are validated, the period is at most 400 days up to today, and an invisible scope reports no repositories.
 #[tokio::test]
 async fn a_report_takes_one_scope_and_a_bounded_period() {
     let world = compliance_world().await;
@@ -441,7 +445,14 @@ async fn a_report_takes_one_scope_and_a_bounded_period() {
         "today counts the state now, which the platform sync recorded"
     );
 
-    for report in ["compliance", "violations", "exemptions"] {
+    for report in [
+        "compliance",
+        "violations",
+        "exemptions",
+        "rule-effectiveness",
+        "hook-friction",
+        "hook-coverage",
+    ] {
         for query in [
             format!("{ACME}&{}", period(-400, 0)),
             format!("{ACME}&{}", period(-1, 1)),
@@ -793,4 +804,422 @@ async fn the_point_in_time_report_states_what_applied_then() {
             "{query}"
         );
     }
+}
+
+const RULES: &str = "github.com/team/rules";
+const DEVELOPER: &str = "developer";
+
+fn sha(digit: char) -> String {
+    std::iter::repeat_n(digit, 40).collect()
+}
+
+fn rule(id: &str) -> Value {
+    json!({ "source": RULES, "path": "checks", "id": id, "version": "1.0" })
+}
+
+impl World {
+    /// A local run of the developer's agent with a result of `lint` and `test` each.
+    async fn run(&self, repository: &str, run_id: &str, point: &str, lint: &str, test: &str) {
+        let results: Vec<Value> = [("lint", lint), ("test", test)]
+            .into_iter()
+            .map(|(id, status)| {
+                let mut metadata = rule(id);
+                metadata["digest"] = json!("sha256:rule");
+                json!({ "id": id, "kind": "check", "status": status, "rule": metadata })
+            })
+            .collect();
+        let overall = if lint == "PASS" && test == "PASS" {
+            "PASS"
+        } else {
+            "FAIL"
+        };
+        self.submit(
+            "/v1/attestations",
+            json!({
+                "sender": DEVELOPER,
+                "attestation": {
+                    "schema_version": 1, "repository": format!("github.com/acme/{repository}"),
+                    "run_id": run_id, "agent": "claude", "execution_points": [point],
+                    "overall": overall, "results": results
+                }
+            }),
+        )
+        .await;
+    }
+
+    async fn push(&self, repository: &str, commit: &str, run_ids: &[&str]) {
+        self.submit(
+            "/v1/pushes",
+            json!({
+                "repository": format!("github.com/acme/{repository}"), "sender": DEVELOPER,
+                "truncated": false,
+                "commits": [{ "commit": commit, "run_ids": run_ids }],
+                "ref_updates": [{ "ref": "refs/heads/main", "old": null, "new": commit }]
+            }),
+        )
+        .await;
+    }
+
+    async fn check(&self, repository: &str, commit: &str, agent: Option<&str>) {
+        let mut attestation = json!({
+            "schema_version": 1, "repository": format!("github.com/acme/{repository}"),
+            "commit": commit, "execution_points": ["check"], "overall": "PASS", "results": []
+        });
+        if let Some(agent) = agent {
+            attestation["agent"] = json!(agent);
+        }
+        self.submit(
+            "/v1/attestations",
+            json!({ "sender": "ci", "attestation": attestation }),
+        )
+        .await;
+    }
+}
+
+fn run_id(number: u32) -> String {
+    format!("0190a000-0000-7000-8000-{number:012}")
+}
+
+/// Repositories `a` and `b` that the viewer sees and `c` that only a stranger sees. In `a`, a
+/// commit pushed and checked 40 days ago after a failing run, and today a commit with a failing
+/// and a passing pre-commit run and a pre-push run, a commit with one pre-commit run, a commit
+/// pushed without runs and a commit checked by an agent without being pushed. In `b`, a checked
+/// commit without runs, and in `c` a failing pushed run.
+async fn hook_world() -> World {
+    let mut world = World::start().await;
+    world
+        .sync(
+            "acme",
+            &[
+                ("a", &[VIEWER], json!({})),
+                ("b", &[VIEWER], json!({})),
+                ("c", &[STRANGER], json!({})),
+            ],
+        )
+        .await;
+    let old = sha('7');
+    world
+        .run("a", &run_id(7), "pre-commit", "FAIL", "PASS")
+        .await;
+    world.push("a", &old, &[&run_id(7)]).await;
+    world.check("a", &old, None).await;
+    world
+        .backdate("rule_result_days", "day", "true", at(-40, 9))
+        .await;
+    world
+        .backdate("commit_summaries", "first_push_at", "true", at(-40, 9))
+        .await;
+    world
+        .backdate("commit_summaries", "first_check_at", "true", at(-40, 10))
+        .await;
+
+    let (first, second, third, unpushed) = (sha('1'), sha('2'), sha('3'), sha('4'));
+    world
+        .run("a", &run_id(1), "pre-commit", "FAIL", "PASS")
+        .await;
+    world
+        .run("a", &run_id(2), "pre-commit", "PASS", "PASS")
+        .await;
+    world.run("a", &run_id(3), "pre-push", "PASS", "PASS").await;
+    world
+        .push("a", &first, &[&run_id(1), &run_id(2), &run_id(3)])
+        .await;
+    world
+        .run("a", &run_id(4), "pre-commit", "PASS", "PASS")
+        .await;
+    world.push("a", &second, &[&run_id(4)]).await;
+    world.push("a", &third, &[]).await;
+    for commit in [&first, &second, &third] {
+        world.check("a", commit, None).await;
+    }
+    world.check("a", &unpushed, Some("claude")).await;
+    world.check("b", &sha('5'), Some("bot")).await;
+    world
+        .run("c", &run_id(6), "pre-commit", "FAIL", "FAIL")
+        .await;
+    world.push("c", &sha('6'), &[&run_id(6)]).await;
+    world.check("c", &sha('6'), None).await;
+    world
+}
+
+// @verifies REQ-0130, REQ-0135: rule versions that failed in the period are ranked with runs, failure rate and last failure, those that never failed are listed apart, results outside the period or of an invisible repository do not count, and a selected rule has its runs and failures per day.
+#[tokio::test]
+async fn the_rule_effectiveness_report_ranks_failing_rules() {
+    let world = hook_world().await;
+    let report = world
+        .report("rule-effectiveness", &format!("{ACME}&{}", period(-7, 0)))
+        .await;
+    assert_eq!(report["repositories"], 2);
+    assert_eq!(
+        report["failed"],
+        json!({ "total": 1, "entries": [{
+            "rule": rule("lint"), "execution_point": "pre-commit", "runs": 3, "failures": 1,
+            "failure_rate": 1.0 / 3.0, "last_failure": day(0)
+        }] })
+    );
+    assert_eq!(
+        report["never_failed"],
+        json!({ "total": 3, "entries": [
+            { "rule": rule("test"), "execution_point": "pre-commit", "runs": 3 },
+            { "rule": rule("lint"), "execution_point": "pre-push", "runs": 1 },
+            { "rule": rule("test"), "execution_point": "pre-push", "runs": 1 }
+        ] })
+    );
+    assert_eq!(report["series"], Value::Null);
+
+    let selected = format!(
+        "{ACME}&{}&rule_source={RULES}&rule_path=checks&rule_id=lint&rule_version=1.0\
+         &execution_point=pre-commit",
+        period(-40, 0)
+    );
+    let series = world.report("rule-effectiveness", &selected).await;
+    let days = series["series"]["days"].as_array().expect("days");
+    assert_eq!(days.len(), 41);
+    assert_eq!(
+        (days[0].clone(), days[40].clone()),
+        (
+            json!({ "date": day(-40), "runs": 1, "failures": 1 }),
+            json!({ "date": day(0), "runs": 3, "failures": 1 })
+        )
+    );
+    assert_eq!(
+        days[1],
+        json!({ "date": day(-39), "runs": 0, "failures": 0 })
+    );
+    assert_eq!(series["failed"]["entries"][0]["runs"], 4);
+
+    let without_metadata = format!(
+        "{ACME}&{}&rule_source=&rule_path=&rule_id=lint&rule_version=&execution_point=pre-commit",
+        period(-1, 0)
+    );
+    let unknown = world.report("rule-effectiveness", &without_metadata).await;
+    assert_eq!(
+        series_of(&unknown["series"]["days"], "runs"),
+        [0, 0],
+        "a rule with metadata is not counted under its result ID"
+    );
+
+    let hidden = world
+        .report(
+            "rule-effectiveness",
+            &format!("repository=github.com/acme/c&{}", period(-7, 0)),
+        )
+        .await;
+    assert_eq!(
+        (&hidden["repositories"], &hidden["failed"]["total"]),
+        (&json!(0), &json!(0))
+    );
+
+    for query in [
+        format!("{ACME}&{}&rule_id=lint", period(-7, 0)),
+        format!(
+            "{ACME}&{}&rule_source={RULES}&rule_path=checks&rule_id=lint&rule_version=1\
+             &execution_point=pre-commit",
+            period(-7, 0)
+        ),
+        format!(
+            "{ACME}&{}&rule_source={RULES}&rule_path=&rule_id=lint&rule_version=\
+             &execution_point=pre-commit",
+            period(-7, 0)
+        ),
+        format!(
+            "{ACME}&{}&rule_source=&rule_path=&rule_id=lint&rule_version=&execution_point=",
+            period(-7, 0)
+        ),
+    ] {
+        assert_eq!(
+            world.status_of("rule-effectiveness", &query).await,
+            400,
+            "{query}"
+        );
+    }
+    let compliance_with_rule = format!(
+        "{ACME}&{}&rule_source=&rule_path=&rule_id=lint&rule_version=&execution_point=pre-commit",
+        period(-7, 0)
+    );
+    for report in ["compliance", "hook-friction", "hook-coverage"] {
+        assert_eq!(
+            world.status_of(report, &compliance_with_rule).await,
+            400,
+            "{report}"
+        );
+    }
+}
+
+fn series_of(days: &Value, count: &str) -> Vec<i64> {
+    series(days, "", count)
+}
+
+// @verifies REQ-0135: the ranked lists hold at most 100 entries and state how many there are.
+#[tokio::test]
+async fn the_rule_effectiveness_report_bounds_its_lists() {
+    let world = hook_world().await;
+    sqlx::query(
+        "insert into rule_result_days
+             (repository, day, rule_source, rule_path, rule_local_id, rule_version,
+              execution_point, runs, pass_count)
+         select 'github.com/acme/b', $1, '', '', 'generated-' || n, '', 'pre-commit', 1, 1
+         from generate_series(1, 120) as n",
+    )
+    .bind(day(-1))
+    .execute(&world.pool)
+    .await
+    .expect("insert the aggregates");
+    let report = world
+        .report("rule-effectiveness", &format!("{ACME}&{}", period(-7, 0)))
+        .await;
+    assert_eq!(report["never_failed"]["total"], 123);
+    assert_eq!(
+        report["never_failed"]["entries"]
+            .as_array()
+            .expect("entries")
+            .len(),
+        100
+    );
+    assert_eq!(
+        report["never_failed"]["entries"][1]["rule"],
+        json!({ "source": "", "path": "", "id": "generated-1", "version": "" }),
+        "equal runs rank by rule in code point order, an empty source first"
+    );
+}
+
+// @verifies REQ-0130, REQ-0136: commits first pushed in the period count per day and execution point with their runs, repeated runs and runs not passed, the rules that failed in their runs not passed are ranked, and commits pushed before the period or in an invisible repository do not count.
+#[tokio::test]
+async fn the_hook_friction_report_counts_runs_per_pushed_commit() {
+    let world = hook_world().await;
+    let report = world
+        .report("hook-friction", &format!("{ACME}&{}", period(-7, 0)))
+        .await;
+    let points = json!([
+        {
+            "execution_point": "pre-commit", "commits_with_runs": 2, "commits_with_repeats": 1,
+            "runs": 3, "runs_not_passed": 1, "mean_runs": 1.5, "repeat_share": 0.5
+        },
+        {
+            "execution_point": "pre-push", "commits_with_runs": 1, "commits_with_repeats": 0,
+            "runs": 1, "runs_not_passed": 0, "mean_runs": 1.0, "repeat_share": 0.0
+        }
+    ]);
+    assert_eq!(
+        (
+            &report["repositories"],
+            &report["commits"],
+            &report["points"]
+        ),
+        (&json!(2), &json!(3), &points)
+    );
+    let days = report["days"].as_array().expect("days");
+    assert_eq!(days.len(), 8);
+    assert_eq!(
+        days[7],
+        json!({ "date": day(0), "commits": 3, "points": points })
+    );
+    assert_eq!(
+        days[0],
+        json!({ "date": day(-7), "commits": 0, "points": [] })
+    );
+    assert_eq!(
+        report["rules"],
+        json!({ "total": 1, "entries": [{
+            "rule": rule("lint"), "execution_point": "pre-commit", "runs_not_passed": 1,
+            "commits": 1
+        }] })
+    );
+
+    let earlier = world
+        .report("hook-friction", &format!("{ACME}&{}", period(-40, -1)))
+        .await;
+    assert_eq!(earlier["commits"], 1);
+    assert_eq!(earlier["rules"]["entries"][0]["commits"], 1);
+
+    let hidden = world
+        .report(
+            "hook-friction",
+            &format!("repository=github.com/acme/c&{}", period(-7, 0)),
+        )
+        .await;
+    assert_eq!(
+        (
+            &hidden["repositories"],
+            &hidden["commits"],
+            &hidden["rules"]
+        ),
+        (&json!(0), &json!(0), &json!({ "total": 0, "entries": [] }))
+    );
+}
+
+// @verifies REQ-0130, REQ-0137: commits first checked in the period count as covered when local runs resolve to them, per day, per repository and per repository, sender and agent ranked from the lowest share, and commits checked before the period or in an invisible repository do not count.
+#[tokio::test]
+async fn the_hook_coverage_report_shares_checked_commits_with_local_runs() {
+    let world = hook_world().await;
+    let report = world
+        .report("hook-coverage", &format!("{ACME}&{}", period(-7, 0)))
+        .await;
+    assert_eq!(
+        (
+            &report["repositories"],
+            &report["commits"],
+            &report["covered"],
+            &report["share"]
+        ),
+        (&json!(2), &json!(5), &json!(2), &json!(0.4))
+    );
+    let days = report["days"].as_array().expect("days");
+    assert_eq!(
+        (days[0].clone(), days[7].clone()),
+        (
+            json!({ "date": day(-7), "commits": 0, "covered": 0, "share": null }),
+            json!({ "date": day(0), "commits": 5, "covered": 2, "share": 0.4 })
+        )
+    );
+    assert_eq!(
+        report["by_repository"],
+        json!({ "total": 2, "entries": [
+            { "repository": "github.com/acme/b", "commits": 1, "covered": 0, "share": 0.0 },
+            { "repository": "github.com/acme/a", "commits": 4, "covered": 2, "share": 0.5 }
+        ] })
+    );
+    assert_eq!(
+        report["by_sender"],
+        json!({ "total": 3, "entries": [
+            {
+                "repository": "github.com/acme/a", "sender": "ci", "agent": "claude",
+                "commits": 1, "covered": 0, "share": 0.0
+            },
+            {
+                "repository": "github.com/acme/b", "sender": "ci", "agent": "bot",
+                "commits": 1, "covered": 0, "share": 0.0
+            },
+            {
+                "repository": "github.com/acme/a", "sender": "ci", "agent": null,
+                "commits": 3, "covered": 2, "share": 2.0 / 3.0
+            }
+        ] })
+    );
+
+    let earlier = world
+        .report(
+            "hook-coverage",
+            &format!("repository=github.com/acme/a&{}", period(-40, -1)),
+        )
+        .await;
+    assert_eq!(
+        (&earlier["commits"], &earlier["covered"]),
+        (&json!(1), &json!(1))
+    );
+
+    let hidden = world
+        .report(
+            "hook-coverage",
+            &format!("repository=github.com/acme/c&{}", period(-7, 0)),
+        )
+        .await;
+    assert_eq!(
+        (
+            &hidden["repositories"],
+            &hidden["commits"],
+            &hidden["share"]
+        ),
+        (&json!(0), &json!(0), &Value::Null)
+    );
 }

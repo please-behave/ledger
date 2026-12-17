@@ -13,7 +13,7 @@ use crate::policy_summary;
 use crate::push::Push;
 use crate::registration::{JsonObject, Outcome, OutcomeKind, RegistrationRequest};
 use crate::release_fact::{ReleaseFact, valid_release_key_part};
-use crate::reports::{self, Period, Scope};
+use crate::reports::{self, Period, RuleKey, Scope};
 use crate::repository_identity::RepositoryIdentity;
 use crate::repository_monitoring::{
     self, MonitoringAction, MonitoringEvent, MonitoringOutcome, MonitoringRequest,
@@ -98,6 +98,12 @@ fn router_with_policy_limits(
         .route("/v1/reports/violations", get(violations_report))
         .route("/v1/reports/exemptions", get(exemptions_report))
         .route("/v1/reports/point-in-time", get(point_in_time_report))
+        .route(
+            "/v1/reports/rule-effectiveness",
+            get(rule_effectiveness_report),
+        )
+        .route("/v1/reports/hook-friction", get(hook_friction_report))
+        .route("/v1/reports/hook-coverage", get(hook_coverage_report))
         .route(
             "/v1/repositories/completed-rule-sets",
             get(completed_rule_sets),
@@ -1173,12 +1179,57 @@ struct ReportQuery {
     rule_set_id: Option<String>,
     from: String,
     to: String,
+    rule_source: Option<String>,
+    rule_path: Option<String>,
+    rule_id: Option<String>,
+    rule_version: Option<String>,
+    execution_point: Option<String>,
 }
 
 impl ReportQuery {
+    /// The scope and period of a report that selects no rule.
+    fn parse(mut self) -> Result<(Scope, Period), StatusCode> {
+        match self.take_rule()? {
+            Some(_) => Err(StatusCode::BAD_REQUEST),
+            None => self.parse_scope(),
+        }
+    }
+
+    /// The rule version and execution point that all five rule parameters name, or none when
+    /// none is given. A rule without metadata has an empty source, path and version.
+    fn take_rule(&mut self) -> Result<Option<RuleKey>, StatusCode> {
+        match (
+            self.rule_source.take(),
+            self.rule_path.take(),
+            self.rule_id.take(),
+            self.rule_version.take(),
+            self.execution_point.take(),
+        ) {
+            (None, None, None, None, None) => Ok(None),
+            (Some(source), Some(path), Some(id), Some(version), Some(execution_point)) => {
+                let without_metadata = source.is_empty() && path.is_empty() && version.is_empty();
+                let with_metadata = valid_rule_identity(&source, &path, &id)
+                    && (version.is_empty() || valid_version(&version));
+                let named = |value: &str| !value.is_empty() && !value.contains('\0');
+                if (without_metadata || with_metadata) && named(&id) && named(&execution_point) {
+                    Ok(Some(RuleKey {
+                        source,
+                        path,
+                        id,
+                        version,
+                        execution_point,
+                    }))
+                } else {
+                    Err(StatusCode::BAD_REQUEST)
+                }
+            }
+            _ => Err(StatusCode::BAD_REQUEST),
+        }
+    }
+
     /// The scope that exactly one group of parameters names, and a period of at most 400 days
     /// that ends no later than today in UTC.
-    fn parse(self) -> Result<(Scope, Period), StatusCode> {
+    fn parse_scope(self) -> Result<(Scope, Period), StatusCode> {
         let first = report_date(&self.from)?;
         let last = report_date(&self.to)?;
         let days = (last - first).num_days();
@@ -1297,6 +1348,43 @@ async fn exemptions_report(
 ) -> Result<Json<Value>, StatusCode> {
     let (scope, period) = query.parse()?;
     reports::exemptions(&pool, &scope, &period, visible.0)
+        .await
+        .map(Json)
+        .map_err(|error| read_failure(&error))
+}
+
+async fn rule_effectiveness_report(
+    State(pool): State<PgPool>,
+    visible: Visible,
+    Query(mut query): Query<ReportQuery>,
+) -> Result<Json<Value>, StatusCode> {
+    let rule = query.take_rule()?;
+    let (scope, period) = query.parse_scope()?;
+    reports::rule_effectiveness(&pool, &scope, &period, rule.as_ref(), visible.0)
+        .await
+        .map(Json)
+        .map_err(|error| read_failure(&error))
+}
+
+async fn hook_friction_report(
+    State(pool): State<PgPool>,
+    visible: Visible,
+    Query(query): Query<ReportQuery>,
+) -> Result<Json<Value>, StatusCode> {
+    let (scope, period) = query.parse()?;
+    reports::hook_friction(&pool, &scope, &period, visible.0)
+        .await
+        .map(Json)
+        .map_err(|error| read_failure(&error))
+}
+
+async fn hook_coverage_report(
+    State(pool): State<PgPool>,
+    visible: Visible,
+    Query(query): Query<ReportQuery>,
+) -> Result<Json<Value>, StatusCode> {
+    let (scope, period) = query.parse()?;
+    reports::hook_coverage(&pool, &scope, &period, visible.0)
         .await
         .map(Json)
         .map_err(|error| read_failure(&error))

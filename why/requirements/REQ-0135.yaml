@@ -1,0 +1,15 @@
+id: REQ-0135
+name: Report Rule Effectiveness
+area: platform
+description: >-
+  `GET /v1/reports/rule-effectiveness` must list, over the visible repositories
+  in scope and the days of the period, the runs, failures, failure rate and
+  last day with a failure of each rule version and execution point that failed,
+  ranked by failures, and the runs of those that ran without a failure apart,
+  each bounded to 100 entries with their total, and on request the runs and
+  failures per day of one selected rule version and execution point.
+rationale: >-
+  Whether a rule ever fails, and which rules fail most, can be read from the
+  rule result aggregates within the viewer's visibility.
+decisions:
+  - why:DEC-0048
