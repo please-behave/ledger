@@ -1614,6 +1614,71 @@ async fn visibility_migration_preserves_inventory_and_legacy_writes() {
     );
 }
 
+// @verifies REQ-0081: the ownership file column is additive, so inventory written before it and
+// inserts and updates of the previous release stay valid.
+#[tokio::test]
+async fn ownership_file_migration_preserves_inventory_and_legacy_writes() {
+    const MIGRATIONS: Migrator = sqlx::migrate!();
+    const PRE_OWNERSHIP_FILE_SCHEMA: i64 = 20_261_222_000_002;
+    let database = postgres().await;
+    let pool = ledger::database::connect(&database.url)
+        .await
+        .expect("connect");
+    MIGRATIONS
+        .run_to(PRE_OWNERSHIP_FILE_SCHEMA, &pool)
+        .await
+        .expect("apply the preceding schema");
+    let insert_inventory = async |name: &str| {
+        sqlx::query(
+            "insert into repository_inventory
+                 (platform, host, owner, name, sender, default_branch,
+                  archived, fork, first_seen_at, last_seen_at)
+             values ('github', 'github.com', 'owner', $1, 'collector', 'main',
+                     false, false, now(), now())",
+        )
+        .bind(name)
+        .execute(&pool)
+        .await
+        .expect("insert inventory through the existing columns");
+    };
+    insert_inventory("before").await;
+
+    ledger::database::migrate(&pool)
+        .await
+        .expect("expand the schema");
+
+    insert_inventory("after").await;
+    sqlx::query(
+        "update repository_inventory set default_branch = 'trunk', last_seen_at = now()
+         where name = 'before'",
+    )
+    .execute(&pool)
+    .await
+    .expect("update inventory through the existing columns");
+    let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "select repository, default_branch, ownership_file
+         from repository_inventory order by name",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("read the inventory");
+    assert_eq!(
+        rows,
+        [
+            (
+                "github.com/owner/after".to_string(),
+                "main".to_string(),
+                None
+            ),
+            (
+                "github.com/owner/before".to_string(),
+                "trunk".to_string(),
+                None
+            )
+        ]
+    );
+}
+
 // @verifies REQ-0070: the table stores only one valid exception with its note, actor and time.
 #[tokio::test]
 async fn repository_monitoring_requires_a_mode_and_bounded_note() {
