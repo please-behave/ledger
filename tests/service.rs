@@ -393,19 +393,81 @@ async fn the_migrate_subcommand_fails_when_a_migration_fails() {
     assert_eq!(migration_logs(&output), Vec::<serde_json::Value>::new());
 }
 
-// @verifies REQ-0126: the backfill runs as its own subcommand and reports the repositories it covered.
+/// Kills the started ledger when the test ends, also when it fails.
+struct Started(std::process::Child);
+
+impl Drop for Started {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+async fn wait_until(what: &str, mut condition: impl AsyncFnMut() -> bool) {
+    for _ in 0..300 {
+        if condition().await {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("{what} within 30 seconds");
+}
+
+// @verifies REQ-0126: starting the ledger runs the backfills in the background and records their
+// completion, and readiness answers while a backfill waits.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_backfill_subcommand_reports_the_covered_repositories() {
+async fn starting_the_ledger_backfills_in_the_background() {
     let postgres = postgres().await;
-    assert!(ledger(Some(&postgres.url), &["migrate"]).status.success());
+    let pool = database::connect(&postgres.url).await.expect("connect");
+    database::migrate(&pool).await.expect("migrate");
+    let address = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind")
+        .local_addr()
+        .expect("address");
+    let mut held = pool.begin().await.expect("begin");
+    sqlx::query("lock table backfills in access exclusive mode")
+        .execute(&mut *held)
+        .await
+        .expect("hold back the backfills");
 
-    let output = ledger(Some(&postgres.url), &["backfill"]);
-
-    assert!(output.status.success(), "{output:?}");
-    assert_eq!(
-        migration_logs(&output),
-        [json!({"message": "the backfill is complete", "repositories": 0})]
+    let _ledger = Started(
+        ledger_command(Some(&postgres.url), &[])
+            .env("LEDGER_LISTEN_ADDRESS", address.to_string())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("start the ledger"),
     );
+
+    wait_until(
+        "the ledger becomes ready while the backfill waits",
+        async || {
+            std::net::TcpStream::connect(address).is_ok() && status(address, "/readyz").await == 200
+        },
+    )
+    .await;
+    held.commit().await.expect("release the backfills");
+    wait_until(
+        "the ledger records both backfills as complete",
+        async || {
+            sqlx::query_scalar::<_, i64>(
+                "select count(*) from backfills where completed_at is not null",
+            )
+            .fetch_one(&pool)
+            .await
+            .expect("count the completed backfills")
+                == 2
+        },
+    )
+    .await;
+}
+
+#[test]
+fn the_backfill_subcommand_is_gone() {
+    let output = ledger(None, &["backfill"]);
+
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("unrecognized subcommand"));
 }
 
 #[test]

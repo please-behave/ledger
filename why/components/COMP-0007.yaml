@@ -38,7 +38,7 @@ scope:
   - >-
     Evaluates the repositories visible to a viewer against the active policy bindings of their owners from the stored classes, assignments, stages, waivers, property values and Rule Set completeness, and serves the policy read of one repository from it, with the start of the interval in force of each outcome.
   - >-
-    Adds the results of each stored attestation to the daily and total rule result aggregates of its repository in the ingest transaction, backfills the results, commit summaries and Rule Set versions ingest has not maintained in batches of repositories, and serves the run counts of the rule version read from the totals of the visible repositories.
+    Adds the results of each stored attestation to the daily and total rule result aggregates of its repository in the ingest transaction, backfills the results, commit summaries and Rule Set versions ingest has not maintained in resumable batches of repositories under one runner, recording each completed backfill, and serves the run counts of the rule version read from the totals of the visible repositories.
   - >-
     Records the first push and first check of each commit, recounts the runs and runs not passed per execution point that resolve to it through a push record's link under the newest-link rule at push, link and run ingest, and records the first and last time each repository's check attestations bind a Rule Set version.
   - >-
@@ -150,6 +150,7 @@ files:
   - migrations/20261220000000_seed_monitoring_events.sql
   - migrations/20261221000000_widen_report_repository_bounds.sql
   - migrations/20261221000001_validate_report_repository_bounds.sql
+  - migrations/20261222000000_create_backfills.sql
 depends_on:
   - COMP-0001
   - COMP-0003

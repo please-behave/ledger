@@ -14,9 +14,6 @@ struct Cli {
 enum Command {
     /// Apply the embedded database migrations and exit
     Migrate,
-    /// Add what ingest has not maintained to the report aggregates, commit summaries and Rule Set
-    /// versions seen and exit
-    Backfill,
 }
 
 #[tokio::main]
@@ -32,7 +29,6 @@ async fn main() -> Result<()> {
         .init();
     match cli.command {
         Some(Command::Migrate) => migrate().await,
-        Some(Command::Backfill) => backfill().await,
         None => serve().await,
     }
 }
@@ -54,15 +50,6 @@ async fn migrate() -> Result<()> {
     Ok(())
 }
 
-async fn backfill() -> Result<()> {
-    let pool = database::connect(&config::database_url()?).await?;
-    let repositories = backfill::backfill(&pool)
-        .await
-        .context("cannot backfill the report aggregates")?;
-    tracing::info!(repositories, "the backfill is complete");
-    Ok(())
-}
-
 async fn serve() -> Result<()> {
     let pool = database::connect_lazily(&config::database_url()?)?;
     let address = config::listen_address()?;
@@ -73,6 +60,7 @@ async fn serve() -> Result<()> {
         .await
         .with_context(|| format!("cannot listen on {address}"))?;
     tracing::info!(%address, "the ledger is listening");
+    tokio::spawn(backfill::run_in_background(pool.clone()));
     http::run_with_policy_limits(listener, pool, overview, viewer, policy)
         .await
         .context("the server failed")

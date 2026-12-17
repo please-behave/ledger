@@ -2,24 +2,33 @@ id: REQ-0126
 name: Backfill the Report Aggregates
 area: operations
 description: >-
-  The `backfill` subcommand must add what ingest has not maintained to the
-  rule result aggregates, the commit summaries and the Rule Set versions
-  seen, a batch of repositories per transaction, and the ledger must never
-  run it on start. For each key of the rule result aggregates, ingest began
+  After start, once the schema it requires is present, the ledger must run
+  in the background each backfill that the database does not record as
+  complete, without delaying readiness or ingest. The backfills add what
+  ingest has not maintained to the rule result aggregates, the commit
+  summaries and the Rule Set versions seen, a batch of repositories per
+  transaction that also records where to resume, log their progress and
+  record their completion. Only one instance runs a backfill at a time, a
+  restart resumes after the last recorded batch, a backfill held by another
+  instance or failed is retried, and a backfill recorded as complete does not
+  run again. For each key of the rule result aggregates, ingest began
   counting at its first aggregated run, and the backfill adds only results
   received before it. For the commit summaries and the Rule Set versions
   seen, it derives the first and last times from the stored push records and
   check attestations, keeping an earlier first and a later last time, and
   recounts the runs of each commit of the batch under the rules of ingest
   while ingest of those repositories waits. No result or run counts twice,
-  and a second run changes nothing. The operator runs it once no instance of
-  a release that does not maintain the aggregates still stores attestations;
-  results such an instance stores after ingest began counting their key stay
-  uncounted in the rule result aggregates.
+  also when a batch runs again after a backfill by hand of an earlier
+  release. Results that an instance of a release that does not maintain the
+  aggregates stores after ingest began counting their key stay uncounted in
+  the rule result aggregates. A backfill changes no schema, and an aggregate
+  added later registers its backfill the same way.
 rationale: >-
   The aggregates then cover the history stored before the release that
-  maintains them, without a long lock and without a migration that would
-  scan every result.
+  maintains them, without a long lock, without a migration that would scan
+  every result, and without an operator step beyond migrating and starting.
+  The backfill runs after start, since each key records where the ingest of
+  the instance that maintains it began counting.
 decisions:
   - DEC-0003
   - why:DEC-0048

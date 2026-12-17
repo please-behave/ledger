@@ -420,11 +420,13 @@ async fn the_backfill_derives_summaries_and_versions_once() {
     .await
     .expect("forget part of the summaries");
 
-    let first = backfill::backfill(&pool).await.expect("backfill");
+    let first = backfill::run_pending(&pool).await.expect("backfill");
     let after_first = (summaries(&pool).await, runs(&pool).await, seen(&pool).await);
-    let second = backfill::backfill(&pool).await.expect("backfill again");
+    // A rerun as on a database that `ledger backfill` filled before the ledger recorded backfills.
+    forget_backfills(&pool).await;
+    let second = backfill::run_pending(&pool).await.expect("backfill again");
 
-    assert_eq!((first, second), (1, 1));
+    assert_eq!((first, second), (true, true));
     assert_eq!(after_first, ingested);
     assert_eq!(
         (summaries(&pool).await, runs(&pool).await, seen(&pool).await),
@@ -490,4 +492,11 @@ async fn a_long_repository_name_is_kept_in_the_report_tables() {
     .await
     .expect("read the report tables");
     assert_eq!(counts, (2, 2, 1, 1));
+}
+
+async fn forget_backfills(pool: &PgPool) {
+    sqlx::raw_sql("truncate backfills")
+        .execute(pool)
+        .await
+        .expect("forget the completed backfills");
 }

@@ -48,7 +48,8 @@ version when it names the rule with either spelling of an equivalent version,
 and for each distinct execution point of its attestation. Entries are ordered
 by execution point in ascending code point order. A version without runs in
 visible repositories has an empty array. Counts include results stored before
-the aggregates were introduced only once the operator has run `ledger backfill`.
+the aggregates were introduced once the ledger has completed their backfill
+after start.
 
 Reviews carry their effective `blocking` value and the registered prompt.
 Optional fields are omitted when absent from the registration. The ledger

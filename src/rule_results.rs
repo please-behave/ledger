@@ -1,4 +1,4 @@
-use sqlx::{PgConnection, PgPool};
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 /// The results of the selected attestations, once per distinct execution point of their
@@ -107,12 +107,14 @@ const BACKFILL_REPOSITORIES_SQL: &str = add_to_aggregates!(concat!(
 ));
 
 /// Adds the stored results of a batch of repositories that ingest has not aggregated to the
-/// aggregates. The batch is one statement, so that it holds its row locks only as long as that
-/// statement runs.
-pub(crate) async fn backfill(pool: &PgPool, repositories: &[String]) -> Result<(), sqlx::Error> {
+/// aggregates, in one statement of the backfill transaction of the batch.
+pub(crate) async fn backfill(
+    connection: &mut PgConnection,
+    repositories: &[String],
+) -> Result<(), sqlx::Error> {
     sqlx::query(BACKFILL_REPOSITORIES_SQL)
         .bind(repositories)
-        .execute(pool)
+        .execute(connection)
         .await?;
     Ok(())
 }

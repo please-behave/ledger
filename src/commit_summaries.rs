@@ -1,4 +1,4 @@
-use sqlx::{PgConnection, PgPool};
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 /// The attestations that resolve to a commit through a link of a push record under the newest-link
@@ -214,12 +214,15 @@ pub(crate) async fn add_attestation(
 }
 
 /// Derives the commit summaries and Rule Set versions of a batch of repositories from the stored
-/// push records, links and attestations, in one transaction. The first times only move earlier and
-/// the runs are recounted, so that nothing counts twice and a rerun changes nothing.
-pub(crate) async fn backfill(pool: &PgPool, repositories: &[String]) -> Result<(), sqlx::Error> {
-    let mut transaction = pool.begin().await?;
+/// push records, links and attestations, in the backfill transaction of the batch. The first times
+/// only move earlier and the runs are recounted, so that nothing counts twice and a rerun changes
+/// nothing.
+pub(crate) async fn backfill(
+    connection: &mut PgConnection,
+    repositories: &[String],
+) -> Result<(), sqlx::Error> {
     for repository in repositories {
-        lock(&mut transaction, repository).await?;
+        lock(connection, repository).await?;
     }
     sqlx::query(concat!(
         "insert into commit_summaries as summary
@@ -241,15 +244,15 @@ pub(crate) async fn backfill(pool: &PgPool, repositories: &[String]) -> Result<(
         keep_earliest!()
     ))
     .bind(repositories)
-    .execute(&mut *transaction)
+    .execute(&mut *connection)
     .await?;
     sqlx::query("delete from commit_summary_runs where repository = any($1)")
         .bind(repositories)
-        .execute(&mut *transaction)
+        .execute(&mut *connection)
         .await?;
     sqlx::query(count_runs!("l.repository = any($1)"))
         .bind(repositories)
-        .execute(&mut *transaction)
+        .execute(&mut *connection)
         .await?;
     sqlx::query(concat!(
         "insert into rule_set_versions_seen as seen
@@ -265,7 +268,7 @@ pub(crate) async fn backfill(pool: &PgPool, repositories: &[String]) -> Result<(
         keep_seen_range!()
     ))
     .bind(repositories)
-    .execute(&mut *transaction)
+    .execute(connection)
     .await?;
-    transaction.commit().await
+    Ok(())
 }

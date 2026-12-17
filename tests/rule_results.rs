@@ -281,7 +281,7 @@ async fn the_day_boundary_is_utc() {
     .await
     .expect("connect in UTC+14");
 
-    backfill::backfill(&far_east).await.expect("backfill");
+    backfill::run_pending(&far_east).await.expect("backfill");
 
     let format = (SOURCE, "format", "1.0");
     assert_eq!(
@@ -335,12 +335,14 @@ async fn the_backfill_counts_each_result_once() {
     )
     .await;
 
-    let first = backfill::backfill(&pool).await.expect("backfill");
+    let first = backfill::run_pending(&pool).await.expect("backfill");
     let after_first = (days(&pool).await, totals(&pool).await);
-    let second = backfill::backfill(&pool).await.expect("backfill again");
+    // A rerun as on a database that `ledger backfill` filled before the ledger recorded backfills.
+    forget_backfills(&pool).await;
+    let second = backfill::run_pending(&pool).await.expect("backfill again");
 
     let today = utc_today(&pool).await;
-    assert_eq!((first, second), (2, 2));
+    assert_eq!((first, second), (true, true));
     assert_eq!(
         after_first,
         (
@@ -459,4 +461,11 @@ async fn the_rule_read_counts_runs_in_visible_repositories() {
             &json!([])
         ]
     );
+}
+
+async fn forget_backfills(pool: &PgPool) {
+    sqlx::raw_sql("truncate backfills")
+        .execute(pool)
+        .await
+        .expect("forget the completed backfills");
 }

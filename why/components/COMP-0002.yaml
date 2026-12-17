@@ -4,7 +4,7 @@ purpose: >-
   Starts the ledger and exposes its HTTP API.
 scope:
   - >-
-    Parses the command line and starts the server, the migration run or the backfill of the report aggregates.
+    Parses the command line and starts the server, with the background backfill of the report aggregates, or the migration run.
   - >-
     Routes every request of the ledger API and maps each outcome to its status code.
   - >-
@@ -18,7 +18,7 @@ scope:
   - >-
     Logs the duration and outcome of Read API and Ingest API write requests under the request ID of each request.
   - >-
-    Sets up the log format and the log filter for the server, the migration run and the backfill.
+    Sets up the log format and the log filter for the server and the migration run.
 out_of_scope:
   - description: Validating the content of an ingested document.
     owner: COMP-0003

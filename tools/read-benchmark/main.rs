@@ -173,7 +173,7 @@ async fn main() -> Result<()> {
     }
     let normalized = normalized_policies::normalize_policy_registrations(&pool).await?;
     rebuilt_current_state::rebuild_current_state(&pool).await?;
-    backfill::backfill(&pool).await?;
+    backfill::run_pending(&pool).await?;
     kept_requirements::keep_policy_requirements(&pool).await?;
     analyze(&pool).await?;
     println!(
