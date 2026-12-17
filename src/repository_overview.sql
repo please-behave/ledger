@@ -101,16 +101,14 @@ repositories as (
     ) policy_next on policy_next.repository = r.repository
     left join repository_current_observation_gaps gap
         on (gap.platform, gap.host, gap.owner, gap.name) = (r.platform, r.host, r.owner, r.name)
-    -- The status interval in force is the newest one that has begun. The expressions match the
-    -- index on the dimension, so that each repository costs one probe of it.
+    -- The status interval in force is the newest one that has begun. The partial index on the
+    -- status dimension holds the columns read, so that each repository costs one probe of the index
+    -- alone, without a visit to the table.
     left join lateral (
         select i.outcome, i.step, i.valid_from
         from repository_state_intervals i
         where i.repository = r.repository
           and i.dimension = 'status'
-          and coalesce(i.rule_set_source, '') = ''
-          and coalesce(i.rule_set_path, '') = ''
-          and coalesce(i.rule_set_id, '') = ''
           and i.valid_from <= statement_timestamp()
         order by i.valid_from desc, i.id desc
         limit 1

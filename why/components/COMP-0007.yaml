@@ -171,6 +171,7 @@ files:
   - migrations/20261222000002_validate_older_repository_bounds.sql
   - migrations/20261222000000_create_backfills.sql
   - migrations/20261223000000_add_repository_ownership_file.sql
+  - migrations/20261224000000_index_state_intervals_covering_status.sql
 depends_on:
   - COMP-0001
   - COMP-0003
