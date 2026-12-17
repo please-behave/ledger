@@ -534,8 +534,15 @@ fn run_id(seed: u64, number: u32) -> String {
     Uuid::from_bytes(bytes).to_string()
 }
 
-fn hex(bytes: &[u8; 32]) -> String {
-    format!("{:x}", sha2::digest::Output::<Sha256>::from(*bytes))
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
 }
 
 impl Attestation {

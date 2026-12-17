@@ -86,11 +86,22 @@ pub fn rule_set_digest(input: &RuleSetDigestInput<'_>) -> Result<String> {
 pub(crate) fn digest_v2(input: &impl Serialize) -> Result<String> {
     let canonical = canonicalize(serde_json::to_value(input)?, true)?;
     let bytes = serde_json::to_vec(&canonical)?;
-    Ok(format!("v2:sha256:{:x}", Sha256::digest(bytes)))
+    Ok(format!("v2:sha256:{}", hex(&Sha256::digest(bytes))))
 }
 
 fn sha256_digest(bytes: &[u8]) -> String {
-    format!("v1:sha256:{:x}", Sha256::digest(bytes))
+    format!("v1:sha256:{}", hex(&Sha256::digest(bytes)))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
 }
 
 fn canonicalize(value: Value, integers: bool) -> Result<Value> {
