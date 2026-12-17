@@ -37,7 +37,7 @@ The ledger appends a head only when it differs from the nearest stored earlier o
 
 Every read names its viewer in the `X-Viewer-Id` header and is rejected with `400` without it. `GET /v1/viewer/access` reports whether the viewer may sign in. See the [viewer access contract](why/contracts/read/viewer-access.md), which also defines the repositories a viewer can see: repository-based reads cover only those.
 
-`GET /v1/repositories/monitoring-history` serves the changes of a repository's monitoring mode, newest first and paged; see the [contract](why/contracts/read/monitoring-history.md). `GET /v1/repositories/overview` serves repository status, monitoring settings, the collector heartbeat and the latest check, release and deployment in one read. See the [repository overview contract](why/contracts/read/repository-overview.md).
+`GET /v1/repositories/monitoring-history` serves the changes of a repository's monitoring mode, newest first and paged; see the [contract](why/contracts/read/monitoring-history.md). The reports under `/v1/reports/` count compliance per day, list violations and exemptions over a period of up to 400 days, and state what applied to a repository at a date; see the [compliance over time contract](why/contracts/read/compliance-report.md). `GET /v1/repositories/overview` serves repository status, monitoring settings, the collector heartbeat and the latest check, release and deployment in one read. See the [repository overview contract](why/contracts/read/repository-overview.md).
 
 Only administrators of a repository can set or clear its monitoring, which the cockpit does through the ledger's [internal monitoring endpoints](why/contracts/ingest/repository-monitoring.md).
 
@@ -98,7 +98,11 @@ cargo run --locked --release --example read-benchmark -- \
 
 Before it measures, the benchmark fills the rule result aggregates, commit
 summaries and Rule Set versions seen from the seeded attestations and push
-records with the backfill that `ledger` runs after start.
+records with the backfill that `ledger` runs after start. It then replaces the year
+before the fixture's epoch with a history for the reports: a status change of
+every repository each week, an outcome change of every required Rule Set every
+two weeks and a monitoring change of every tenth repository each month. The
+reports read 400 days that end a month after that year.
 
 The generated policies look ahead: for a seed, a quarter of the assignments
 announce a third stage dated 2099-01-01, and a third of the assignments whose
@@ -145,7 +149,8 @@ nearest-rank p95 in milliseconds, the number of array elements in the response
 as its entries, and the factor of the p95 to the budget of its request. A run
 fails when a read returns no entries, apart from the overview filtered by one
 outcome, whose entries depend on the fixture. The budgets are 100 ms for
-ingest, 500 ms for the repository overview and 250 ms for every other read. A factor above 1 is over budget. It replays the three reads
+ingest, 500 ms for the repository overview, 5 s for the reports and 250 ms for
+every other read. A factor above 1 is over budget. It replays the three reads
 over budget with the highest medians and prints PostgreSQL's plans with actual execution statistics and
 buffer usage via `auto_explain`. It then times the writes that keep policy
 state, the ingest of a check attestation with a passing result for each member

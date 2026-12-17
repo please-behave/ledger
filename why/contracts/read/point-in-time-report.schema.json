@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Point in time report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["repositories", "history", "status", "monitoring", "policies", "sets"],
+  "properties": {
+    "repositories": { "enum": [0, 1] },
+    "history": { "type": "boolean" },
+    "status": {
+      "anyOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["state", "verdict", "step"],
+          "properties": {
+            "state": { "enum": ["never_integrated", "unknown", "current", "pending", "overdue"] },
+            "verdict": { "enum": ["PASS", "FAIL", "ERROR", null] },
+            "step": { "anyOf": [{ "type": "null" }, { "type": "integer", "minimum": 1 }] }
+          }
+        }
+      ]
+    },
+    "monitoring": {
+      "anyOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode", "note"],
+          "properties": {
+            "mode": { "enum": ["lenient", "ignored"] },
+            "note": { "$ref": "../ingest/repository-monitoring.schema.json#/properties/note" }
+          }
+        }
+      ]
+    },
+    "policies": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["source", "path", "ref", "version", "classes"],
+        "properties": {
+          "source": { "$ref": "../ingest/rule-set-registration.schema.json#/$defs/source" },
+          "path": { "$ref": "../ingest/rule-set-registration.schema.json#/$defs/path" },
+          "ref": { "$ref": "../ingest/policy-registration.schema.json#/$defs/branchRef" },
+          "version": { "$ref": "../ingest/rule-set-registration.schema.json#/$defs/version" },
+          "classes": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "sets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["set", "minimum_version", "stage_date", "policy", "assignment", "waiver", "outcome"],
+        "properties": {
+          "set": { "$ref": "policy-summary.schema.json#/$defs/set" },
+          "minimum_version": { "$ref": "../ingest/rule-set-registration.schema.json#/$defs/version" },
+          "stage_date": { "$ref": "compliance-report.schema.json#/$defs/date" },
+          "policy": { "$ref": "#/$defs/policy" },
+          "assignment": { "type": "integer", "minimum": 0 },
+          "waiver": {
+            "anyOf": [
+              { "type": "null" },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["reason", "expires"],
+                "properties": {
+                  "reason": { "type": "string", "minLength": 1, "maxLength": 1024 },
+                  "expires": { "$ref": "compliance-report.schema.json#/$defs/date" }
+                }
+              }
+            ]
+          },
+          "outcome": {
+            "enum": ["met", "failing", "outdated", "missing", "no_evidence", "waived", "not_required", null]
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "path", "ref", "version"],
+      "properties": {
+        "source": { "$ref": "../ingest/rule-set-registration.schema.json#/$defs/source" },
+        "path": { "$ref": "../ingest/rule-set-registration.schema.json#/$defs/path" },
+        "ref": { "$ref": "../ingest/policy-registration.schema.json#/$defs/branchRef" },
+        "version": { "$ref": "../ingest/rule-set-registration.schema.json#/$defs/version" }
+      }
+    }
+  }
+}

@@ -282,3 +282,47 @@ contracts:
       - REQ-0080
       - REQ-0114
       - REQ-0117
+  - id: CON-0042
+    name: Compliance Over Time Report
+    document: compliance-report.md
+    schema: compliance-report.schema.json
+    requirements:
+      - REQ-0063
+      - REQ-0078
+      - REQ-0080
+      - REQ-0117
+      - REQ-0130
+      - REQ-0131
+  - id: CON-0043
+    name: Violation Duration Report
+    document: violation-report.md
+    schema: violation-report.schema.json
+    requirements:
+      - REQ-0063
+      - REQ-0078
+      - REQ-0080
+      - REQ-0117
+      - REQ-0130
+      - REQ-0132
+  - id: CON-0044
+    name: Exemptions Report
+    document: exemption-report.md
+    schema: exemption-report.schema.json
+    requirements:
+      - REQ-0063
+      - REQ-0078
+      - REQ-0080
+      - REQ-0117
+      - REQ-0130
+      - REQ-0133
+  - id: CON-0045
+    name: Point in Time Report
+    document: point-in-time-report.md
+    schema: point-in-time-report.schema.json
+    requirements:
+      - REQ-0063
+      - REQ-0078
+      - REQ-0080
+      - REQ-0117
+      - REQ-0130
+      - REQ-0134

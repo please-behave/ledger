@@ -1,0 +1,17 @@
+id: REQ-0130
+name: Scope Report Reads to a Bounded Period and the Viewer
+area: platform
+description: >-
+  Every report read must take exactly one scope, an owner, a repository, a
+  policy or a Rule Set, and a period from one UTC calendar date to another of
+  at most 400 days that ends no later than today, and must return `400` for a
+  missing, repeated, unknown or invalid scope or period. It must sum only over
+  the repositories in scope that the viewer can see, state how many these are,
+  and mark the days and intervals before the history of a repository began as
+  without history.
+rationale: >-
+  Reports answer questions over a period within the viewer's visibility, and a
+  bounded period keeps their cost within a budget.
+decisions:
+  - why:DEC-0037
+  - why:DEC-0048

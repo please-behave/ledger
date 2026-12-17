@@ -1,0 +1,17 @@
+id: REQ-0134
+name: Report the State of a Repository at a Point in Time
+area: platform
+description: >-
+  `GET /v1/reports/point-in-time` must state for one visible repository and a
+  date the policies whose bindings were in force at the end of that day at the
+  highest version registered by then, the classes the repository belonged to
+  then, the Rule Sets they required with the strictest minimum version and
+  waiver in force, and the recorded outcome of each, the recorded status and the
+  monitoring mode then. Any other repository, including an unknown one, must
+  return a report without repositories.
+rationale: >-
+  What applied to a repository at a past date can be told without
+  reconstructing the past from the current state.
+decisions:
+  - why:DEC-0046
+  - why:DEC-0048

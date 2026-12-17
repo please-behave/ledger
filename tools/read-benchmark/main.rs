@@ -78,12 +78,15 @@ struct Args {
 }
 
 const OVERVIEW_BUDGET: Duration = Duration::from_millis(500);
+const REPORT_BUDGET: Duration = Duration::from_secs(5);
 const READ_BUDGET: Duration = Duration::from_millis(250);
 
-/// The budget of ledger:REQ-0063 for a read: the repository overview has its own.
+/// The budget of ledger:REQ-0063 for a read: the repository overview and the reports have their own.
 fn read_budget(uri: &str) -> Duration {
     if uri.starts_with("/v1/repositories/overview") {
         OVERVIEW_BUDGET
+    } else if uri.starts_with("/v1/reports/") {
+        REPORT_BUDGET
     } else {
         READ_BUDGET
     }
@@ -175,6 +178,7 @@ async fn main() -> Result<()> {
     rebuilt_current_state::rebuild_current_state(&pool).await?;
     backfill::run_pending(&pool).await?;
     kept_requirements::keep_policy_requirements(&pool).await?;
+    seed_report_history(&pool).await?;
     analyze(&pool).await?;
     println!(
         "Seed {}: {} repositories of {} owners, {} check attestations and {} Git-hook runs \
@@ -469,13 +473,67 @@ async fn seed_schema(pool: &PgPool, data: &Dataset, scale: &Scale) -> Result<()>
     Ok(())
 }
 
+/// Replaces the year of history before the fixture's epoch that the reports read: a status change
+/// of each repository every week, an outcome change of each required Rule Set every two weeks and a
+/// monitoring change of every tenth repository every month, each drawn from the repository, so
+/// that a run with the same seed and volumes reads the same history. The intervals that the
+/// rebuild recorded now follow it.
+async fn seed_report_history(pool: &PgPool) -> Result<()> {
+    sqlx::query(
+        "with removed as (
+             delete from repository_state_intervals where valid_from < $1
+         ), status as (
+             insert into repository_state_intervals (repository, dimension, outcome, step, valid_from)
+             select r.repository, 'status', o.outcome, o.step,
+                    $1 - interval '365 days' + w * interval '7 days'
+                        + (abs(hashtext(r.repository)) % 168) * interval '1 hour'
+             from repository_inventory as r
+             cross join generate_series(0, 51) as w
+             cross join lateral (
+                 select (array['current:PASS', 'pending:PASS', 'overdue:FAIL', 'current:FAIL',
+                               'unknown', 'current:ERROR'])[1 + (w + abs(hashtext(r.repository))) % 6]
+                            as outcome
+             ) as drawn
+             cross join lateral (
+                 select drawn.outcome, case when drawn.outcome like 'overdue:%' then 1 end as step
+             ) as o
+         ), monitoring as (
+             insert into repository_monitoring_events
+                 (repository, event, mode, note, actor_id, actor_name, occurred_at)
+             select r.repository, case when m % 3 = 2 then 'clear' else 'set' end,
+                    case m % 3 when 0 then 'lenient' when 1 then 'ignored' end,
+                    case when m % 3 <> 2 then 'Benchmark exemption.' end, '1', 'Benchmark',
+                    $1 - interval '365 days' + m * interval '30 days'
+             from repository_inventory as r
+             cross join generate_series(0, 11) as m
+             where abs(hashtext(r.repository)) % 10 = 0
+               and not exists (select 1 from repository_monitoring_events as e
+                               where e.repository = r.repository and e.occurred_at < $1)
+         )
+         insert into repository_state_intervals
+             (repository, dimension, rule_set_source, rule_set_path, rule_set_id, outcome, valid_from)
+         select q.repository, 'rule_set', q.rule_set_source, q.rule_set_path, q.rule_set_id,
+                (array['met', 'failing', 'met', 'outdated', 'waived', 'no_evidence', 'missing'])
+                    [1 + (w + abs(hashtext(q.repository || q.rule_set_id))) % 7],
+                $1 - interval '365 days' + w * interval '14 days'
+                    + (abs(hashtext(q.repository || q.rule_set_id)) % 336) * interval '1 hour'
+         from repository_policy_requirements as q
+         cross join generate_series(0, 25) as w",
+    )
+    .bind(dataset::epoch())
+    .execute(pool)
+    .await
+    .context("cannot seed the report history")?;
+    Ok(())
+}
+
 /// Analyzes the fixture's tables without touching other schemas.
 async fn analyze(pool: &PgPool) -> Result<()> {
     sqlx::raw_sql(
         "analyze attestations, attestation_results, repository_current_attestations, repository_current_releases, \
          repository_current_deployments, repository_current_heads, repository_current_evidenced_heads, repository_current_observation_gaps, \
          repository_current_rule_set_completeness, repository_policy_requirements, \
-         repository_policy_requirement_stages, repository_policy_summaries, repository_state_intervals, rule_result_days, rule_result_totals, rule_registrations, rule_set_registrations, \
+         repository_policy_requirement_stages, repository_policy_summaries, repository_state_intervals, repository_monitoring_events, rule_result_days, rule_result_totals, rule_registrations, rule_set_registrations, \
          policy_registrations, policy_classes, policy_class_values, policy_assignments, \
          policy_assignment_classes, policy_assignment_stages, policy_waivers, \
          repository_policy_waivers, policy_binding_events, \

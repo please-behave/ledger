@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Compliance over time report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["repositories", "days", "owners"],
+  "properties": {
+    "repositories": { "$ref": "#/$defs/count" },
+    "days": { "$ref": "#/$defs/days" },
+    "owners": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["platform", "host", "owner", "repositories", "days"],
+        "properties": {
+          "platform": { "$ref": "../ingest/policy-bindings.schema.json#/$defs/owner/properties/platform" },
+          "host": { "$ref": "../ingest/policy-bindings.schema.json#/$defs/owner/properties/host" },
+          "owner": { "$ref": "../ingest/policy-bindings.schema.json#/$defs/owner/properties/owner" },
+          "repositories": { "$ref": "#/$defs/count" },
+          "days": { "$ref": "#/$defs/days" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "count": { "type": "integer", "minimum": 0 },
+    "date": { "$ref": "policy-summary.schema.json#/$defs/date" },
+    "days": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 400,
+      "items": { "$ref": "#/$defs/day" }
+    },
+    "day": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["date", "without_history", "statuses", "verdicts", "outcomes", "monitoring"],
+      "properties": {
+        "date": { "$ref": "#/$defs/date" },
+        "without_history": { "$ref": "#/$defs/count" },
+        "statuses": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["never_integrated", "unknown", "current", "pending", "overdue"],
+          "properties": {
+            "never_integrated": { "$ref": "#/$defs/count" },
+            "unknown": { "$ref": "#/$defs/count" },
+            "current": { "$ref": "#/$defs/count" },
+            "pending": { "$ref": "#/$defs/count" },
+            "overdue": { "$ref": "#/$defs/count" }
+          }
+        },
+        "verdicts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["pass", "fail", "error"],
+          "properties": {
+            "pass": { "$ref": "#/$defs/count" },
+            "fail": { "$ref": "#/$defs/count" },
+            "error": { "$ref": "#/$defs/count" }
+          }
+        },
+        "outcomes": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["met", "failing", "outdated", "missing", "no_evidence", "waived"],
+          "properties": {
+            "met": { "$ref": "#/$defs/count" },
+            "failing": { "$ref": "#/$defs/count" },
+            "outdated": { "$ref": "#/$defs/count" },
+            "missing": { "$ref": "#/$defs/count" },
+            "no_evidence": { "$ref": "#/$defs/count" },
+            "waived": { "$ref": "#/$defs/count" }
+          }
+        },
+        "monitoring": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["lenient", "ignored"],
+          "properties": {
+            "lenient": { "$ref": "#/$defs/count" },
+            "ignored": { "$ref": "#/$defs/count" }
+          }
+        }
+      }
+    }
+  }
+}

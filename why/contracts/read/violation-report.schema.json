@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Violation duration report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["repositories", "violations"],
+  "properties": {
+    "repositories": { "$ref": "compliance-report.schema.json#/$defs/count" },
+    "violations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["repository", "set", "start", "end", "history_start"],
+        "properties": {
+          "repository": { "type": "string" },
+          "set": { "$ref": "policy-summary.schema.json#/$defs/set" },
+          "start": { "$ref": "#/$defs/time" },
+          "end": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/time" }] },
+          "history_start": { "type": "boolean" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "time": { "$ref": "attestation.schema.json#/$defs/summary/properties/received_at" }
+  }
+}

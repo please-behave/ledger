@@ -58,6 +58,7 @@ pub async fn cases(
         ("owner", bound.owner.as_str()),
     ];
     reads.push(uri("/v1/policy-bindings/summary", binding_query));
+    reads.extend(report_reads(&binding_query, &policy, &set, &required));
     if let Some((repository, commit)) = &busy {
         let pushed = [("repository", repository.as_str()), ("commit", *commit)];
         reads.push(uri("/v1/commits/detail", pushed));
@@ -116,6 +117,55 @@ pub async fn cases(
         reads.push(first);
     }
     Ok(reads)
+}
+
+/// The reports over the longest period, which ends a month after the year of history that the
+/// benchmark seeds before the fixture's epoch, of the owner of the bound policy, of that policy and
+/// of a Rule Set, and the point in time today of a repository with required Rule Sets.
+fn report_reads<'a>(
+    owner: &[(&'static str, &'a str); 3],
+    policy: &[(&str, &'a str); 3],
+    set: &[(&str, &'a str); 3],
+    repository: &str,
+) -> Vec<String> {
+    let last = crate::dataset::epoch().date_naive() + chrono::TimeDelta::days(34);
+    let first = (last - chrono::TimeDelta::days(399)).to_string();
+    let last = last.to_string();
+    let scopes = [
+        *owner,
+        renamed(policy, ["policy_source", "policy_path", "policy_ref"]),
+        renamed(set, ["rule_set_source", "rule_set_path", "rule_set_id"]),
+    ];
+    let mut reads = Vec::new();
+    for report in ["compliance", "violations", "exemptions"] {
+        for scope in &scopes {
+            reads.push(uri(
+                &format!("/v1/reports/{report}"),
+                scope
+                    .iter()
+                    .copied()
+                    .chain([("from", first.as_str()), ("to", last.as_str())]),
+            ));
+        }
+    }
+    let today = chrono::Utc::now().date_naive().to_string();
+    reads.push(uri(
+        "/v1/reports/point-in-time",
+        [("repository", repository), ("date", today.as_str())],
+    ));
+    reads
+}
+
+/// The values of a scope under the parameter names of the reports.
+fn renamed<'a>(
+    scope: &[(&str, &'a str); 3],
+    names: [&'static str; 3],
+) -> [(&'static str, &'a str); 3] {
+    [
+        (names[0], scope[0].1),
+        (names[1], scope[1].1),
+        (names[2], scope[2].1),
+    ]
 }
 
 /// The first repository of the overview with a policy summary, so that the policy read of one

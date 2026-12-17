@@ -1,0 +1,14 @@
+id: REQ-0131
+name: Report Compliance Over Time
+area: platform
+description: >-
+  `GET /v1/reports/compliance` must count, for each day of the period, the
+  visible repositories in scope by the state and verdict of their status, those
+  without history, those monitored leniently or ignored, and their required
+  Rule Sets by outcome, each as recorded at the end of the day, in total and per
+  owner.
+rationale: >-
+  Whether compliance improves can be followed day by day without a value
+  stored per day.
+decisions:
+  - why:DEC-0048

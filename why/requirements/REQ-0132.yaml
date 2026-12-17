@@ -1,0 +1,14 @@
+id: REQ-0132
+name: Report Violation Durations
+area: platform
+description: >-
+  `GET /v1/reports/violations` must list, per visible repository in scope and
+  required Rule Set, the recorded intervals in which the Rule Set was failing
+  that intersect the period, with their start and their end or none while the
+  violation is open, and must mark an interval that began with the history of
+  its repository.
+rationale: >-
+  Since when a required Rule Set fails, and for how long it failed within the
+  period, is the question of the violation duration report.
+decisions:
+  - why:DEC-0048

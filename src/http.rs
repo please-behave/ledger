@@ -13,6 +13,7 @@ use crate::policy_summary;
 use crate::push::Push;
 use crate::registration::{JsonObject, Outcome, OutcomeKind, RegistrationRequest};
 use crate::release_fact::{ReleaseFact, valid_release_key_part};
+use crate::reports::{self, Period, Scope};
 use crate::repository_identity::RepositoryIdentity;
 use crate::repository_monitoring::{
     self, MonitoringAction, MonitoringEvent, MonitoringOutcome, MonitoringRequest,
@@ -93,6 +94,10 @@ fn router_with_policy_limits(
         .route("/v1/policy-registrations", get(policy_registrations))
         .route("/v1/policy-bindings", get(policy_bindings))
         .route("/v1/policy-bindings/summary", get(policy_summary))
+        .route("/v1/reports/compliance", get(compliance_report))
+        .route("/v1/reports/violations", get(violations_report))
+        .route("/v1/reports/exemptions", get(exemptions_report))
+        .route("/v1/reports/point-in-time", get(point_in_time_report))
         .route(
             "/v1/repositories/completed-rule-sets",
             get(completed_rule_sets),
@@ -1151,6 +1156,170 @@ async fn monitoring_history(
         repository_monitoring::history_page(&pool, &page.repository, page.before, limit, visible.0)
             .await,
     )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReportQuery {
+    platform: Option<String>,
+    host: Option<String>,
+    owner: Option<String>,
+    repository: Option<String>,
+    policy_source: Option<String>,
+    policy_path: Option<String>,
+    policy_ref: Option<String>,
+    rule_set_source: Option<String>,
+    rule_set_path: Option<String>,
+    rule_set_id: Option<String>,
+    from: String,
+    to: String,
+}
+
+impl ReportQuery {
+    /// The scope that exactly one group of parameters names, and a period of at most 400 days
+    /// that ends no later than today in UTC.
+    fn parse(self) -> Result<(Scope, Period), StatusCode> {
+        let first = report_date(&self.from)?;
+        let last = report_date(&self.to)?;
+        let days = (last - first).num_days();
+        if !(0..reports::MAX_PERIOD_DAYS).contains(&days) {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        let scope = match (
+            (self.platform, self.host, self.owner),
+            self.repository,
+            (self.policy_source, self.policy_path, self.policy_ref),
+            (self.rule_set_source, self.rule_set_path, self.rule_set_id),
+        ) {
+            (
+                (Some(platform), Some(host), Some(owner)),
+                None,
+                (None, None, None),
+                (None, None, None),
+            ) => {
+                let owner = policy_bindings::Owner {
+                    platform,
+                    host: RepositoryIdentity::new(&host),
+                    name: RepositoryIdentity::new(&owner),
+                };
+                if !owner.is_valid().map_err(|error| {
+                    tracing::error!(%error, "cannot validate the report owner");
+                    StatusCode::INTERNAL_SERVER_ERROR
+                })? {
+                    return Err(StatusCode::BAD_REQUEST);
+                }
+                Scope::Owner {
+                    platform: owner.platform,
+                    host: owner.host.to_string(),
+                    owner: owner.name.to_string(),
+                }
+            }
+            ((None, None, None), Some(repository), (None, None, None), (None, None, None)) => {
+                Scope::Repository(report_repository(&repository)?.to_string())
+            }
+            (
+                (None, None, None),
+                None,
+                (Some(source), Some(path), Some(branch_ref)),
+                (None, None, None),
+            ) => {
+                let policy = PolicySource {
+                    source,
+                    path,
+                    branch_ref,
+                };
+                if !policy.is_valid().map_err(|error| {
+                    tracing::error!(%error, "cannot validate the report policy");
+                    StatusCode::INTERNAL_SERVER_ERROR
+                })? {
+                    return Err(StatusCode::BAD_REQUEST);
+                }
+                Scope::Policy {
+                    source: policy.source,
+                    path: policy.path,
+                    reference: policy.branch_ref,
+                }
+            }
+            (
+                (None, None, None),
+                None,
+                (None, None, None),
+                (Some(source), Some(path), Some(id)),
+            ) if valid_rule_identity(&source, &path, &id) => Scope::RuleSet { source, path, id },
+            _ => return Err(StatusCode::BAD_REQUEST),
+        };
+        Ok((scope, Period { first, last }))
+    }
+}
+
+/// A calendar date `YYYY-MM-DD` in UTC that is not later than today.
+fn report_date(value: &str) -> Result<chrono::NaiveDate, StatusCode> {
+    chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")
+        .ok()
+        .filter(|date| value.len() == 10 && *date <= chrono::Utc::now().date_naive())
+        .ok_or(StatusCode::BAD_REQUEST)
+}
+
+fn report_repository(repository: &str) -> Result<RepositoryIdentity, StatusCode> {
+    (!repository.is_empty() && !repository.contains('\0'))
+        .then(|| RepositoryIdentity::new(repository))
+        .ok_or(StatusCode::BAD_REQUEST)
+}
+
+async fn compliance_report(
+    State(pool): State<PgPool>,
+    visible: Visible,
+    Query(query): Query<ReportQuery>,
+) -> Result<Json<reports::Compliance>, StatusCode> {
+    let (scope, period) = query.parse()?;
+    reports::compliance(&pool, &scope, &period, visible.0)
+        .await
+        .map(Json)
+        .map_err(|error| read_failure(&error))
+}
+
+async fn violations_report(
+    State(pool): State<PgPool>,
+    visible: Visible,
+    Query(query): Query<ReportQuery>,
+) -> Result<Json<Value>, StatusCode> {
+    let (scope, period) = query.parse()?;
+    reports::violations(&pool, &scope, &period, visible.0)
+        .await
+        .map(Json)
+        .map_err(|error| read_failure(&error))
+}
+
+async fn exemptions_report(
+    State(pool): State<PgPool>,
+    visible: Visible,
+    Query(query): Query<ReportQuery>,
+) -> Result<Json<Value>, StatusCode> {
+    let (scope, period) = query.parse()?;
+    reports::exemptions(&pool, &scope, &period, visible.0)
+        .await
+        .map(Json)
+        .map_err(|error| read_failure(&error))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PointInTimeQuery {
+    repository: String,
+    date: String,
+}
+
+async fn point_in_time_report(
+    State(pool): State<PgPool>,
+    visible: Visible,
+    Query(query): Query<PointInTimeQuery>,
+) -> Result<Json<Value>, StatusCode> {
+    let repository = report_repository(&query.repository)?;
+    let date = report_date(&query.date)?;
+    reports::point_in_time(&pool, &repository, date, visible.0)
+        .await
+        .map(Json)
+        .map_err(|error| read_failure(&error))
 }
 
 fn read_failure(error: &sqlx::Error) -> StatusCode {

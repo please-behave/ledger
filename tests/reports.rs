@@ -1,0 +1,796 @@
+mod support {
+    pub mod http_get_as;
+    pub mod http_post;
+    pub mod http_response;
+    pub mod migrated;
+    pub mod platform_sync;
+    pub mod postgres;
+}
+
+use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
+use ledger::http;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use std::net::SocketAddr;
+use support::http_get_as::get_as;
+use support::http_post::post;
+use support::migrated::migrated_pool;
+use support::platform_sync::{
+    access, inventory_entry, post_sync, post_sync_body, sync_body, sync_now, user,
+};
+use support::postgres::{Postgres, postgres};
+use tokio::net::TcpListener;
+
+const POLICY: &str = "github.com/governance/policies";
+const SETS: &str = "github.com/standards/sets";
+const REF: &str = "refs/heads/main";
+const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+const VIEWER: i64 = 1;
+const STRANGER: i64 = 2;
+const ADMINISTRATOR: i64 = 5;
+
+struct World {
+    pool: PgPool,
+    address: SocketAddr,
+    syncs: i64,
+    _database: Postgres,
+}
+
+fn today() -> NaiveDate {
+    Utc::now().date_naive()
+}
+
+/// The day `offset` days from today.
+fn day(offset: i64) -> NaiveDate {
+    today() + TimeDelta::days(offset)
+}
+
+/// The time `hour` o'clock UTC on the day `offset` days from today.
+fn at(offset: i64, hour: u32) -> DateTime<Utc> {
+    day(offset)
+        .and_hms_opt(hour, 0, 0)
+        .expect("a valid hour")
+        .and_utc()
+}
+
+fn set(id: &str) -> Value {
+    json!({ "source": SETS, "path": "sets", "id": id })
+}
+
+impl World {
+    async fn start() -> Self {
+        let database = postgres().await;
+        let pool = migrated_pool(&database).await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let address = listener.local_addr().expect("address");
+        tokio::spawn(http::run(listener, pool.clone()));
+        Self {
+            pool,
+            address,
+            syncs: 0,
+            _database: database,
+        }
+    }
+
+    /// A sync of the whole owner, with the viewers listed on each repository and the properties.
+    async fn sync(&mut self, owner: &str, repositories: &[(&str, &[i64], Value)]) {
+        self.syncs += 1;
+        let completed_at = sync_now() - TimeDelta::hours(1) + TimeDelta::seconds(self.syncs);
+        let entries: Vec<Value> = repositories
+            .iter()
+            .map(|(name, viewers, properties)| {
+                let mut users: Vec<Value> = viewers
+                    .iter()
+                    .map(|viewer| user(*viewer, "pull", false))
+                    .collect();
+                users.push(user(ADMINISTRATOR, "admin", true));
+                let mut entry = inventory_entry(name, false, &access("all", completed_at, &users));
+                entry["properties"] = properties.clone();
+                entry
+            })
+            .collect();
+        let mut body = sync_body(&format!("{owner}/*"), completed_at, &entries, &[]);
+        body["owner_administrators"] =
+            json!({ "coverage": "known", "read_at": completed_at, "users": [ADMINISTRATOR] });
+        let (status, receipt) = post_sync_body(self.address, &body).await;
+        assert_eq!(status, 204, "{receipt}");
+    }
+
+    async fn submit(&self, route: &'static str, body: Value) {
+        let address = self.address;
+        let (status, body) =
+            tokio::task::spawn_blocking(move || post(address, route, &body.to_string()))
+                .await
+                .expect("write completes");
+        assert!(status == 200 || status == 204, "{status} {body}");
+    }
+
+    async fn register(&self, version: &str, document: Value) {
+        let mut document = document;
+        document["kind"] = json!("please-behave/policy");
+        document["format"] = json!(2);
+        document["version"] = json!(version);
+        self.submit(
+            "/v1/policy-registrations",
+            json!({
+                "sender": POLICY, "ref": REF,
+                "policies": [{
+                    "source": POLICY, "path": ".", "version": version, "commit": COMMIT,
+                    "document": document
+                }]
+            }),
+        )
+        .await;
+    }
+
+    async fn bind(&self) {
+        self.submit(
+            "/v1/policy-bindings",
+            json!({
+                "sender": "cockpit",
+                "owner": { "platform": "github", "host": "github.com", "owner": "acme" },
+                "policy": { "source": POLICY, "path": ".", "ref": REF },
+                "actor": ADMINISTRATOR.to_string(), "actor_name": "Ada"
+            }),
+        )
+        .await;
+    }
+
+    /// Moves the time of the stored rows that `filter` selects in `table`, as if they had been
+    /// written then.
+    async fn backdate(&self, table: &str, column: &str, filter: &str, time: DateTime<Utc>) {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "update {table} set {column} = $1 where {filter}"
+        )))
+        .bind(time)
+        .execute(&self.pool)
+        .await
+        .expect("backdate the rows");
+    }
+
+    async fn status(&self, repository: &str, outcome: &str, from: DateTime<Utc>) {
+        self.interval(repository, None, outcome, from, false).await;
+    }
+
+    async fn outcome(&self, repository: &str, rule_set: &str, outcome: &str, from: DateTime<Utc>) {
+        self.interval(repository, Some(rule_set), outcome, from, false)
+            .await;
+    }
+
+    async fn interval(
+        &self,
+        repository: &str,
+        rule_set: Option<&str>,
+        outcome: &str,
+        valid_from: DateTime<Utc>,
+        forecast: bool,
+    ) {
+        sqlx::query(
+            "insert into repository_state_intervals
+                 (repository, dimension, rule_set_source, rule_set_path, rule_set_id, outcome,
+                  valid_from, forecast)
+             values ($1, case when $2::text is null then 'status' else 'rule_set' end,
+                     case when $2::text is null then null else $3 end,
+                     case when $2::text is null then null else 'sets' end, $2, $4, $5, $6)",
+        )
+        .bind(format!("github.com/{repository}"))
+        .bind(rule_set)
+        .bind(SETS)
+        .bind(outcome)
+        .bind(valid_from)
+        .bind(forecast)
+        .execute(&self.pool)
+        .await
+        .expect("record the interval");
+    }
+
+    async fn monitoring(&self, repository: &str, mode: Option<&str>, occurred_at: DateTime<Utc>) {
+        sqlx::query(
+            "insert into repository_monitoring_events
+                 (repository, event, mode, note, actor_id, actor_name, occurred_at)
+             values ($1, case when $2::text is null then 'clear' else 'set' end, $2,
+                     case when $2::text is null then null else 'Migrating to the new CI.' end,
+                     '5', 'Ada', $3)",
+        )
+        .bind(format!("github.com/{repository}"))
+        .bind(mode)
+        .bind(occurred_at)
+        .execute(&self.pool)
+        .await
+        .expect("record the monitoring event");
+    }
+
+    async fn read_as(&self, viewer: i64, path: String) -> (u16, Value) {
+        let address = self.address;
+        let viewer = viewer.to_string();
+        let (status, body) = tokio::task::spawn_blocking(move || {
+            get_as(address, &path, &[("X-Viewer-Id", viewer.as_str())])
+        })
+        .await
+        .expect("the read finishes");
+        (status, serde_json::from_str(&body).unwrap_or(Value::Null))
+    }
+
+    async fn report(&self, report: &str, query: &str) -> Value {
+        let (status, body) = self
+            .read_as(VIEWER, format!("/v1/reports/{report}?{query}"))
+            .await;
+        assert_eq!(status, 200, "{report}?{query}: {body}");
+        let schema = match report {
+            "compliance" => "compliance-report",
+            "violations" => "violation-report",
+            "exemptions" => "exemption-report",
+            _ => "point-in-time-report",
+        };
+        let errors: Vec<String> = validator(schema)
+            .iter_errors(&body)
+            .map(|error| error.to_string())
+            .collect();
+        assert!(errors.is_empty(), "{errors:?}: {body}");
+        body
+    }
+
+    async fn status_of(&self, report: &str, query: &str) -> u16 {
+        self.read_as(VIEWER, format!("/v1/reports/{report}?{query}"))
+            .await
+            .0
+    }
+}
+
+const SCHEMAS: &str = "https://ledger.example";
+
+/// The validator of a read schema, with every contract schema it may reference.
+fn validator(name: &str) -> jsonschema::Validator {
+    let contracts = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("why/contracts");
+    let load = |path: &std::path::Path| -> Value {
+        serde_json::from_str(&std::fs::read_to_string(path).expect("a schema")).expect("JSON")
+    };
+    let mut registry = jsonschema::Registry::new();
+    for api in ["read", "ingest"] {
+        for entry in std::fs::read_dir(contracts.join(api)).expect("the contracts") {
+            let path = entry.expect("an entry").path();
+            let file = path
+                .file_name()
+                .and_then(|file| file.to_str())
+                .expect("a name");
+            if file.ends_with(".schema.json") {
+                registry = registry
+                    .add(format!("{SCHEMAS}/{api}/{file}"), load(&path))
+                    .expect("a resource");
+            }
+        }
+    }
+    let registry = registry.prepare().expect("the registry");
+    jsonschema::draft202012::options()
+        .should_validate_formats(true)
+        .with_base_uri(format!("{SCHEMAS}/read/{name}.schema.json"))
+        .with_registry(&registry)
+        .build(&load(&contracts.join(format!("read/{name}.schema.json"))))
+        .expect("the schema")
+}
+
+fn period(first: i64, last: i64) -> String {
+    format!("from={}&to={}", day(first), day(last))
+}
+
+const ACME: &str = "platform=github&host=github.com&owner=acme";
+
+/// The values of one count of each day of a report.
+fn series(days: &Value, group: &str, count: &str) -> Vec<i64> {
+    days.as_array()
+        .expect("days")
+        .iter()
+        .map(|day| {
+            let value = if group.is_empty() {
+                &day[count]
+            } else {
+                &day[group][count]
+            };
+            value.as_i64().expect("a count")
+        })
+        .collect()
+}
+
+async fn compliance_world() -> World {
+    let mut world = World::start().await;
+    world
+        .sync(
+            "acme",
+            &[
+                ("a", &[VIEWER], json!({})),
+                ("b", &[VIEWER], json!({})),
+                ("hidden", &[STRANGER], json!({})),
+            ],
+        )
+        .await;
+    let completed_at = sync_now();
+    let viewer = access("all", completed_at, &[user(VIEWER, "pull", false)]);
+    post_sync(
+        world.address,
+        "other/*",
+        completed_at,
+        &[inventory_entry("c", false, &viewer)],
+        &[],
+    )
+    .await;
+    world.status("acme/a", "current:PASS", at(-20, 10)).await;
+    world.status("acme/a", "pending:FAIL", at(-7, 12)).await;
+    world.status("acme/b", "never_integrated", at(-7, 8)).await;
+    world
+        .status("acme/hidden", "current:PASS", at(-20, 10))
+        .await;
+    world.outcome("acme/a", "s1", "met", at(-20, 10)).await;
+    world.outcome("acme/a", "s1", "failing", at(-8, 10)).await;
+    world.outcome("acme/a", "s1", "met", at(-8, 11)).await;
+    world.outcome("acme/a", "s1", "failing", at(-6, 9)).await;
+    world.outcome("acme/a", "s2", "met", at(-20, 10)).await;
+    world
+        .interval("acme/a", Some("s2"), "outdated", at(-9, 0), true)
+        .await;
+    world
+        .outcome("acme/a", "s2", "not_required", at(-6, 9))
+        .await;
+    world
+        .outcome("acme/hidden", "s1", "failing", at(-20, 10))
+        .await;
+    world.outcome("other/c", "s1", "failing", at(-30, 10)).await;
+    world.monitoring("acme/a", Some("lenient"), at(-9, 6)).await;
+    world.monitoring("acme/a", None, at(-6, 6)).await;
+    world
+}
+
+// @verifies REQ-0130, REQ-0131: each day counts the intervals in force at its end over the visible repositories, a passed forecast included, and the days before a repository's history as without history.
+#[tokio::test]
+async fn the_compliance_report_counts_each_day_at_its_end() {
+    let world = compliance_world().await;
+    let report = world
+        .report("compliance", &format!("{ACME}&{}", period(-10, -5)))
+        .await;
+
+    assert_eq!(
+        report["repositories"], 2,
+        "the hidden repository is not counted"
+    );
+    let days = &report["days"];
+    assert_eq!(
+        days.as_array().expect("days").first().expect("a day")["date"],
+        day(-10).to_string()
+    );
+    assert_eq!(series(days, "", "without_history"), [1, 1, 1, 0, 0, 0]);
+    assert_eq!(series(days, "statuses", "current"), [1, 1, 1, 0, 0, 0]);
+    assert_eq!(series(days, "statuses", "pending"), [0, 0, 0, 1, 1, 1]);
+    assert_eq!(
+        series(days, "statuses", "never_integrated"),
+        [0, 0, 0, 1, 1, 1]
+    );
+    assert_eq!(series(days, "verdicts", "pass"), [1, 1, 1, 0, 0, 0]);
+    assert_eq!(series(days, "verdicts", "fail"), [0, 0, 0, 1, 1, 1]);
+    assert_eq!(
+        series(days, "outcomes", "met"),
+        [2, 1, 1, 1, 0, 0],
+        "a failure replaced on the day it began counts on no day"
+    );
+    assert_eq!(
+        series(days, "outcomes", "outdated"),
+        [0, 1, 1, 1, 0, 0],
+        "a forecast that has begun counts, a Rule Set no longer required does not"
+    );
+    assert_eq!(series(days, "outcomes", "failing"), [0, 0, 0, 0, 1, 1]);
+    assert_eq!(series(days, "monitoring", "lenient"), [0, 1, 1, 1, 0, 0]);
+    let owners = report["owners"].as_array().expect("owners");
+    assert_eq!(owners.len(), 1);
+    assert_eq!(owners[0]["owner"], "acme");
+    assert_eq!(owners[0]["days"], report["days"]);
+}
+
+// @verifies REQ-0130, REQ-0131: a Rule Set scope counts only that Rule Set over the repositories that required it, per owner.
+#[tokio::test]
+async fn the_compliance_report_of_a_rule_set_counts_it_per_owner() {
+    let world = compliance_world().await;
+    let report = world
+        .report(
+            "compliance",
+            &format!(
+                "rule_set_source={SETS}&rule_set_path=sets&rule_set_id=s1&{}",
+                period(-10, -5)
+            ),
+        )
+        .await;
+
+    assert_eq!(report["repositories"], 2);
+    let days = &report["days"];
+    assert_eq!(series(days, "outcomes", "met"), [1, 1, 1, 1, 0, 0]);
+    assert_eq!(series(days, "outcomes", "failing"), [1, 1, 1, 1, 2, 2]);
+    assert_eq!(series(days, "outcomes", "outdated"), [0; 6]);
+    assert_eq!(
+        series(days, "", "without_history"),
+        [1, 1, 1, 1, 1, 1],
+        "the other owner's repository has no recorded status before today"
+    );
+    let owners: Vec<&str> = report["owners"]
+        .as_array()
+        .expect("owners")
+        .iter()
+        .map(|owner| owner["owner"].as_str().expect("owner"))
+        .collect();
+    assert_eq!(owners, ["acme", "other"]);
+
+    let single = world
+        .report(
+            "compliance",
+            &format!("repository=GitHub.com/Acme/A&{}", period(-5, -5)),
+        )
+        .await;
+    assert_eq!(single["repositories"], 1);
+    assert_eq!(series(&single["days"], "outcomes", "failing"), [1]);
+}
+
+// @verifies REQ-0130: the scope and the period are validated, the period is at most 400 days up to today, and an invisible scope reports no repositories.
+#[tokio::test]
+async fn a_report_takes_one_scope_and_a_bounded_period() {
+    let world = compliance_world().await;
+    let longest = world
+        .report("compliance", &format!("{ACME}&{}", period(-399, 0)))
+        .await;
+    assert_eq!(longest["days"].as_array().expect("days").len(), 400);
+    assert_eq!(
+        series(&longest["days"], "statuses", "never_integrated")
+            .last()
+            .copied(),
+        Some(2),
+        "today counts the state now, which the platform sync recorded"
+    );
+
+    for report in ["compliance", "violations", "exemptions"] {
+        for query in [
+            format!("{ACME}&{}", period(-400, 0)),
+            format!("{ACME}&{}", period(-1, 1)),
+            format!("{ACME}&{}", period(-5, -6)),
+            format!("{ACME}&from=2026-1-01&to={}", day(0)),
+            format!("{ACME}&from={}", day(-1)),
+            format!("{ACME}&{}&from={}", period(-2, -1), day(-2)),
+            format!("{ACME}&repository=github.com/acme/a&{}", period(-2, -1)),
+            format!("platform=github&host=github.com&{}", period(-2, -1)),
+            format!("{ACME}&{}&limit=5", period(-2, -1)),
+            period(-2, -1),
+            format!(
+                "policy_source={POLICY}&policy_path=.&policy_ref=main&{}",
+                period(-2, -1)
+            ),
+            format!(
+                "rule_set_source={SETS}&rule_set_path=sets&{}",
+                period(-2, -1)
+            ),
+        ] {
+            assert_eq!(
+                world.status_of(report, &query).await,
+                400,
+                "{report}?{query}"
+            );
+        }
+    }
+
+    let hidden = format!("repository=github.com/acme/hidden&{}", period(-10, -5));
+    let report = world.report("compliance", &hidden).await;
+    assert_eq!(report["repositories"], 0);
+    assert_eq!(report["owners"], json!([]));
+    assert_eq!(series(&report["days"], "outcomes", "failing"), [0; 6]);
+    assert_eq!(series(&report["days"], "", "without_history"), [0; 6]);
+    let violations = world.report("violations", &hidden).await;
+    assert_eq!(violations, json!({ "repositories": 0, "violations": [] }));
+}
+
+// @verifies REQ-0130, REQ-0132: failing intervals before the period are left out, those across and inside it and the open one are listed with their bounds, and one that began with the history is marked.
+#[tokio::test]
+async fn the_violation_report_lists_the_failing_intervals_of_the_period() {
+    let mut world = World::start().await;
+    world
+        .sync(
+            "acme",
+            &[
+                ("a", &[VIEWER], json!({})),
+                ("b", &[VIEWER], json!({})),
+                ("hidden", &[STRANGER], json!({})),
+            ],
+        )
+        .await;
+    world.status("acme/a", "current:PASS", at(-50, 10)).await;
+    world.outcome("acme/a", "s1", "failing", at(-40, 10)).await;
+    world.outcome("acme/a", "s1", "met", at(-30, 10)).await;
+    world.outcome("acme/a", "s1", "failing", at(-12, 10)).await;
+    world.outcome("acme/a", "s1", "met", at(-8, 10)).await;
+    world.outcome("acme/a", "s1", "failing", at(-7, 10)).await;
+    world.outcome("acme/a", "s1", "met", at(-6, 10)).await;
+    world.outcome("acme/a", "s1", "failing", at(-5, 10)).await;
+    world.outcome("acme/b", "s1", "failing", at(-9, 10)).await;
+    world
+        .interval("acme/b", Some("s2"), "failing", at(-6, 0), true)
+        .await;
+    world
+        .outcome("acme/hidden", "s1", "failing", at(-9, 10))
+        .await;
+
+    let report = world
+        .report("violations", &format!("{ACME}&{}", period(-10, -5)))
+        .await;
+    let time = |offset: i64| at(offset, 10).format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string();
+    assert_eq!(
+        report,
+        json!({
+            "repositories": 2,
+            "violations": [
+                { "repository": "github.com/acme/a", "set": set("s1"), "start": time(-5),
+                  "end": null, "history_start": false },
+                { "repository": "github.com/acme/b", "set": set("s2"),
+                  "start": at(-6, 0).format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string(),
+                  "end": null, "history_start": false },
+                { "repository": "github.com/acme/a", "set": set("s1"), "start": time(-7),
+                  "end": time(-6), "history_start": false },
+                { "repository": "github.com/acme/b", "set": set("s1"), "start": time(-9),
+                  "end": null, "history_start": true },
+                { "repository": "github.com/acme/a", "set": set("s1"), "start": time(-12),
+                  "end": time(-8), "history_start": false }
+            ]
+        })
+    );
+}
+
+fn policy(base_minimum: &str, waivers: &Value) -> Value {
+    json!({
+        "classes": {
+            "everyone": { "type": "all" },
+            "gold": { "type": "attribute", "name": "tier", "values": ["gold"] }
+        },
+        "assignments": [
+            { "rule_set": set("base"), "classes": ["everyone"],
+              "stages": [{ "date": day(-30).to_string(), "minimum_version": "1.0" },
+                         { "date": day(-3).to_string(), "minimum_version": base_minimum }] },
+            { "rule_set": set("gold"), "classes": ["gold"],
+              "stages": [{ "date": day(-30).to_string(), "minimum_version": "1.0" }] }
+        ],
+        "waivers": waivers
+    })
+}
+
+// @verifies REQ-0130, REQ-0133: monitoring intervals with note and actor and waived intervals with the waiver that applied are listed when they intersect the period, also for a policy scope.
+#[tokio::test]
+async fn the_exemption_report_lists_monitoring_and_waived_intervals() {
+    let mut world = World::start().await;
+    world
+        .sync(
+            "acme",
+            &[("a", &[VIEWER], json!({})), ("b", &[VIEWER], json!({}))],
+        )
+        .await;
+    let waiver = json!([{
+        "repository": "github.com/acme/a", "rule_set": set("base"),
+        "reason": "Replaced next quarter.", "expires": day(20).to_string()
+    }]);
+    world.register("1.0", policy("2.0", &waiver)).await;
+    world.bind().await;
+    world
+        .backdate("policy_registrations", "registered_at", "true", at(-40, 0))
+        .await;
+    world
+        .backdate("policy_binding_events", "occurred_at", "true", at(-35, 0))
+        .await;
+    world.status("acme/a", "current:PASS", at(-50, 10)).await;
+    world.outcome("acme/a", "base", "waived", at(-9, 10)).await;
+    world.outcome("acme/a", "base", "met", at(-6, 10)).await;
+    world
+        .monitoring("acme/a", Some("ignored"), at(-12, 10))
+        .await;
+    world
+        .monitoring("acme/a", Some("lenient"), at(-8, 10))
+        .await;
+    world.monitoring("acme/a", None, at(-7, 10)).await;
+    world
+        .monitoring("acme/b", Some("lenient"), at(-2, 10))
+        .await;
+
+    let time = |offset: i64| at(offset, 10).format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string();
+    let monitoring = |mode: &str, start: i64, end: i64| {
+        json!({
+            "kind": mode, "repository": "github.com/acme/a", "start": time(start),
+            "end": time(end), "note": "Migrating to the new CI.", "actor": "5",
+            "actor_name": "Ada"
+        })
+    };
+    let expected = |repositories: i64| {
+        json!({
+            "repositories": repositories,
+            "exemptions": [
+                monitoring("lenient", -8, -7),
+                { "kind": "waived", "repository": "github.com/acme/a", "set": set("base"),
+                  "start": time(-9), "end": time(-6), "history_start": false,
+                  "waiver": { "reason": "Replaced next quarter.", "expires": day(20).to_string(),
+                              "policy": { "source": POLICY, "path": ".", "ref": REF,
+                                          "version": "1.0" },
+                              "sender": POLICY } },
+                monitoring("ignored", -12, -8)
+            ]
+        })
+    };
+    assert_eq!(
+        world
+            .report("exemptions", &format!("{ACME}&{}", period(-10, -5)))
+            .await,
+        expected(2)
+    );
+    assert_eq!(
+        world
+            .report(
+                "exemptions",
+                &format!(
+                    "policy_source={POLICY}&policy_path=.&policy_ref={REF}&{}",
+                    period(-10, -5)
+                )
+            )
+            .await,
+        expected(2),
+        "the owner bound the policy during the period"
+    );
+    let before_binding = world
+        .report(
+            "exemptions",
+            &format!(
+                "policy_source={POLICY}&policy_path=.&policy_ref={REF}&{}",
+                period(-60, -50)
+            ),
+        )
+        .await;
+    assert_eq!(
+        before_binding,
+        json!({ "repositories": 0, "exemptions": [] })
+    );
+}
+
+// @verifies REQ-0134: the policies, versions, classes, required Rule Sets and recorded state of a repository are those at the end of the day, and an invisible repository has none.
+#[tokio::test]
+async fn the_point_in_time_report_states_what_applied_then() {
+    let mut world = World::start().await;
+    world
+        .sync(
+            "acme",
+            &[
+                ("a", &[VIEWER], json!({ "tier": "gold" })),
+                ("hidden", &[STRANGER], json!({})),
+            ],
+        )
+        .await;
+    world.register("1.0", policy("2.0", &json!([]))).await;
+    world.bind().await;
+    world
+        .backdate("policy_registrations", "registered_at", "true", at(-40, 0))
+        .await;
+    world
+        .backdate("policy_binding_events", "occurred_at", "true", at(-35, 0))
+        .await;
+    world
+        .backdate(
+            "repository_property_history",
+            "observed_at",
+            "true",
+            at(-20, 0),
+        )
+        .await;
+    world.register("1.1", policy("2.5", &json!([]))).await;
+    world
+        .backdate(
+            "policy_registrations",
+            "registered_at",
+            "version = '1.1'",
+            at(-4, 0),
+        )
+        .await;
+    world.status("acme/a", "overdue:FAIL", at(-21, 10)).await;
+    sqlx::query("update repository_state_intervals set step = 2 where valid_from = $1")
+        .bind(at(-21, 10))
+        .execute(&world.pool)
+        .await
+        .expect("record the overdue step");
+    world.outcome("acme/a", "base", "met", at(-21, 10)).await;
+    world
+        .monitoring("acme/a", Some("lenient"), at(-12, 10))
+        .await;
+    world
+        .interval(
+            "acme/a",
+            Some("base"),
+            "outdated",
+            Utc::now() + TimeDelta::hours(1),
+            true,
+        )
+        .await;
+
+    let point = |date: NaiveDate| format!("repository=github.com/acme/a&date={date}");
+    let requirement =
+        |id: &str, minimum: &str, stage: i64, version: &str, assignment: i64, outcome: Value| {
+            json!({
+                "set": set(id), "minimum_version": minimum, "stage_date": day(stage).to_string(),
+                "policy": { "source": POLICY, "path": ".", "ref": REF, "version": version },
+                "assignment": assignment, "waiver": null, "outcome": outcome
+            })
+        };
+
+    let before = world.report("point-in-time", &point(day(-38))).await;
+    assert_eq!(
+        before,
+        json!({ "repositories": 1, "history": false, "status": null, "monitoring": null,
+                "policies": [], "sets": [] }),
+        "the binding was not yet in force"
+    );
+
+    let unclassified = world.report("point-in-time", &point(day(-25))).await;
+    assert_eq!(
+        unclassified["policies"],
+        json!([{ "source": POLICY, "path": ".", "ref": REF, "version": "1.0",
+                 "classes": ["everyone"] }]),
+        "the property was not yet observed"
+    );
+    assert_eq!(unclassified["history"], false);
+    assert_eq!(
+        unclassified["sets"],
+        json!([requirement("base", "1.0", -30, "1.0", 0, Value::Null)])
+    );
+
+    let then = world.report("point-in-time", &point(day(-10))).await;
+    assert_eq!(
+        then,
+        json!({
+            "repositories": 1, "history": true,
+            "status": { "state": "overdue", "verdict": "FAIL", "step": 2 },
+            "monitoring": { "mode": "lenient", "note": "Migrating to the new CI." },
+            "policies": [{ "source": POLICY, "path": ".", "ref": REF, "version": "1.0",
+                           "classes": ["everyone", "gold"] }],
+            "sets": [
+                requirement("base", "1.0", -30, "1.0", 0, json!("met")),
+                requirement("gold", "1.0", -30, "1.0", 1, Value::Null)
+            ]
+        })
+    );
+
+    let now = world.report("point-in-time", &point(today())).await;
+    assert_eq!(now["policies"][0]["version"], "1.1");
+    assert_eq!(
+        now["sets"][0],
+        requirement(
+            "base",
+            "2.5",
+            -3,
+            "1.1",
+            0,
+            now["sets"][0]["outcome"].clone()
+        ),
+        "a newer version and a stage in force since then apply"
+    );
+    assert_ne!(
+        now["sets"][0]["outcome"], "outdated",
+        "a forecast that has not begun does not count"
+    );
+
+    let hidden = world
+        .report(
+            "point-in-time",
+            &format!("repository=github.com/acme/hidden&date={}", day(-10)),
+        )
+        .await;
+    assert_eq!(
+        hidden,
+        json!({ "repositories": 0, "history": false, "status": null, "monitoring": null,
+                "policies": [], "sets": [] })
+    );
+    for query in [
+        point(day(1)),
+        "repository=github.com/acme/a".to_owned(),
+        format!("date={}", day(-1)),
+        format!("{}&date={}", point(day(-2)), day(-1)),
+        format!("{}&from={}", point(day(-2)), day(-1)),
+    ] {
+        assert_eq!(
+            world.status_of("point-in-time", &query).await,
+            400,
+            "{query}"
+        );
+    }
+}

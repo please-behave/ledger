@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Exemptions report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["repositories", "exemptions"],
+  "properties": {
+    "repositories": { "$ref": "compliance-report.schema.json#/$defs/count" },
+    "exemptions": {
+      "type": "array",
+      "items": { "oneOf": [{ "$ref": "#/$defs/monitoring" }, { "$ref": "#/$defs/waived" }] }
+    }
+  },
+  "$defs": {
+    "end": {
+      "anyOf": [{ "type": "null" }, { "$ref": "violation-report.schema.json#/$defs/time" }]
+    },
+    "monitoring": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "repository", "start", "end", "note", "actor", "actor_name"],
+      "properties": {
+        "kind": { "enum": ["lenient", "ignored"] },
+        "repository": { "type": "string" },
+        "start": { "$ref": "violation-report.schema.json#/$defs/time" },
+        "end": { "$ref": "#/$defs/end" },
+        "note": { "$ref": "../ingest/repository-monitoring.schema.json#/properties/note" },
+        "actor": { "$ref": "../ingest/repository-monitoring.schema.json#/properties/actor" },
+        "actor_name": { "$ref": "../ingest/repository-monitoring.schema.json#/properties/actor_name" }
+      }
+    },
+    "waived": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "repository", "set", "start", "end", "history_start", "waiver"],
+      "properties": {
+        "kind": { "const": "waived" },
+        "repository": { "type": "string" },
+        "set": { "$ref": "policy-summary.schema.json#/$defs/set" },
+        "start": { "$ref": "violation-report.schema.json#/$defs/time" },
+        "end": { "$ref": "#/$defs/end" },
+        "history_start": { "type": "boolean" },
+        "waiver": {
+          "anyOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["reason", "expires", "policy", "sender"],
+              "properties": {
+                "reason": { "type": "string", "minLength": 1, "maxLength": 1024 },
+                "expires": { "$ref": "compliance-report.schema.json#/$defs/date" },
+                "policy": { "$ref": "point-in-time-report.schema.json#/$defs/policy" },
+                "sender": { "type": "string", "minLength": 1 }
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}
