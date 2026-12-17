@@ -227,12 +227,16 @@ impl World {
     }
 
     async fn binding(&self, route: &'static str) {
+        self.binding_of("acme", route).await;
+    }
+
+    async fn binding_of(&self, owner: &str, route: &'static str) {
         let (status, body) = self
             .submit(
                 route,
                 json!({
                     "sender": "cockpit",
-                    "owner": { "platform": "github", "host": "github.com", "owner": "acme" },
+                    "owner": { "platform": "github", "host": "github.com", "owner": owner },
                     "policy": { "source": POLICY, "path": ".", "ref": REF },
                     "actor": "5", "actor_name": "Ada"
                 }),
@@ -624,4 +628,27 @@ async fn the_kept_waivers_and_summaries_equal_a_fresh_evaluation_after_each_trig
 
     world.binding("/v1/policy-bindings/remove").await;
     world.assert_waivers_equal_fresh("an unbinding", 0).await;
+}
+
+// @verifies REQ-0110: a repository identity composed of the longest owner and name a sync accepts, longer than 256 characters, is kept in the requirements and the summaries.
+#[tokio::test]
+async fn a_long_repository_name_is_kept_in_the_requirements_and_summaries() {
+    let (mut world, _database) = World::start().await;
+    let owner = "o".repeat(128);
+    let name: &'static str = Box::leak("n".repeat(128).into_boxed_str());
+    world.sync(&owner, &[repository(name, "gold")]).await;
+    world.register("1.0", classes(), assignments("2.0")).await;
+    world.binding_of(&owner, "/v1/policy-bindings").await;
+
+    let repository = format!("github.com/{owner}/{name}");
+    assert!(repository.len() > 256);
+    let kept: (i64, i64) = sqlx::query_as(
+        "select (select count(*) from repository_policy_requirements where repository = $1),
+                (select count(*) from repository_policy_summaries where repository = $1)",
+    )
+    .bind(&repository)
+    .fetch_one(&world.pool)
+    .await
+    .expect("read the kept rows");
+    assert!(kept.0 > 0 && kept.1 > 0, "{kept:?}");
 }

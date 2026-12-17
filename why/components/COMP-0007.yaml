@@ -26,7 +26,9 @@ scope:
   - >-
     Defines the tables for state intervals, monitoring events, rule result aggregates, commit summaries and Rule Set versions seen, keyed by repository identities of up to 2,048 characters as the gateway's ingest contracts bound them, and the result duration column.
   - >-
-    Defines the tables for the current attestations, deployments, release, head, evidenced head and Rule Set completeness of each repository and the indexes that serve their rebuild.
+    Defines the tables for the current attestations, deployments, release, head, evidenced head and Rule Set completeness of each repository, the completeness keyed by repository identities of up to 2,048 characters as the gateway's ingest contracts bound them, and the indexes that serve their rebuild.
+  - >-
+    Defines the tables for the kept policy requirements and summaries, keyed by repository identities of up to 2,048 characters, which exceeds the 511 characters a platform sync can compose.
   - >-
     Keeps the completeness of the Rule Sets bound in the newest check attestation of each repository at ingest and at Rule Set registration and serves the Rule Set compliance and the completed Rule Sets from it.
   - >-
@@ -165,6 +167,8 @@ files:
   - migrations/20261220000000_seed_monitoring_events.sql
   - migrations/20261221000000_widen_report_repository_bounds.sql
   - migrations/20261221000001_validate_report_repository_bounds.sql
+  - migrations/20261222000001_widen_older_repository_bounds.sql
+  - migrations/20261222000002_validate_older_repository_bounds.sql
   - migrations/20261222000000_create_backfills.sql
 depends_on:
   - COMP-0001

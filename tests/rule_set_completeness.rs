@@ -217,3 +217,20 @@ async fn an_older_attestation_arriving_later_does_not_replace_the_kept_rows() {
     assert_eq!(rows[0]["non_passing_members"][0]["status"], "FAIL");
     assert_eq!(read_json(address, COMPLETED).await, json!([]));
 }
+
+// @verifies REQ-0107: a repository identity longer than 256 characters, up to the gateway's bound of 2,048, is kept with its completeness.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_repository_name_is_kept_in_the_completeness() {
+    let postgres = postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_service(pool.clone()).await;
+    let members = seed_rules(&pool, 1).await;
+    let repository = format!("github.com/o/{}", "n".repeat(2048 - 13));
+    register_set(address, &members, "Baseline").await;
+    attest(address, &repository, &["PASS"]).await;
+
+    let kept = kept_rows(&pool).await;
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0]["repository"], repository.as_str());
+    assert_eq!(kept[0]["complete"], true);
+}

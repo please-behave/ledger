@@ -1,0 +1,6 @@
+set local lock_timeout = '1s';
+
+alter table repository_current_rule_set_completeness
+    validate constraint repository_current_rule_set_completeness_repository_check;
+alter table repository_policy_requirements validate constraint repository_policy_requirements_repository_check;
+alter table repository_policy_summaries validate constraint repository_policy_summaries_repository_check;
