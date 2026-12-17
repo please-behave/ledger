@@ -1,0 +1,16 @@
+id: REQ-0139
+name: Store the Ownership File of a Repository from Platform Syncs
+area: platform
+description: >-
+  The ledger must accept an optional `ownership_file` for each inventory entry
+  of a platform sync: the repository-relative path of the CODEOWNERS file on
+  the default branch, one of `.github/CODEOWNERS`, `CODEOWNERS` and
+  `docs/CODEOWNERS`, or `null` when none exists. It must reject any other
+  value, an empty string and any other type like any other invalid sync. It
+  must store the value with the repository only from platform syncs, replace
+  it with every newer sighting that carries it, `null` included, and leave the
+  stored value unchanged for an entry that omits it or an older sighting.
+rationale: >-
+  A path is stored instead of a flag so that further ownership files can be
+  added later without a contract change, while a sync that does not state it
+  cannot erase what an earlier one reported.

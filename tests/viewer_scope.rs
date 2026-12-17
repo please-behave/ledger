@@ -911,3 +911,60 @@ async fn overview_reports_the_permission_level_of_the_viewer() {
         .map(|(repository, level)| (repository.to_owned(), level))
     );
 }
+
+// @verifies REQ-0140: an overview entry carries the stored ownership file for the repositories
+// the viewer can see only, and null when none or none was reported, as a row of the release
+// before reads.
+#[tokio::test(flavor = "multi_thread")]
+async fn overview_reports_the_ownership_file() {
+    const VIEWER: i64 = 31;
+    let postgres = postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_service(pool.clone()).await;
+    let now = sync_now();
+    let listed = access_with("all", now, &[user(VIEWER, "push", false)]);
+    let unlisted = access_with("all", now, &[user(32, "admin", true)]);
+    let entry = |name: &str, access: &Value, path: Option<Value>| {
+        let mut entry = inventory_entry(name, false, access);
+        if let Some(path) = path {
+            entry["ownership_file"] = path;
+        }
+        entry
+    };
+    let inventory = [
+        entry("docs", &listed, Some(json!("docs/CODEOWNERS"))),
+        entry("none", &listed, Some(json!(null))),
+        entry("unreported", &listed, None),
+        entry("previous", &listed, Some(json!("CODEOWNERS"))),
+        entry("hidden", &unlisted, Some(json!(".github/CODEOWNERS"))),
+    ];
+    post_sync(address, "owner/*", now, &inventory, &[]).await;
+    sqlx::query("update repository_inventory set ownership_file = null where name = 'previous'")
+        .execute(&pool)
+        .await
+        .expect("restore the shape of the previous release");
+
+    let (status, overview) = read_as(address, VIEWER, "/v1/repositories/overview".into()).await;
+    assert_eq!(status, 200);
+    let paths: Vec<(String, Value)> = overview["repositories"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .map(|entry| {
+            (
+                entry["repository"].as_str().expect("key").to_owned(),
+                entry["ownership_file"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            ("github.com/owner/docs", json!("docs/CODEOWNERS")),
+            ("github.com/owner/none", Value::Null),
+            ("github.com/owner/previous", Value::Null),
+            ("github.com/owner/unreported", Value::Null),
+        ]
+        .map(|(repository, path)| (repository.to_owned(), path))
+    );
+}

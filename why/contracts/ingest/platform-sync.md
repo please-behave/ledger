@@ -61,6 +61,13 @@ that differ only in case are duplicates.
   without `public` leaves the stored value unchanged, and a repository with
   no stored value is treated as not public. A value that is not a boolean
   is rejected.
+- An inventory entry may carry `ownership_file`, the repository-relative path
+  of the CODEOWNERS file on the default branch: `.github/CODEOWNERS`,
+  `CODEOWNERS` or `docs/CODEOWNERS`, or `null` when none of them exists. Any
+  other value, an empty string and any other type are rejected. A newer
+  sighting that carries it replaces the stored value, `null` included. An
+  entry without `ownership_file` leaves the stored value unchanged, so that
+  collectors that do not report it keep working.
 - An owner-scope sync (`owner/*`) may carry `owner_administrators`, the
   administrators of the owner as read from the platform (why:DEC-0043). It
   holds `coverage`, `known` or `unknown`, and the `read_at` time. A `known`

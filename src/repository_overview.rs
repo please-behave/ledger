@@ -38,6 +38,7 @@ struct RepositoryEntry {
     last_evidence_at: Option<DateTime<Utc>>,
     latest_release: Option<Release>,
     latest_deployment: Option<Deployment>,
+    ownership_file: Option<String>,
     #[serde(flatten)]
     monitoring: CurrentSetting,
     #[serde(flatten)]
@@ -199,6 +200,7 @@ struct RepositoryFacts {
     deployment_owner: Option<String>,
     deployment_name: Option<String>,
     deployment_received_at: Option<DateTime<Utc>>,
+    ownership_file: Option<String>,
     #[sqlx(flatten)]
     monitoring: CurrentSetting,
     #[sqlx(flatten)]
@@ -310,6 +312,7 @@ impl RepositoryFacts {
                     name,
                     received_at,
                 }),
+            ownership_file: self.ownership_file,
             monitoring: self.monitoring,
             administration: self.administration,
             permission: self.permission,

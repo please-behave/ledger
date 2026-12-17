@@ -641,3 +641,140 @@ async fn rejects_invalid_repository_visibility() {
     report(address, &snapshot).await;
     assert_eq!(stored_public(&pool, "name").await, Some(true));
 }
+
+async fn stored_ownership_file(pool: &PgPool, name: &str) -> Option<String> {
+    sqlx::query_scalar("select ownership_file from repository_inventory where name = $1")
+        .bind(name)
+        .fetch_one(pool)
+        .await
+        .expect("read the stored ownership file")
+}
+
+fn with_ownership_file(name: &str, path: Value) -> Value {
+    let mut entry = repository(name);
+    entry["ownership_file"] = path;
+    entry
+}
+
+// @verifies REQ-0139: the ownership file is stored, replaced by a newer report, cleared by null,
+// kept when omitted and not touched by an older sighting.
+#[tokio::test]
+async fn stores_replaces_clears_and_keeps_the_ownership_file() {
+    let database = postgres().await;
+    let pool = migrated_pool(&database).await;
+    let address = start_service(pool.clone()).await;
+    let scope = "owner/*";
+    let accepted = [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"];
+
+    let first = sync(
+        scope,
+        FIRST,
+        &[
+            with_ownership_file("github", json!(accepted[0])),
+            with_ownership_file("root", json!(accepted[1])),
+            with_ownership_file("docs", json!(accepted[2])),
+            with_ownership_file("none", json!(null)),
+            repository("unreported"),
+        ],
+        &[],
+    );
+    report(address, &first).await;
+    for (name, expected) in [
+        ("github", Some(accepted[0])),
+        ("root", Some(accepted[1])),
+        ("docs", Some(accepted[2])),
+        ("none", None),
+        ("unreported", None),
+    ] {
+        assert_eq!(
+            stored_ownership_file(&pool, name).await.as_deref(),
+            expected,
+            "{name}"
+        );
+    }
+
+    let omitted = sync(
+        scope,
+        SECOND,
+        &[repository("github"), repository("root"), repository("docs")],
+        &[],
+    );
+    report(address, &omitted).await;
+    assert_eq!(
+        stored_ownership_file(&pool, "github").await.as_deref(),
+        Some(accepted[0])
+    );
+
+    let replacement = sync(
+        scope,
+        THIRD,
+        &[
+            with_ownership_file("github", json!(accepted[1])),
+            with_ownership_file("root", json!(null)),
+            with_ownership_file("unreported", json!(accepted[2])),
+            repository("docs"),
+        ],
+        &[],
+    );
+    report(address, &replacement).await;
+    assert_eq!(
+        stored_ownership_file(&pool, "github").await.as_deref(),
+        Some(accepted[1])
+    );
+    assert_eq!(stored_ownership_file(&pool, "root").await, None);
+    assert_eq!(
+        stored_ownership_file(&pool, "unreported").await.as_deref(),
+        Some(accepted[2])
+    );
+    assert_eq!(
+        stored_ownership_file(&pool, "docs").await.as_deref(),
+        Some(accepted[2])
+    );
+
+    let older = sync(
+        scope,
+        SECOND,
+        &[with_ownership_file("github", json!(accepted[0]))],
+        &[],
+    );
+    report(address, &older).await;
+    assert_eq!(
+        stored_ownership_file(&pool, "github").await.as_deref(),
+        Some(accepted[1])
+    );
+}
+
+// @verifies REQ-0139: any other path, an empty string and any other type are rejected.
+#[tokio::test]
+async fn rejects_invalid_ownership_files() {
+    let database = postgres().await;
+    let pool = migrated_pool(&database).await;
+    let address = start_service(pool.clone()).await;
+    let snapshot = sync(
+        "owner/name",
+        FIRST,
+        &[with_ownership_file("name", json!("CODEOWNERS"))],
+        &[],
+    );
+    for value in [
+        json!(""),
+        json!("OWNERS"),
+        json!("codeowners"),
+        json!("/CODEOWNERS"),
+        json!("src/CODEOWNERS"),
+        json!(".github/CODEOWNERS "),
+        json!(true),
+        json!(1),
+        json!(["CODEOWNERS"]),
+    ] {
+        let mut report = snapshot.clone();
+        report["inventory"][0]["ownership_file"] = value.clone();
+        assert_eq!(submit(address, report.to_string()).await.0, 400, "{value}");
+    }
+    assert_eq!(counts(&pool).await, (0, 0, 0));
+    report(address, &snapshot).await;
+    assert_eq!(
+        stored_ownership_file(&pool, "name").await.as_deref(),
+        Some("CODEOWNERS")
+    );
+}

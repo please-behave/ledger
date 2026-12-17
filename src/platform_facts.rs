@@ -151,6 +151,12 @@ struct InventoryEntry {
     last_activity_at: Option<DateTime<Utc>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     public: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "reported",
+        skip_serializing_if = "Option::is_none"
+    )]
+    ownership_file: Option<Ownership>,
     #[serde(skip_serializing)]
     access: Option<Access>,
     #[serde(default, deserialize_with = "distinct_properties", skip_serializing)]
@@ -178,6 +184,18 @@ struct AccessUser {
     id: i64,
     permission: String,
     administrator: bool,
+}
+
+// The path of the ownership file as an inventory entry reports it, `null` included. Stored in the
+// recordset as an object, because a bare null would read back like an absent field.
+#[derive(Serialize)]
+struct Ownership {
+    path: Option<String>,
+}
+
+// Tells a field that is `null` from one that is absent: the latter leaves the stored value alone.
+fn reported<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Ownership>, D::Error> {
+    Option::deserialize(deserializer).map(|path| Some(Ownership { path }))
 }
 
 fn distinct_properties<'de, D: Deserializer<'de>>(
@@ -406,15 +424,22 @@ impl PlatformSync {
     ) -> Result<(), sqlx::Error> {
         // A newer covering heartbeat already in storage omitted any repository whose
         // last sighting predates it. Preserve that omission when a late sighting arrives.
+        // The ownership file is read as jsonb: an absent field is SQL null, a reported one an
+        // object holding the path.
         sqlx::query(
-            "insert into repository_inventory as current
+            "with entries as (
+                 select * from jsonb_to_recordset($6) as entry(name text, default_branch text,
+                     archived boolean, fork boolean, last_activity_at timestamptz,
+                     public boolean, ownership_file jsonb)
+             )
+             insert into repository_inventory as current
                  (platform, host, owner, name, sender, default_branch, archived, fork,
-                  first_seen_at, last_seen_at, last_activity_at, gone_at, gone_sender, public)
+                  first_seen_at, last_seen_at, last_activity_at, gone_at, gone_sender, public,
+                  ownership_file)
              select $1, $2, $3, entry.name, $4, entry.default_branch, entry.archived, entry.fork,
-                    $5, $5, entry.last_activity_at, omission.completed_at, omission.sender, entry.public
-             from jsonb_to_recordset($6) as entry(name text, default_branch text,
-                 archived boolean, fork boolean, last_activity_at timestamptz,
-                 public boolean)
+                    $5, $5, entry.last_activity_at, omission.completed_at, omission.sender, entry.public,
+                    entry.ownership_file ->> 'path'
+             from entries as entry
              left join lateral (
                  select completed_at, sender from collector_heartbeats
                  where platform = $1 and host = $2 and completed_at > $5
@@ -430,6 +455,10 @@ impl PlatformSync {
                  last_seen_at = excluded.last_seen_at,
                  last_activity_at = excluded.last_activity_at,
                  public = coalesce(excluded.public, current.public),
+                 ownership_file = case
+                     when (select reported.ownership_file is not null
+                           from entries as reported where reported.name = excluded.name)
+                     then excluded.ownership_file else current.ownership_file end,
                  gone_at = case when current.gone_at > excluded.last_seen_at
                            then least(current.gone_at, excluded.gone_at) else excluded.gone_at end,
                  gone_sender = case when current.gone_at > excluded.last_seen_at

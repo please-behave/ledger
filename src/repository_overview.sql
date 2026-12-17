@@ -1,12 +1,12 @@
 repositories as (
     -- The position orders the result. It is assigned to the narrow rows, so that the planner has no
     -- reason to keep the order of the identities through the joins, which costs more than hashing.
-    select repository, platform, host, owner, name, archived, gone_at,
+    select repository, platform, host, owner, name, archived, gone_at, ownership_file,
            row_number() over (order by repository, platform) as position
     from repository_inventory
     where (not archived or $1) and repository in (select repository from visible)
 ), overview as (
-    select r.position, r.repository, r.platform, r.archived, heartbeat.completed_at,
+    select r.position, r.repository, r.platform, r.archived, r.ownership_file, heartbeat.completed_at,
            latest_check.id as check_id, latest_check.commit as check_commit,
            latest_check.overall as check_overall, latest_check.received_at as check_received_at,
            head.branch as head_branch, head.commit as head_commit,

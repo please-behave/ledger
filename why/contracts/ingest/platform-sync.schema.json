@@ -76,6 +76,7 @@
         "last_activity_at": { "anyOf": [{ "$ref": "#/$defs/timestamp" }, { "type": "null" }] },
         "access": { "$ref": "#/$defs/access" },
         "public": { "type": "boolean" },
+        "ownership_file": { "enum": [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS", null] },
         "properties": { "$ref": "#/$defs/repository-properties" }
       }
     },

@@ -49,6 +49,16 @@ another repository of the owner, which makes a public repository visible,
 does not count. The field is optional in the schema, so adding it keeps the
 compatibility version.
 
+## Ownership file
+
+`ownership_file` is the repository-relative path of the CODEOWNERS file on
+the default branch as the last sync that reported it stored it
+(`.github/CODEOWNERS`, `CODEOWNERS` or `docs/CODEOWNERS`, see the
+[platform sync contract](../ingest/platform-sync.md)). It is `null` when the
+repository has none or none has been reported yet. It is part of the entry and
+follows the same visibility rule. The field is optional in the schema, so
+adding it keeps the compatibility version.
+
 ## Owner administration
 
 `viewer_administers_owner` is `true` when the viewer administers the owner of

@@ -1,0 +1,13 @@
+id: REQ-0140
+name: Report the Ownership File on the Repository Overview
+area: platform
+description: >-
+  Each repository overview entry must state with `ownership_file` the stored
+  path of the CODEOWNERS file of the repository, or `null` when the repository
+  has none or none was reported yet. The field must follow the visibility rule
+  of the entry. Adding it must not raise the compatibility version of the Read
+  API.
+rationale: >-
+  A consumer can link the ownership file of a repository without parsing it,
+  and a path instead of a flag lets further ownership files be added later
+  without a contract change.
