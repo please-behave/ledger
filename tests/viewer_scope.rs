@@ -818,3 +818,96 @@ async fn overview_reports_whether_the_viewer_administers() {
         );
     }
 }
+
+// @verifies REQ-0138: an overview entry carries the viewer's stored permission level under the
+// age rule of the administrator flag, and the two agree.
+#[tokio::test(flavor = "multi_thread")]
+async fn overview_reports_the_permission_level_of_the_viewer() {
+    const VIEWER: i64 = 21;
+    const OTHER: i64 = 22;
+    let postgres = postgres().await;
+    let address = start_service(migrated_pool(&postgres).await).await;
+    let now = sync_now();
+    let stale = now - chrono::TimeDelta::days(3);
+    let listed = |level: &str| {
+        access_with(
+            "all",
+            now,
+            &[
+                user(VIEWER, level, level == "admin"),
+                user(OTHER, "admin", true),
+            ],
+        )
+    };
+    let entry = |name: &str, access: &Value, public: bool| {
+        let mut entry = inventory_entry(name, false, access);
+        entry["public"] = json!(public);
+        entry
+    };
+    let inventory = [
+        entry("pull", &listed("pull"), false),
+        entry("triage", &listed("triage"), false),
+        entry("push", &listed("push"), false),
+        entry("maintain", &listed("maintain"), false),
+        entry("admin", &listed("admin"), false),
+        entry(
+            "none",
+            &access_with("all", now, &[user(OTHER, "admin", true)]),
+            true,
+        ),
+        entry(
+            "stale",
+            &access_with("all", stale, &[user(VIEWER, "push", false)]),
+            false,
+        ),
+        entry("gone", &listed("push"), false),
+    ];
+    post_sync(address, "owner/*", now, &inventory, &[]).await;
+    let remaining: Vec<Value> = inventory
+        .iter()
+        .filter(|entry| entry["name"] != "gone")
+        .cloned()
+        .collect();
+    post_sync(
+        address,
+        "owner/*",
+        now + chrono::TimeDelta::seconds(1),
+        &remaining,
+        &[],
+    )
+    .await;
+
+    let (status, overview) = read_as(address, VIEWER, "/v1/repositories/overview".into()).await;
+    assert_eq!(status, 200);
+    let levels: Vec<(String, Value)> = overview["repositories"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .map(|entry| {
+            let administers = entry["viewer_administers"].as_bool().expect("flag");
+            assert_eq!(
+                entry["viewer_permission"] == "admin",
+                administers,
+                "agreement for {}",
+                entry["repository"]
+            );
+            (
+                entry["repository"].as_str().expect("key").to_owned(),
+                entry["viewer_permission"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        levels,
+        [
+            ("github.com/owner/admin", json!("admin")),
+            ("github.com/owner/gone", Value::Null),
+            ("github.com/owner/maintain", json!("maintain")),
+            ("github.com/owner/none", Value::Null),
+            ("github.com/owner/pull", json!("pull")),
+            ("github.com/owner/push", json!("push")),
+            ("github.com/owner/triage", json!("triage")),
+        ]
+        .map(|(repository, level)| (repository.to_owned(), level))
+    );
+}

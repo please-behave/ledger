@@ -38,6 +38,17 @@ administrator, the rule that admits a monitoring write (why:DEC-0036). It is
 `false` otherwise. Access to another repository, including as administrator
 of a public one, does not count.
 
+`viewer_permission` is the permission level the same stored access lists for
+the viewer, one of `pull`, `triage`, `push`, `maintain` and `admin`, the
+highest level the platform reports for them, team access included
+(why:DEC-0036, why:DEC-0037). It is `null` when no stored access of that
+repository lists the viewer, when that access is older than the maximum age,
+and for a repository marked gone, which also makes `viewer_administers`
+`false`. It is `admin` exactly when `viewer_administers` is `true`. Access to
+another repository of the owner, which makes a public repository visible,
+does not count. The field is optional in the schema, so adding it keeps the
+compatibility version.
+
 ## Owner administration
 
 `viewer_administers_owner` is `true` when the viewer administers the owner of

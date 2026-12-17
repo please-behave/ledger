@@ -1,7 +1,7 @@
 repositories as (
     -- The position orders the result. It is assigned to the narrow rows, so that the planner has no
     -- reason to keep the order of the identities through the joins, which costs more than hashing.
-    select repository, platform, host, owner, name, archived,
+    select repository, platform, host, owner, name, archived, gone_at,
            row_number() over (order by repository, platform) as position
     from repository_inventory
     where (not archived or $1) and repository in (select repository from visible)
@@ -24,19 +24,21 @@ repositories as (
            coalesce(monitoring.mode, 'full') as monitoring, monitoring.note as monitoring_note,
            monitoring.set_by as monitoring_set_by, monitoring.set_by_name as monitoring_set_by_name,
            monitoring.set_at as monitoring_set_at,
-           administered.name is not null as viewer_administers,
+           coalesce(viewer_access.administrator, false) as viewer_administers,
+           viewer_access.permission as viewer_permission,
            administered_owner.owner is not null as viewer_administers_owner
     from repositories r
     left join repository_monitoring monitoring on monitoring.repository = r.repository
     left join (
-        select person.platform, person.host, person.owner, person.name
+        select person.platform, person.host, person.owner, person.name,
+               person.permission, person.administrator
         from repository_access as access
         join repository_access_users as person using (platform, host, owner, name)
         where person.user_id = $2
-          and person.administrator
           and access.read_at >= now() - make_interval(secs => $3)
-    ) administered
-        on (administered.platform, administered.host, administered.owner, administered.name) = (r.platform, r.host, r.owner, r.name)
+    ) viewer_access
+        on (viewer_access.platform, viewer_access.host, viewer_access.owner, viewer_access.name) = (r.platform, r.host, r.owner, r.name)
+        and r.gone_at is null
     left join (
         select administrators.platform, administrators.host, administrators.owner
         from owner_administrators as administrators

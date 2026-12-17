@@ -1,0 +1,19 @@
+id: REQ-0138
+name: Report the Viewer's Permission Level on the Repository Overview
+area: platform
+description: >-
+  Each repository overview entry must state with `viewer_permission` the
+  permission level that fresh stored access of that repository lists for the
+  viewer, one of `pull`, `triage`, `push`, `maintain` and `admin`, and `null`
+  when no fresh stored access of the repository lists the viewer or the
+  repository is marked gone. The field must follow the rule of
+  `viewer_administers`, so that it is `admin` exactly when the viewer
+  administers the repository, and access to another repository of the owner
+  must not count. Adding it must not raise the compatibility version of the
+  Read API.
+rationale: >-
+  A consumer can offer the repositories on which the viewer may push without
+  holding the access lists itself.
+decisions:
+  - why:DEC-0036
+  - why:DEC-0037

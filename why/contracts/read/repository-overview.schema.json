@@ -63,6 +63,7 @@
         "monitoring_set_by_name": { "type": ["string", "null"], "minLength": 1 },
         "monitoring_set_at": { "$ref": "#/$defs/optional_timestamp" },
         "viewer_administers": { "type": "boolean" },
+        "viewer_permission": { "enum": ["pull", "triage", "push", "maintain", "admin", null] },
         "viewer_administers_owner": { "type": "boolean" }
       },
       "if": { "properties": { "monitoring": { "const": "full" } } },

@@ -42,6 +42,8 @@ struct RepositoryEntry {
     monitoring: CurrentSetting,
     #[serde(flatten)]
     administration: ViewerAdministration,
+    #[serde(flatten)]
+    permission: ViewerPermission,
 }
 
 #[derive(FromRow, Serialize)]
@@ -57,6 +59,11 @@ struct CurrentSetting {
 struct ViewerAdministration {
     viewer_administers: bool,
     viewer_administers_owner: bool,
+}
+
+#[derive(FromRow, Serialize)]
+struct ViewerPermission {
+    viewer_permission: Option<String>,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -196,6 +203,8 @@ struct RepositoryFacts {
     monitoring: CurrentSetting,
     #[sqlx(flatten)]
     administration: ViewerAdministration,
+    #[sqlx(flatten)]
+    permission: ViewerPermission,
 }
 
 impl RepositoryFacts {
@@ -303,6 +312,7 @@ impl RepositoryFacts {
                 }),
             monitoring: self.monitoring,
             administration: self.administration,
+            permission: self.permission,
         }
     }
 }
