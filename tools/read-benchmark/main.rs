@@ -13,7 +13,7 @@ use axum::http::StatusCode;
 use chrono::{TimeDelta, Utc};
 use clap::Parser;
 use dataset::{Dataset, Scale};
-use ledger::{config::OverviewConfig, database, http, rule_results};
+use ledger::{backfill, config::OverviewConfig, database, http};
 use sqlx::{
     AssertSqlSafe, Connection, PgConnection, PgPool,
     postgres::{PgConnectOptions, PgPoolOptions},
@@ -173,7 +173,7 @@ async fn main() -> Result<()> {
     }
     let normalized = normalized_policies::normalize_policy_registrations(&pool).await?;
     rebuilt_current_state::rebuild_current_state(&pool).await?;
-    rule_results::backfill(&pool).await?;
+    backfill::backfill(&pool).await?;
     kept_requirements::keep_policy_requirements(&pool).await?;
     analyze(&pool).await?;
     println!(

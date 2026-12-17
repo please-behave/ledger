@@ -1,0 +1,28 @@
+id: REQ-0128
+name: Keep Commit Summaries at Ingest
+area: attestations
+description: >-
+  The ledger must keep, per repository and commit, the receipt time of the
+  first push record whose outgoing commits contain the commit and of the
+  first check attestation that reports it, and per execution point the runs
+  and the runs not passed, meaning attestations whose `overall` is not
+  `PASS`, that resolve to the commit through a link of a push record under
+  the newest-link rule of the push records read. An attestation counts once
+  for each distinct, non-empty execution point. A push record, in its ingest
+  transaction, records the first push of its commits and recounts the runs
+  of its commits and of every commit its runs were linked to before. Commit
+  links recount the commits their runs are linked to, since a newer link
+  moves a run away from a push record's commit. A run attestation stored
+  after the link that resolves it adds itself to that commit's counts in its
+  ingest transaction, and a check attestation records the first check of its
+  commit. Statements that resolve runs of one repository are serialized, so
+  that concurrent ingest counts each run once. The raw records stay the
+  source of truth.
+rationale: >-
+  Hook friction and hook coverage are then answered from a row per pushed or
+  checked commit instead of resolving every run through its links at read
+  time, and the counts agree with the push records the cockpit shows.
+decisions:
+  - DEC-0008
+  - why:DEC-0047
+  - why:DEC-0048

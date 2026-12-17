@@ -1,16 +1,21 @@
 id: REQ-0126
-name: Backfill the Rule Result Aggregates
+name: Backfill the Report Aggregates
 area: operations
 description: >-
-  The `backfill` subcommand must add the stored results that ingest has not
-  added to the rule result aggregates, a batch of repositories per
-  transaction, and the ledger must never run it on start. For each key of
-  the aggregates, ingest began counting at its first aggregated run, and the
-  backfill adds only results received before it, so that no result counts
-  twice and a second run adds nothing. The operator runs it once no instance
-  of a release that does not maintain the aggregates still stores
-  attestations; results such an instance stores after ingest began counting
-  their key stay uncounted.
+  The `backfill` subcommand must add what ingest has not maintained to the
+  rule result aggregates, the commit summaries and the Rule Set versions
+  seen, a batch of repositories per transaction, and the ledger must never
+  run it on start. For each key of the rule result aggregates, ingest began
+  counting at its first aggregated run, and the backfill adds only results
+  received before it. For the commit summaries and the Rule Set versions
+  seen, it derives the first and last times from the stored push records and
+  check attestations, keeping an earlier first and a later last time, and
+  recounts the runs of each commit of the batch under the rules of ingest
+  while ingest of those repositories waits. No result or run counts twice,
+  and a second run changes nothing. The operator runs it once no instance of
+  a release that does not maintain the aggregates still stores attestations;
+  results such an instance stores after ingest began counting their key stay
+  uncounted in the rule result aggregates.
 rationale: >-
   The aggregates then cover the history stored before the release that
   maintains them, without a long lock and without a migration that would

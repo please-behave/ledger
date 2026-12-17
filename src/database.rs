@@ -1,5 +1,6 @@
 use crate::attestation::Envelope;
 use crate::commit_link::CommitLink;
+use crate::commit_summaries;
 use crate::config::OverviewConfig;
 use crate::deployment_fact::{DeploymentFact, DeploymentOutcome};
 use crate::platform_facts;
@@ -211,6 +212,18 @@ pub async fn append_attestation(
         .await?;
     }
     rule_results::add_attestation(&mut transaction, id).await?;
+    commit_summaries::add_attestation(
+        &mut transaction,
+        id,
+        &attestation.repository,
+        attestation.run_id.is_some(),
+        attestation.commit.is_some()
+            && attestation
+                .execution_points
+                .iter()
+                .any(|point| point == "check"),
+    )
+    .await?;
     sqlx::query(concat!(
         "insert into repository_current_attestations
          (repository, execution_points, context, attestation_id, sender, commit_sha, overall, received_at)
@@ -245,17 +258,20 @@ pub(crate) async fn append_commit_links(
     link: CommitLink,
 ) -> Result<(), sqlx::Error> {
     let run_ids: Vec<Uuid> = link.run_ids.into_iter().map(|run_id| run_id.0).collect();
+    let mut transaction = pool.begin().await?;
     sqlx::query(
         "insert into commit_links (run_id, repository, sender, commit_sha)
          select run_id, $2, $3, $4 from unnest($1::uuid[]) as runs(run_id)",
     )
-    .bind(run_ids)
-    .bind(link.repository)
-    .bind(link.sender)
+    .bind(&run_ids)
+    .bind(&link.repository)
+    .bind(&link.sender)
     .bind(link.commit)
-    .execute(pool)
+    .execute(&mut *transaction)
     .await?;
-    Ok(())
+    commit_summaries::add_commit_links(&mut transaction, &link.repository, &link.sender, &run_ids)
+        .await?;
+    transaction.commit().await
 }
 
 /// Appends a push record with its reference updates, its commits and one commit link per commit
@@ -311,7 +327,7 @@ pub(crate) async fn append_push(pool: &PgPool, push: Push) -> Result<(), sqlx::E
     )
     .bind(push_id)
     .bind(&push.repository)
-    .bind(commits)
+    .bind(&commits)
     .execute(&mut *transaction)
     .await?;
     sqlx::query(
@@ -320,12 +336,21 @@ pub(crate) async fn append_push(pool: &PgPool, push: Push) -> Result<(), sqlx::E
          from unnest($1::uuid[], $2::text[]) with ordinality as links(run_id, commit_sha, position)
          order by position",
     )
-    .bind(linked_runs)
+    .bind(&linked_runs)
     .bind(linked_commits)
     .bind(&push.repository)
     .bind(&push.sender)
     .bind(push_id)
     .execute(&mut *transaction)
+    .await?;
+    commit_summaries::add_push(
+        &mut transaction,
+        push_id,
+        &push.repository,
+        &push.sender,
+        &linked_runs,
+        &commits,
+    )
     .await?;
     transaction.commit().await
 }

@@ -22,7 +22,7 @@ The ledger stores its data in PostgreSQL and is configured through environment v
 | `LEDGER_LOG` | Log filter directive in the `tracing` filter syntax, such as `info` or `ledger=debug`. Defaults to `info`. An invalid value fails the start. |
 | `LEDGER_OVERVIEW_OVERDUE_STEP_SECONDS` | Comma-separated step starts in whole seconds after the grace period, beginning at zero and strictly increasing. Defaults to `0,86400,259200,604800` (immediately, then at 1, 3 and 7 days overdue). |
 
-`ledger migrate` applies the embedded migrations and logs each applied migration's version and name. If it applies none, it logs that the schema is already up to date. Starting `ledger` never migrates. `ledger backfill` adds the results stored before the ingest kept the report aggregates to them, a batch of repositories per transaction, and logs its progress; run it once after every instance runs the release that keeps them. Rerunning it adds nothing, and starting `ledger` never backfills. `GET /healthz` answers while the process runs, and `GET /readyz` answers only when the database is reachable and has the schema this build requires.
+`ledger migrate` applies the embedded migrations and logs each applied migration's version and name. If it applies none, it logs that the schema is already up to date. Starting `ledger` never migrates. `ledger backfill` adds the results stored before the ingest kept the report aggregates to them and derives the commit summaries and Rule Set versions seen from the stored push records, links and attestations, a batch of repositories per transaction, and logs its progress; run it once after every instance runs the release that keeps them. Rerunning it changes nothing, and starting `ledger` never backfills. `GET /healthz` answers while the process runs, and `GET /readyz` answers only when the database is reachable and has the schema this build requires.
 
 The ledger accepts attestations with `POST /v1/attestations` and serves them with `GET /v1/attestations`, `GET /v1/attestations/latest`, `GET /v1/attestations/newest-by-point` and `GET /v1/attestations/{id}`; the contracts are in [why/contracts](why/contracts).
 
@@ -96,8 +96,9 @@ cargo run --locked --release --example read-benchmark -- \
   --seed 1 --repositories 1000 --attestations 20000 --repeats 20
 ```
 
-Before it measures, the benchmark fills the rule result aggregates from the
-seeded attestations with the backfill of `ledger backfill`.
+Before it measures, the benchmark fills the rule result aggregates, commit
+summaries and Rule Set versions seen from the seeded attestations and push
+records with the backfill of `ledger backfill`.
 
 The generated policies look ahead: for a seed, a quarter of the assignments
 announce a third stage dated 2099-01-01, and a third of the assignments whose

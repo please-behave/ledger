@@ -1,9 +1,6 @@
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-/// The repositories one backfill transaction covers.
-const BACKFILL_REPOSITORIES: i64 = 100;
-
 /// The results of the selected attestations, once per distinct execution point of their
 /// attestation, keyed as the aggregates are: a result without rule metadata under its result ID,
 /// unless that ID is empty.
@@ -109,30 +106,13 @@ const BACKFILL_REPOSITORIES_SQL: &str = add_to_aggregates!(concat!(
      where total.first_run_at is null or results.received_at < total.first_run_at"
 ));
 
-/// Adds the stored results that ingest has not aggregated to the aggregates, a batch of
-/// repositories per transaction, and returns the number of repositories it covered. Each batch
-/// is one statement, so that it holds its row locks only as long as that statement runs.
-pub async fn backfill(pool: &PgPool) -> Result<usize, sqlx::Error> {
-    let mut after = String::new();
-    let mut covered = 0;
-    loop {
-        let repositories: Vec<String> = sqlx::query_scalar(
-            "select distinct repository from attestations where repository > $1
-             order by repository limit $2",
-        )
-        .bind(&after)
-        .bind(BACKFILL_REPOSITORIES)
-        .fetch_all(pool)
+/// Adds the stored results of a batch of repositories that ingest has not aggregated to the
+/// aggregates. The batch is one statement, so that it holds its row locks only as long as that
+/// statement runs.
+pub(crate) async fn backfill(pool: &PgPool, repositories: &[String]) -> Result<(), sqlx::Error> {
+    sqlx::query(BACKFILL_REPOSITORIES_SQL)
+        .bind(repositories)
+        .execute(pool)
         .await?;
-        let Some(last) = repositories.last().cloned() else {
-            return Ok(covered);
-        };
-        sqlx::query(BACKFILL_REPOSITORIES_SQL)
-            .bind(&repositories)
-            .execute(pool)
-            .await?;
-        covered += repositories.len();
-        tracing::info!(repositories = covered, "backfilled rule result aggregates");
-        after = last;
-    }
+    Ok(())
 }

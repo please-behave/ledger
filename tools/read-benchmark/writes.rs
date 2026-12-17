@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 use tower::ServiceExt;
 
-use crate::dataset::{Dataset, Policy, identity};
+use crate::dataset::{Dataset, Policy, Push, identity};
 
 const RULES: &str = "github.com/benchmark/rules";
 const REF: &str = "refs/heads/main";
@@ -18,13 +18,81 @@ pub struct Operation {
     pub requests: Vec<(&'static str, Value)>,
 }
 
-/// The writes of ledger:REQ-0063 that keep state: the ingest of check attestations, which has a
-/// budget, and the change of the policies of an owner, which the benchmark reports.
+/// The writes of ledger:REQ-0063 that keep state: the ingest of check attestations, Git-hook runs
+/// and push records, which have a budget, and the change of the policies of an owner, which the
+/// benchmark reports.
 pub fn operations(data: &Dataset, bound: &Policy, results: u32, repeats: usize) -> Vec<Operation> {
+    let mut operations = vec![ingest(data, results, repeats)];
+    operations.extend(busy_pushes(data, repeats));
+    operations.extend([binding_change(bound, repeats), registration(bound, repeats)]);
+    operations
+}
+
+/// The newest push records of the busy repository, each sent again with fresh commits, so that
+/// every one relinks its runs and moves their counts away from the commits they were pushed with,
+/// and Git-hook runs of those runs, each counted for the commit of its newest link.
+fn busy_pushes(data: &Dataset, repeats: usize) -> Vec<Operation> {
+    let Some((repository, _)) = data.busy_commit() else {
+        return Vec::new();
+    };
+    let pushes: Vec<&Push> = data
+        .pushes
+        .iter()
+        .rev()
+        .filter(|push| identity(&push.owner, &push.repository) == repository)
+        .take(repeats + 1)
+        .collect();
+    let mut fresh = 0_u64;
+    let mut relinks = Vec::new();
+    let mut runs = Vec::new();
+    for push in &pushes {
+        let commits: Vec<Value> = push
+            .commits
+            .iter()
+            .map(|pushed| {
+                fresh += 1;
+                json!({ "commit": format!("{:040x}", 0xbee5_0000_u64 + fresh),
+                        "run_ids": pushed.run_ids })
+            })
+            .collect();
+        let tip = commits
+            .last()
+            .map_or(Value::Null, |pushed| pushed["commit"].clone());
+        relinks.push((
+            "/v1/pushes",
+            json!({
+                "repository": repository, "sender": "benchmark", "truncated": false,
+                "commits": commits,
+                "ref_updates": [{ "ref": REF, "old": null, "new": tip }]
+            }),
+        ));
+        let run_id = push
+            .commits
+            .iter()
+            .flat_map(|pushed| &pushed.run_ids)
+            .next();
+        runs.push((
+            "/v1/attestations",
+            json!({
+                "sender": "benchmark",
+                "attestation": {
+                    "schema_version": 1, "repository": repository, "run_id": run_id,
+                    "execution_points": ["pre-commit"], "overall": "FAIL", "results": []
+                }
+            }),
+        ));
+    }
     vec![
-        ingest(data, results, repeats),
-        binding_change(bound, repeats),
-        registration(bound, repeats),
+        Operation {
+            label: "ingest of a push record of the busy repository".to_owned(),
+            budget: Some(INGEST_BUDGET),
+            requests: relinks,
+        },
+        Operation {
+            label: "ingest of a Git-hook run of the busy repository".to_owned(),
+            budget: Some(INGEST_BUDGET),
+            requests: runs,
+        },
     ]
 }
 

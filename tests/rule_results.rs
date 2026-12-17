@@ -9,7 +9,7 @@ mod support {
     pub mod registered_rules;
 }
 
-use ledger::{database, http, rule_results};
+use ledger::{backfill, database, http};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::net::SocketAddr;
@@ -281,7 +281,7 @@ async fn the_day_boundary_is_utc() {
     .await
     .expect("connect in UTC+14");
 
-    rule_results::backfill(&far_east).await.expect("backfill");
+    backfill::backfill(&far_east).await.expect("backfill");
 
     let format = (SOURCE, "format", "1.0");
     assert_eq!(
@@ -335,9 +335,9 @@ async fn the_backfill_counts_each_result_once() {
     )
     .await;
 
-    let first = rule_results::backfill(&pool).await.expect("backfill");
+    let first = backfill::backfill(&pool).await.expect("backfill");
     let after_first = (days(&pool).await, totals(&pool).await);
-    let second = rule_results::backfill(&pool).await.expect("backfill again");
+    let second = backfill::backfill(&pool).await.expect("backfill again");
 
     let today = utc_today(&pool).await;
     assert_eq!((first, second), (2, 2));

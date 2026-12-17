@@ -1,0 +1,15 @@
+id: REQ-0129
+name: Keep Rule Set Versions Seen at Check Ingest
+area: attestations
+description: >-
+  In the transaction that stores an attestation whose execution points
+  contain `check`, the ledger must record, per repository and each Rule Set
+  source, path, ID and version that the attestation binds for `check`, the
+  receipt time of the first and of the last such attestation.
+rationale: >-
+  A later version adoption report can then tell since when and until when a
+  repository used a Rule Set version without a scan of every check
+  attestation.
+decisions:
+  - DEC-0008
+  - why:DEC-0048
