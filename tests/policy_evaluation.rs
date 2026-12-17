@@ -7,7 +7,7 @@ mod support {
     pub mod postgres;
 }
 
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, SubsecRound, TimeDelta, Utc};
 use ledger::http;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -1511,7 +1511,8 @@ async fn a_pending_head_forecasts_its_overdue_steps_until_evidence_replaces_them
     let (mut world, _database) = World::start().await;
     world.repository("acme", "app", false, false).await;
     world.check("github.com/acme/app", &[]).await;
-    let pending_since = Utc::now() - TimeDelta::minutes(30);
+    // PostgreSQL keeps microseconds, while Utc::now() carries nanoseconds on Linux.
+    let pending_since = (Utc::now() - TimeDelta::minutes(30)).trunc_subsecs(6);
     world.observed("app", 1, pending_since).await;
 
     world.keep().await;
