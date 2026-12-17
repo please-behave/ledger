@@ -88,7 +88,7 @@ jobs:
       - name: Validate candidate
         uses: christianpflugradt/repository-catalog/actions/release/governance@7c665b00f1641f6c412f539597a9cc75b78d1935 # updates/actions/release
         with:
-          target: ${{ matrix.target }}
+          context: ${{ matrix.target }}
       - name: Check the image candidate of the platform
         uses: christianpflugradt/repository-catalog/actions/release/check-image@7c665b00f1641f6c412f539597a9cc75b78d1935 # updates/actions/release
         with:
