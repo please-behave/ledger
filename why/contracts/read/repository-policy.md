@@ -63,6 +63,16 @@ newest attestation containing `check`, with the completeness the ledger keeps
 | `met` | A bound version reaches the minimum, is registered and complete. |
 | `waived` | A waiver is in force for the repository and Rule Set, whatever the outcome above would be. |
 
+Every outcome other than `no_evidence` and `null` rests on `latest_check`; for
+`waived` it is the attestation the outcome without the waiver would rest on.
+`latest_check` is that attestation, named once for the response: its `id`,
+`commit`, `overall` verdict and `received_at`, as in the `latest_check` of the
+[repository overview](repository-overview.md), which selects it the same way.
+It is `null` when the repository has no attestation containing `check`, and
+for a repository the viewer cannot see, an unknown one and an archived one.
+The field is optional in the schema, so adding it keeps the compatibility
+version.
+
 Versions compare by numeric major, minor and patch, with an omitted patch
 counted as zero. A Rule Set required only by an announced stage has `outcome`,
 `minimum`, `bound_version` and `since` `null`.

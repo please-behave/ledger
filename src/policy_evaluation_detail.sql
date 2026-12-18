@@ -152,4 +152,17 @@ left join lateral (
     where i.outcome = e.outcome
 ) as since on true
 )
-select case when exists (select 1 from repositories) then (select sets from detail) end
+-- The newest check attestation is selected as the overview selects it, in the statement of the
+-- outcomes, so that both come from one snapshot. An archived repository has none.
+select case when exists (select 1 from repositories) then (select sets from detail) end as sets,
+       latest_check.attestation_id::text as check_id, latest_check.commit_sha as check_commit,
+       latest_check.overall as check_overall, latest_check.received_at as check_received_at
+from (select 1) as one
+left join lateral (
+    select t.attestation_id, t.commit_sha, t.overall, t.received_at
+    from repository_current_attestations as t
+    where t.repository in (select repository from repositories where not archived)
+      and t.execution_points @> array['check']
+    order by t.received_at desc, t.attestation_id desc
+    limit 1
+) as latest_check on true

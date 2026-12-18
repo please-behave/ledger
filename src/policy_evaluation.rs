@@ -1,5 +1,6 @@
 use crate::viewer_access::{Visibility, visible_repositories_sql};
-use serde_json::Value;
+use chrono::{DateTime, Utc};
+use serde_json::{Value, json};
 use sqlx::{PgPool, types::Json};
 
 // The statement of a read is the `repositories` CTE followed by `policy_scope.sql`, which defines
@@ -11,13 +12,14 @@ use sqlx::{PgPool, types::Json};
 // archived) and `evaluation_date` and includes the same files.
 
 /// The policy state of one visible repository: its required Rule Sets with the outcomes in force
-/// and the announced stages, or `None` when the viewer cannot see the repository.
+/// and the announced stages, and the check attestation they rest on, or `None` when the viewer
+/// cannot see the repository.
 pub(crate) async fn read(
     pool: &PgPool,
     repository: &str,
     visible: Visibility,
-) -> Result<Option<Value>, sqlx::Error> {
-    let sets: Option<Json<Value>> = sqlx::query_scalar(concat!(
+) -> Result<Option<(Value, Value)>, sqlx::Error> {
+    let row: PolicyRow = sqlx::query_as(concat!(
         "with visible as (",
         visible_repositories_sql!("$2", "$3"),
         "), repositories as (
@@ -38,5 +40,23 @@ pub(crate) async fn read(
     .bind(visible.max_age_seconds)
     .fetch_one(pool)
     .await?;
-    Ok(sets.map(|Json(sets)| sets))
+    let latest_check = row
+        .check_id
+        .zip(row.check_commit)
+        .zip(row.check_overall.zip(row.check_received_at))
+        .map(|((id, commit), (overall, received_at))| {
+            json!({ "id": id, "commit": commit, "overall": overall, "received_at": received_at })
+        });
+    Ok(row
+        .sets
+        .map(|Json(sets)| (sets, latest_check.unwrap_or(Value::Null))))
+}
+
+#[derive(sqlx::FromRow)]
+struct PolicyRow {
+    sets: Option<Json<Value>>,
+    check_id: Option<String>,
+    check_commit: Option<String>,
+    check_overall: Option<String>,
+    check_received_at: Option<DateTime<Utc>>,
 }

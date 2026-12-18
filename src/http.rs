@@ -974,10 +974,11 @@ async fn repository_policy(
     if query.repository.is_empty() || query.repository.contains('\0') {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let sets = policy_evaluation::read(&pool, &query.repository, visible.0)
+    let (sets, latest_check) = policy_evaluation::read(&pool, &query.repository, visible.0)
         .await
-        .map_err(|error| read_failure(&error))?;
-    Ok(Json(json!({ "sets": sets.unwrap_or_else(|| json!([])) })))
+        .map_err(|error| read_failure(&error))?
+        .unwrap_or_else(|| (json!([]), Value::Null));
+    Ok(Json(json!({ "sets": sets, "latest_check": latest_check })))
 }
 
 #[derive(Deserialize)]

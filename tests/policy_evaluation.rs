@@ -210,7 +210,20 @@ impl World {
             }
             other => panic!("no schema for {other}"),
         };
+        let registry = jsonschema::Registry::new()
+            .add(
+                "https://schemas.test/repository-overview.schema.json",
+                serde_json::from_str::<Value>(include_str!(
+                    "../why/contracts/read/repository-overview.schema.json"
+                ))
+                .expect("a schema"),
+            )
+            .expect("add the overview schema")
+            .prepare()
+            .expect("prepare the registry");
         let validator = jsonschema::options()
+            .with_base_uri("https://schemas.test/")
+            .with_registry(&registry)
             .should_validate_formats(true)
             .build(&serde_json::from_str(schema).expect("a schema"))
             .expect("a valid schema");
@@ -244,6 +257,24 @@ impl World {
                 )
             })
             .collect()
+    }
+
+    async fn latest_check(&self, repository: &str, viewer: &'static str) -> Value {
+        self.read(
+            format!("/v1/repositories/policy?repository=github.com%2F{repository}"),
+            viewer,
+        )
+        .await["latest_check"]
+            .clone()
+    }
+
+    async fn overview_check(&self, repository: &str, viewer: &'static str) -> Value {
+        self.policy_fields("latest_check", viewer)
+            .await
+            .into_iter()
+            .find(|(name, _)| name == &format!("github.com/{repository}"))
+            .expect("the repository is in the overview")
+            .1
     }
 
     async fn detail(&self, repository: &str, viewer: &'static str) -> Vec<Value> {
@@ -1699,4 +1730,65 @@ async fn a_forecast_stage_date_that_passes_becomes_the_interval_in_force() {
         since(&world.detail("acme/app", "1").await[0]),
         Some(midnight(-1))
     );
+}
+
+// @verifies REQ-0109: the policy read names the newest check attestation the outcomes rest on.
+#[tokio::test]
+async fn the_policy_read_names_the_check_attestation_of_the_overview() {
+    let (mut world, _database) = World::start().await;
+    world.repository("acme", "checked", false, false).await;
+    world.repository("acme", "bare", false, false).await;
+    world.repository("acme", "archived", true, false).await;
+    world
+        .policy(
+            POLICY,
+            "1.0",
+            json!([assignment("base", &["everyone"], &[(day(-1), "1.0")])]),
+            everyone(),
+        )
+        .await;
+    world.bind("acme", POLICY, "bound").await;
+    world
+        .check("github.com/acme/checked", &[("base", "1.0", true, true)])
+        .await;
+    world.check("github.com/acme/archived", &[]).await;
+
+    let first = world.latest_check("acme/checked", "1").await;
+    assert_eq!(first["overall"], "PASS");
+    assert_eq!(first["commit"], COMMIT);
+    assert_eq!(first, world.overview_check("acme/checked", "1").await);
+    let kept: String = sqlx::query_scalar(
+        "select attestation_id::text from repository_current_rule_set_completeness
+         where repository = 'github.com/acme/checked'",
+    )
+    .fetch_one(&world.pool)
+    .await
+    .expect("the kept completeness");
+    assert_eq!(first["id"], kept);
+
+    sqlx::query(
+        "with stored as (
+             insert into attestations
+                 (id, sender, repository, commit_sha, execution_points, overall, schema_version, document)
+             values ('0192f0a0-0000-7000-8000-00000000ffff'::uuid, 'ci', 'github.com/acme/checked', $1,
+                     array['check'], 'FAIL', 1, '{}')
+         )
+         insert into repository_current_attestations
+             (repository, execution_points, context, attestation_id, sender, commit_sha, overall, received_at)
+         values ('github.com/acme/checked', array['check'], 'nightly',
+                 '0192f0a0-0000-7000-8000-00000000ffff'::uuid, 'ci', $1, 'FAIL', now() + interval '1 hour')",
+    )
+    .bind(COMMIT)
+    .execute(&world.pool)
+    .await
+    .expect("receive a newer check attestation under another context");
+    let second = world.latest_check("acme/checked", "1").await;
+    assert_ne!(second["id"], first["id"]);
+    assert_eq!(second["overall"], "FAIL");
+    assert_eq!(second, world.overview_check("acme/checked", "1").await);
+
+    assert_eq!(world.latest_check("acme/bare", "1").await, Value::Null);
+    assert_eq!(world.latest_check("acme/unknown", "1").await, Value::Null);
+    assert_eq!(world.latest_check("acme/archived", "1").await, Value::Null);
+    assert_eq!(world.latest_check("acme/checked", "2").await, Value::Null);
 }

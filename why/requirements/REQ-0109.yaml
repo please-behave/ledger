@@ -9,7 +9,8 @@ description: >-
   version, the outcome with its non-passing members and the start of the
   interval of REQ-0121 in which it holds, or null without one, the waiver in force with
   its reason, expiry, policy and readiness for the expiry, and the announced
-  stages with their readiness, evaluated as REQ-0108 requires. A repository the viewer
+  stages with their readiness, evaluated as REQ-0108 requires, and the newest
+  check attestation that the outcomes rest on, or null without one. A repository the viewer
   cannot see, an unknown repository and an archived repository must return no
   Rule Set.
 rationale: >-
