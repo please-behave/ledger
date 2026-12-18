@@ -1,16 +1,11 @@
 use serde_json::{Value, json};
 
-pub fn attestation_envelope(
+pub fn attestation_with_results(
     repository: &str,
     points: &[&str],
     commit: &str,
-    statuses: &[&str],
+    results: &[Value],
 ) -> Value {
-    let results: Vec<Value> = statuses
-        .iter()
-        .enumerate()
-        .map(|(index, status)| json!({"id": format!("rule-{index}"), "kind": "check", "status": status}))
-        .collect();
     json!({
         "sender": "ci",
         "attestation": {

@@ -1,4 +1,5 @@
 mod support {
+    pub mod bare_envelope;
     pub mod envelope;
     pub mod migrated;
     pub mod postgres;
@@ -10,7 +11,7 @@ use ledger::http;
 use serde_json::Value;
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
-use support::envelope::attestation_envelope;
+use support::bare_envelope::bare_attestation_envelope;
 use support::migrated::migrated_pool;
 use support::postgres::postgres;
 use tower::ServiceExt;
@@ -68,7 +69,7 @@ async fn read_requests_log_timing_and_omit_request_data() {
         .oneshot(
             Request::post("/v1/attestations")
                 .body(Body::from(
-                    attestation_envelope(
+                    bare_attestation_envelope(
                         "github.com/example/private-body",
                         &["ci"],
                         COMMIT,

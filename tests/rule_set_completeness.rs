@@ -7,6 +7,7 @@ mod support {
     pub mod migrated;
     pub mod open_repositories;
     pub mod postgres;
+    pub mod registered_checks;
     pub mod registered_rules;
 }
 
@@ -15,13 +16,14 @@ use ledger::{backfill, http};
 use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, PgPool};
 use std::net::SocketAddr;
-use support::envelope::attestation_envelope as envelope;
+use support::envelope::attestation_with_results;
 use support::http_get::get;
 use support::http_post::post;
 use support::migrated::migrated_pool;
 use support::open_repositories::open_repositories;
 use support::postgres::postgres;
-use support::registered_rules::{check_digest, seed_v2_check};
+use support::registered_checks::{RegisteredCheck, attestation_envelope, check_result};
+use support::registered_rules::check_digest;
 use tokio::net::TcpListener;
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -63,20 +65,16 @@ fn rule(index: usize) -> Value {
     })
 }
 
-async fn seed_rules(pool: &PgPool, count: usize) -> Vec<Value> {
-    let mut members = Vec::new();
+async fn seed_rules(pool: &PgPool, count: usize) -> Vec<RegisteredCheck> {
+    let mut checks = Vec::new();
     for index in 0..count {
-        let rule = rule(index);
-        let digest = seed_v2_check(pool, &rule, COMMIT).await;
-        members.push(json!({
-            "source": rule["source"], "path": rule["path"], "id": rule["id"],
-            "version": "1.0", "digest": digest, "enabled": true
-        }));
+        checks.push(RegisteredCheck::seed(pool, rule(index), COMMIT).await);
     }
-    members
+    checks
 }
 
-async fn register_set(address: SocketAddr, members: &[Value], name: &str) -> (u16, Value) {
+async fn register_set(address: SocketAddr, checks: &[RegisteredCheck], name: &str) -> (u16, Value) {
+    let members: Vec<_> = checks.iter().map(|check| check.member(true)).collect();
     let set = json!({
         "source": SET_SOURCE, "path": ".", "id": "baseline", "version": "1.0",
         "name": name, "definition": {}, "members": members
@@ -89,22 +87,21 @@ async fn register_set(address: SocketAddr, members: &[Value], name: &str) -> (u1
     .await
 }
 
-async fn attest(address: SocketAddr, repository: &str, statuses: &[&str]) -> String {
-    let mut report = envelope(repository, &["check"], COMMIT, statuses);
+async fn attest(
+    address: SocketAddr,
+    repository: &str,
+    checks: &[RegisteredCheck],
+    statuses: &[&str],
+) -> String {
+    let report = attestation_envelope(repository, &["check"], COMMIT, checks, statuses);
+    attest_with_set(address, report).await
+}
+
+async fn attest_with_set(address: SocketAddr, mut report: Value) -> String {
     report["attestation"]["rule_sets"] = json!([{
         "source": SET_SOURCE, "path": ".", "id": "baseline", "version": "1.0",
         "execution_points": ["check"]
     }]);
-    for (index, result) in report["attestation"]["results"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .enumerate()
-    {
-        let rule = rule(index);
-        result["rule"] = json!({"source": rule["source"], "path": rule["path"], "id": rule["id"],
-                                "version": "1.0", "digest": check_digest(&rule)});
-    }
     let (status, body) = post_json(address, "/v1/attestations", report).await;
     assert_eq!(status, 201, "{body}");
     body["id"].as_str().expect("the id").to_string()
@@ -118,41 +115,8 @@ async fn read_path(address: SocketAddr, path: String) -> Value {
     serde_json::from_str(&body).expect("a JSON body")
 }
 
-/// The rule of member `index` as a result reports it, verified unless changed afterwards.
-fn reported(index: usize) -> Value {
-    let rule = rule(index);
-    json!({"source": rule["source"], "path": rule["path"], "id": rule["id"],
-           "version": "1.0", "digest": check_digest(&rule)})
-}
-
-/// A check attestation of the commit with a PASS result for each reported rule.
-async fn attest_reported(
-    address: SocketAddr,
-    repository: &str,
-    commit: &str,
-    reported: &[Value],
-) -> String {
-    let mut report = envelope(
-        repository,
-        &["check"],
-        commit,
-        &vec!["PASS"; reported.len()],
-    );
-    report["attestation"]["rule_sets"] = json!([{
-        "source": SET_SOURCE, "path": ".", "id": "baseline", "version": "1.0",
-        "execution_points": ["check"]
-    }]);
-    for (result, rule) in report["attestation"]["results"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .zip(reported)
-    {
-        result["rule"] = rule.clone();
-    }
-    let (status, body) = post_json(address, "/v1/attestations", report).await;
-    assert_eq!(status, 201, "{body}");
-    body["id"].as_str().expect("the id").to_string()
+fn unregistered_pass(index: usize, rule: &Value) -> Value {
+    check_result(index, "PASS", rule, &check_digest(rule))
 }
 
 async fn register_rule(address: SocketAddr, rule: &Value) {
@@ -204,9 +168,9 @@ async fn registering_a_set_completes_the_rows_that_bound_it_unregistered() {
     let postgres = postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
-    let members = seed_rules(&pool, 2).await;
-    attest(address, "github.com/o/passing", &["PASS", "PASS"]).await;
-    attest(address, "github.com/o/failing", &["PASS", "FAIL"]).await;
+    let checks = seed_rules(&pool, 2).await;
+    attest(address, "github.com/o/passing", &checks, &["PASS", "PASS"]).await;
+    attest(address, "github.com/o/failing", &checks, &["PASS", "FAIL"]).await;
     let unregistered = |repository| entry(repository, false, false, &json!([]));
     assert_eq!(
         read_json(address, COMPLIANCE).await,
@@ -217,11 +181,11 @@ async fn registering_a_set_completes_the_rows_that_bound_it_unregistered() {
     );
     assert_eq!(read_json(address, COMPLETED).await, json!([]));
 
-    let (status, receipt) = register_set(address, &members, "Baseline").await;
+    let (status, receipt) = register_set(address, &checks, "Baseline").await;
     assert_eq!(status, 200, "{receipt}");
 
-    let failure = json!({"source": members[1]["source"], "path": members[1]["path"],
-                         "id": members[1]["id"], "version": "1.0", "status": "FAIL"});
+    let failure = json!({"source": checks[1].rule()["source"], "path": checks[1].rule()["path"],
+                         "id": checks[1].rule()["id"], "version": "1.0", "status": "FAIL"});
     assert_eq!(
         read_json(address, COMPLIANCE).await,
         json!([
@@ -240,7 +204,7 @@ async fn registering_a_set_completes_the_rows_that_bound_it_unregistered() {
         .execute(&pool)
         .await
         .expect("make the rows stale");
-    let (status, receipt) = register_set(address, &members, "Another name").await;
+    let (status, receipt) = register_set(address, &checks, "Another name").await;
     assert_eq!(status, 200, "{receipt}");
     assert_eq!(receipt["outcomes"][0]["outcome"], "conflict", "{receipt}");
     assert!(
@@ -257,14 +221,14 @@ async fn an_older_attestation_arriving_later_does_not_replace_the_kept_rows() {
     let postgres = postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
-    let members = seed_rules(&pool, 2).await;
-    register_set(address, &members, "Baseline").await;
+    let checks = seed_rules(&pool, 2).await;
+    register_set(address, &checks, "Baseline").await;
     let repository = "github.com/o/name";
 
     received_from(&pool, NEWER).await;
-    let newest = attest(address, repository, &["PASS", "PASS"]).await;
+    let newest = attest(address, repository, &checks, &["PASS", "PASS"]).await;
     received_from(&pool, OLDER).await;
-    attest(address, repository, &["PASS", "FAIL"]).await;
+    attest(address, repository, &checks, &["PASS", "FAIL"]).await;
 
     assert_eq!(
         read_json(address, COMPLIANCE).await,
@@ -275,7 +239,7 @@ async fn an_older_attestation_arriving_later_does_not_replace_the_kept_rows() {
     assert_eq!(rows[0]["attestation_id"], newest);
 
     received_from(&pool, "2026-12-03T00:00:00Z").await;
-    let failing = attest(address, repository, &["FAIL", "PASS"]).await;
+    let failing = attest(address, repository, &checks, &["FAIL", "PASS"]).await;
     let rows = kept_rows(&pool).await;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["attestation_id"], failing);
@@ -290,10 +254,10 @@ async fn a_long_repository_name_is_kept_in_the_completeness() {
     let postgres = postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
-    let members = seed_rules(&pool, 1).await;
+    let checks = seed_rules(&pool, 1).await;
     let repository = format!("github.com/o/{}", "n".repeat(2048 - 13));
-    register_set(address, &members, "Baseline").await;
-    attest(address, &repository, &["PASS"]).await;
+    register_set(address, &checks, "Baseline").await;
+    attest(address, &repository, &checks, &["PASS"]).await;
 
     let kept = kept_rows(&pool).await;
     assert_eq!(kept.len(), 1);
@@ -309,32 +273,23 @@ async fn an_unverified_pass_leaves_the_set_incomplete_with_its_reason() {
     let postgres = postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
-    let members = seed_rules(&pool, 2).await;
-    register_set(address, &members, "Baseline").await;
-    let mut unregistered = reported(0);
-    unregistered["version"] = json!("1.1");
-    unregistered["digest"] = json!(check_digest(&json!({
-        "source": unregistered["source"], "path": unregistered["path"],
-        "id": unregistered["id"], "version": "1.1"
-    })));
-    let mut mismatch = reported(1);
-    mismatch["digest"] = json!(format!("{}0", &check_digest(&rule(1))[..70]));
-    assert_ne!(mismatch["digest"], reported(1)["digest"]);
+    let checks = seed_rules(&pool, 2).await;
+    register_set(address, &checks, "Baseline").await;
+    let mut unregistered_rule = rule(0);
+    unregistered_rule["version"] = json!("1.1");
+    let unregistered = unregistered_pass(0, &unregistered_rule);
+    let mismatch_digest = format!("v2:sha256:{}", "0".repeat(64));
+    let mismatch = check_result(1, "PASS", checks[1].rule(), &mismatch_digest);
+    assert_ne!(mismatch["rule"]["digest"], checks[1].member(true)["digest"]);
 
-    attest_reported(
-        address,
-        "github.com/o/verified",
-        COMMIT,
-        &[reported(0), reported(1)],
-    )
-    .await;
-    let id = attest_reported(
-        address,
+    attest(address, "github.com/o/verified", &checks, &["PASS", "PASS"]).await;
+    let report = attestation_with_results(
         "github.com/o/unverified",
+        &["check"],
         COMMIT,
         &[unregistered, mismatch],
-    )
-    .await;
+    );
+    let id = attest_with_set(address, report).await;
 
     assert_eq!(
         read_json(address, COMPLIANCE).await,
@@ -371,14 +326,13 @@ async fn a_rule_registration_that_verifies_a_pass_completes_the_set() {
     let postgres = postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
-    let members = seed_rules(&pool, 1).await;
-    register_set(address, &members, "Baseline").await;
+    let checks = seed_rules(&pool, 1).await;
+    register_set(address, &checks, "Baseline").await;
     let mut later = rule(0);
     later["version"] = json!("1.1");
-    let mut result = reported(0);
-    result["version"] = json!("1.1");
-    result["digest"] = json!(check_digest(&later));
-    attest_reported(address, "github.com/o/name", COMMIT, &[result]).await;
+    let result = unregistered_pass(0, &later);
+    let report = attestation_with_results("github.com/o/name", &["check"], COMMIT, &[result]);
+    attest_with_set(address, report).await;
     let before = kept_rows(&pool).await;
     assert_eq!(before[0]["complete"], false);
 
@@ -401,18 +355,17 @@ async fn the_evidence_of_an_older_commit_counts_only_verified_passes() {
     let postgres = postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
-    let members = seed_rules(&pool, 1).await;
-    register_set(address, &members, "Baseline").await;
+    let checks = seed_rules(&pool, 1).await;
+    register_set(address, &checks, "Baseline").await;
     let older = "1111111111111111111111111111111111111111";
     let mut later = rule(0);
     later["version"] = json!("1.1");
-    let mut result = reported(0);
-    result["version"] = json!("1.1");
-    result["digest"] = json!(check_digest(&later));
+    let result = unregistered_pass(0, &later);
     received_from(&pool, OLDER).await;
-    attest_reported(address, "github.com/o/name", older, &[result]).await;
+    let report = attestation_with_results("github.com/o/name", &["check"], older, &[result]);
+    attest_with_set(address, report).await;
     received_from(&pool, NEWER).await;
-    attest_reported(address, "github.com/o/name", COMMIT, &[reported(0)]).await;
+    attest(address, "github.com/o/name", &checks, &["PASS"]).await;
     let evidence = || {
         read_path(
             address,
@@ -442,11 +395,13 @@ async fn the_backfill_recomputes_completeness_kept_before_verification_counted()
     let postgres = postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
-    let members = seed_rules(&pool, 1).await;
-    register_set(address, &members, "Baseline").await;
-    let mut result = reported(0);
-    result["version"] = json!("1.1");
-    attest_reported(address, "github.com/o/name", COMMIT, &[result]).await;
+    let checks = seed_rules(&pool, 1).await;
+    register_set(address, &checks, "Baseline").await;
+    let mut unregistered_rule = rule(0);
+    unregistered_rule["version"] = json!("1.1");
+    let result = unregistered_pass(0, &unregistered_rule);
+    let report = attestation_with_results("github.com/o/name", &["check"], COMMIT, &[result]);
+    attest_with_set(address, report).await;
     let recomputed = kept_rows(&pool).await;
     sqlx::query(
         "update repository_current_rule_set_completeness

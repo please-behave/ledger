@@ -1,4 +1,5 @@
 mod support {
+    pub mod bare_envelope;
     pub mod envelope;
     pub mod http_get;
     pub mod http_get_as;
@@ -13,7 +14,7 @@ use ledger::http;
 use serde_json::Value;
 use sqlx::PgPool;
 use std::net::SocketAddr;
-use support::envelope::attestation_envelope as envelope;
+use support::bare_envelope::bare_attestation_envelope as envelope;
 use support::http_get::get;
 use support::http_post::post;
 use support::migrated::migrated_pool;

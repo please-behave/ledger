@@ -1,4 +1,5 @@
 mod support {
+    pub mod bare_envelope;
     pub mod envelope;
     pub mod migrated;
     pub mod postgres;
@@ -11,7 +12,7 @@ use ledger::{database, http};
 use serde_json::Value;
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
-use support::envelope::attestation_envelope;
+use support::bare_envelope::bare_attestation_envelope;
 use support::migrated::migrated_pool;
 use support::postgres::postgres;
 use tower::ServiceExt;
@@ -81,7 +82,7 @@ fn ingest_request(request_id: &str) -> Request<Body> {
     Request::post("/v1/attestations")
         .header("x-request-id", request_id)
         .body(Body::from(
-            attestation_envelope("github.com/example/logged", &["ci"], COMMIT, &["PASS"])
+            bare_attestation_envelope("github.com/example/logged", &["ci"], COMMIT, &["PASS"])
                 .to_string(),
         ))
         .unwrap()

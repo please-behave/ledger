@@ -6,6 +6,7 @@ mod support {
     pub mod migrated;
     pub mod platform_sync;
     pub mod postgres;
+    pub mod registered_checks;
     pub mod registered_rules;
 }
 
@@ -14,7 +15,7 @@ use ledger::http;
 use serde_json::{Value, json};
 use sqlx::{PgPool, types::Json};
 use std::net::SocketAddr;
-use support::envelope::attestation_envelope;
+use support::envelope::attestation_with_results;
 use support::http_get_as::get_as;
 use support::http_post::post;
 use support::migrated::migrated_pool;
@@ -22,7 +23,8 @@ use support::platform_sync::{
     access, inventory_entry, post_sync, post_sync_body, sync_body, sync_now, user,
 };
 use support::postgres::postgres;
-use support::registered_rules::{check_digest, seed_v2_check};
+use support::registered_checks::{RegisteredCheck, attestation_envelope, check_result};
+use support::registered_rules::check_digest;
 use tokio::net::TcpListener;
 
 const POLICY: &str = "github.com/governance/policies";
@@ -248,7 +250,7 @@ impl World {
     }
 
     async fn check(&self, repository: &str) {
-        let body = attestation_envelope(repository, &["check"], COMMIT, &[]).to_string();
+        let body = attestation_envelope(repository, &["check"], COMMIT, &[], &[]).to_string();
         let address = self.address;
         let (status, body) =
             tokio::task::spawn_blocking(move || post(address, "/v1/attestations", &body))
@@ -671,27 +673,28 @@ async fn a_rule_registration_that_verifies_a_result_updates_the_policy_summary()
     world.binding("/v1/policy-bindings").await;
     let registered = json!({"source": "github.com/standards/rules", "path": ".please/checks",
                             "id": "lint", "version": "1.0", "kind": "check"});
-    let digest = seed_v2_check(&world.pool, &registered, COMMIT).await;
+    let check = RegisteredCheck::seed(&world.pool, registered, COMMIT).await;
     let (status, body) = world
         .submit(
             "/v1/rule-set-registrations",
             json!({"sender": "ci", "commit": COMMIT, "sets": [{
                 "source": SETS, "path": "sets", "id": "base", "version": "1.0", "definition": {},
-                "members": [{"source": registered["source"], "path": registered["path"],
-                             "id": "lint", "version": "1.0", "digest": digest, "enabled": true}]
+                "members": [check.member(true)]
             }]}),
         )
         .await;
     assert_eq!(status, 200, "{body}");
-    let mut reported = registered.clone();
+    let mut reported = check.rule().clone();
     reported["version"] = json!("1.1");
-    let mut evidence = attestation_envelope("github.com/acme/app", &["check"], COMMIT, &["PASS"]);
+    let unregistered_pass = check_result(0, "PASS", &reported, &check_digest(&reported));
+    let mut evidence = attestation_with_results(
+        "github.com/acme/app",
+        &["check"],
+        COMMIT,
+        &[unregistered_pass],
+    );
     evidence["attestation"]["rule_sets"] = json!([{"source": SETS, "path": "sets", "id": "base",
                                                    "version": "1.0", "execution_points": ["check"]}]);
-    evidence["attestation"]["results"][0]["rule"] = json!({
-        "source": reported["source"], "path": reported["path"], "id": "lint",
-        "version": "1.1", "digest": check_digest(&reported)
-    });
     let (status, body) = world.submit("/v1/attestations", evidence).await;
     assert_eq!(status, 201, "{body}");
     let summaries = world

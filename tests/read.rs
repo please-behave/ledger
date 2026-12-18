@@ -1,4 +1,5 @@
 mod support {
+    pub mod bare_envelope;
     pub mod envelope;
     pub mod http_get;
     pub mod http_get_as;
@@ -9,6 +10,7 @@ mod support {
     pub mod platform_sync;
     pub mod postgres;
     pub mod rebuilt_current_state;
+    pub mod registered_checks;
     pub mod registered_rules;
 }
 
@@ -16,7 +18,8 @@ use ledger::{database, http};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::net::SocketAddr;
-use support::envelope::attestation_envelope as envelope;
+use support::bare_envelope::bare_attestation_envelope as envelope;
+use support::envelope::attestation_with_results;
 use support::http_get::get;
 use support::http_post::post;
 use support::migrated::migrated_pool;
@@ -24,6 +27,7 @@ use support::open_repositories::open_repositories;
 use support::platform_sync::{access, inventory_entry, post_sync, sync_now, user};
 use support::postgres::postgres;
 use support::rebuilt_current_state::rebuild_current_state;
+use support::registered_checks::{RegisteredCheck, attestation_envelope, check_result};
 use support::registered_rules::{check_digest, seed_v2_check};
 use tokio::net::TcpListener;
 
@@ -207,20 +211,36 @@ fn compliance_evidence(
     repository: &str,
     points: &[&str],
     bindings: &[Value],
-    rules: &[Value],
+    checks: &[RegisteredCheck],
     statuses: &[&str],
 ) -> Value {
-    let mut report = envelope(repository, points, COMMIT, statuses);
+    let mut report = attestation_envelope(repository, points, COMMIT, checks, statuses);
     report["attestation"]["rule_sets"] = json!(bindings);
-    let results = report["attestation"]["results"].as_array_mut().unwrap();
-    assert_eq!(results.len(), rules.len());
-    for (result, rule) in results.iter_mut().zip(rules) {
-        result["rule"] = json!({
-            "source": rule["source"], "path": rule["path"], "id": rule["id"],
-            "version": rule["version"], "digest": check_digest(rule)
-        });
-    }
     report
+}
+
+fn incomplete_compliance_evidence(baseline: Value, checks: &[RegisteredCheck]) -> Value {
+    let mut failure = compliance_evidence(
+        "github.com/o/incomplete",
+        &["ci", "check"],
+        &[baseline],
+        &checks[..4],
+        &["FAIL", "ERROR", "WARN", "NOT_RUN"],
+    );
+    let mut unrelated_unregistered_rule = checks[4].rule().clone();
+    unrelated_unregistered_rule["path"] = json!(".please/checks/unrelated");
+    let mut unregistered_pass = check_result(
+        4,
+        "PASS",
+        &unrelated_unregistered_rule,
+        &check_digest(&unrelated_unregistered_rule),
+    );
+    unregistered_pass["id"] = checks[4].rule()["id"].clone();
+    failure["attestation"]["results"]
+        .as_array_mut()
+        .unwrap()
+        .push(unregistered_pass);
+    failure
 }
 
 async fn seed_checks(pool: &PgPool, rules: &[Value]) -> Vec<String> {
@@ -231,25 +251,19 @@ async fn seed_checks(pool: &PgPool, rules: &[Value]) -> Vec<String> {
     digests
 }
 
-async fn register_compliance_rules(address: SocketAddr, pool: &PgPool) -> Vec<Value> {
-    let rules: Vec<Value> = (0..5)
-        .map(|index| {
-            json!({
-                "source": "github.com/example/rules", "path": ".please/checks",
-                "id": format!("member-{index}"), "version": "1.0", "kind": "check"
-            })
-        })
-        .collect();
-    let digests = seed_checks(pool, &rules).await;
-    let members: Vec<Value> = rules
+async fn register_compliance_rules(address: SocketAddr, pool: &PgPool) -> Vec<RegisteredCheck> {
+    let mut checks = Vec::new();
+    for index in 0..5 {
+        let rule = json!({
+            "source": "github.com/example/rules", "path": ".please/checks",
+            "id": format!("member-{index}"), "version": "1.0", "kind": "check"
+        });
+        checks.push(RegisteredCheck::seed(pool, rule, COMMIT).await);
+    }
+    let members: Vec<Value> = checks
         .iter()
         .enumerate()
-        .map(|(index, rule)| {
-            json!({
-                "source": rule["source"], "path": rule["path"], "id": rule["id"],
-                "version": rule["version"], "digest": digests[index], "enabled": index != 2
-            })
-        })
+        .map(|(index, check)| check.member(index != 2))
         .collect();
     let mut registered_sets = Vec::new();
     for (id, version, name, members) in [
@@ -272,7 +286,7 @@ async fn register_compliance_rules(address: SocketAddr, pool: &PgPool) -> Vec<Va
         json!({"sender": "ci", "commit": COMMIT, "sets": registered_sets}),
     )
     .await;
-    rules
+    checks
 }
 
 async fn releases_and_deployments_carry_commit_evidence(address: SocketAddr) {
@@ -392,22 +406,13 @@ async fn rule_set_compliance_uses_only_the_newest_check_evidence() {
     )
     .await;
 
-    let mut failing_rules = rules.clone();
-    failing_rules[4]["path"] = json!(".please/checks/unrelated");
-    let mut failure = compliance_evidence(
-        "github.com/o/incomplete",
-        &["ci", "check"],
-        &[baseline],
-        &failing_rules,
-        &["FAIL", "ERROR", "WARN", "NOT_RUN", "PASS"],
-    );
-    failure["attestation"]["results"][4]["id"] = rules[4]["id"].clone();
-    ingest(address, failure).await;
+    ingest(address, incomplete_compliance_evidence(baseline, &rules)).await;
 
     let failures: Vec<Value> = rules
         .iter()
         .zip(["FAIL", "ERROR", "WARN", "NOT_RUN", "NOT_RUN"])
-        .map(|(rule, status)| {
+        .map(|(check, status)| {
+            let rule = check.rule();
             json!({
                 "source": rule["source"], "path": rule["path"], "id": rule["id"],
                 "version": rule["version"], "status": status
@@ -490,19 +495,16 @@ async fn version_aliases_resolve_in_evidence_and_compliance_orders_versions_nume
     let postgres = postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_open_service(pool.clone()).await;
-    let rules = ["1.2.1", "1.2"].map(|version| {
+    let rule = |version| {
         json!({
             "source": "github.com/example/rules", "path": ".", "id": "format",
             "version": version, "kind": "check"
         })
-    });
-    let digests = seed_checks(&pool, &rules).await;
-    let alias = json!({
-        "source": rules[1]["source"], "path": ".", "id": "format", "version": "1.2.0",
-        "digest": digests[1]
-    });
-    let mut member = alias.clone();
-    member["enabled"] = json!(true);
+    };
+    RegisteredCheck::seed(&pool, rule("1.2.1"), COMMIT).await;
+    let check = RegisteredCheck::seed(&pool, rule("1.2"), COMMIT).await;
+    let mut member = check.member(true);
+    member["version"] = json!("1.2.0");
     let sets = ["2.0", "1.10.3", "1.10", "1.9.5"].map(|version| {
         json!({
             "source": SET_SOURCE, "path": ".", "id": "baseline", "version": version,
@@ -521,8 +523,8 @@ async fn version_aliases_resolve_in_evidence_and_compliance_orders_versions_nume
     let repository = "github.com/example/consumer";
     let bindings = ["2.0", "1.10.3", "1.10.0", "1.10", "1.9.5"]
         .map(|version| set_binding("baseline", version, &["check"]));
-    let mut report = envelope(repository, &["check"], COMMIT, &["PASS"]);
-    report["attestation"]["results"][0]["rule"] = alias;
+    let mut report = attestation_envelope(repository, &["check"], COMMIT, &[check], &["PASS"]);
+    report["attestation"]["results"][0]["rule"]["version"] = json!("1.2.0");
     report["attestation"]["rule_sets"] = json!(bindings);
     let id = ingest(address, report).await;
     let (status, detail) = read_json(address, format!("/v1/attestations/{id}")).await;
@@ -1414,13 +1416,6 @@ async fn verification_reflects_a_registration_that_arrives_after_ingest() {
         serde_json::from_str(include_str!("../why/contracts/rule-digest/vectors-v2.json")).unwrap();
     let unnamed = &vectors[0]["input"];
     let named = &vectors[1]["input"];
-    let matching = json!({
-        "source": named["source"],
-        "path": named["path"],
-        "id": named["id"],
-        "version": named["version"],
-        "digest": vectors[1]["digest"],
-    });
     let variants = [
         ("digest", "v2:sha256:different"),
         ("source", "github.com/example/other"),
@@ -1428,26 +1423,24 @@ async fn verification_reflects_a_registration_that_arrives_after_ingest() {
         ("id", "other"),
         ("version", "1.1"),
     ];
-    let mut report = envelope("github.com/example/consumer", &["ci"], COMMIT, &["PASS"; 9]);
-    let results = report["attestation"]["results"].as_array_mut().unwrap();
-    results[0]["rule"] = matching.clone();
-    for (result, (field, value)) in results[1..].iter_mut().zip(variants) {
-        result["rule"] = matching.clone();
-        result["rule"][field] = json!(value);
+    let mut unregistered_report =
+        envelope("github.com/example/consumer", &["ci"], COMMIT, &["PASS"; 9]);
+    let results = unregistered_report["attestation"]["results"]
+        .as_array_mut()
+        .unwrap();
+    let named_digest = vectors[1]["digest"].as_str().unwrap();
+    results[0] = check_result(0, "PASS", named, named_digest);
+    for (index, (field, value)) in (1..).zip(variants) {
+        results[index] = check_result(index, "PASS", named, named_digest);
+        results[index]["rule"][field] = json!(value);
     }
     results[6]["rule"] = json!({
         "source": named["source"],
         "path": named["path"],
         "id": named["id"],
     });
-    results[8]["rule"] = json!({
-        "source": unnamed["source"],
-        "path": unnamed["path"],
-        "id": unnamed["id"],
-        "version": unnamed["version"],
-        "digest": vectors[0]["digest"],
-    });
-    let id = ingest(address, report).await;
+    results[8] = check_result(8, "PASS", unnamed, vectors[0]["digest"].as_str().unwrap());
+    let id = ingest(address, unregistered_report).await;
 
     let (status, mut before) = read_json(address, format!("/v1/attestations/{id}")).await;
     assert_eq!(status, 200);
@@ -3574,22 +3567,14 @@ async fn rule_set_completeness_counts_only_members_that_apply_at_check() {
     let pool = migrated_pool(&postgres).await;
     let address = start_open_service(pool.clone()).await;
     let rules = register_compliance_rules(address, &pool).await;
-    let rules = &rules[..4];
-    let checks: Vec<_> = rules
-        .iter()
-        .map(|rule| {
-            let mut rule = rule.clone();
-            rule["id"] = json!(format!("applies-{}", rule["id"].as_str().unwrap()));
-            rule
-        })
-        .collect();
-    let digests = seed_checks(&pool, &checks).await;
+    let mut checks = Vec::new();
+    for check in &rules[..4] {
+        let mut rule = check.rule().clone();
+        rule["id"] = json!(format!("applies-{}", rule["id"].as_str().unwrap()));
+        checks.push(RegisteredCheck::seed(&pool, rule, COMMIT).await);
+    }
     let member = |index: usize, facts: Value| {
-        let mut member = json!({
-            "source": rules[index]["source"], "path": rules[index]["path"],
-            "id": format!("applies-{}", rules[index]["id"].as_str().unwrap()),
-            "version": "1.0", "digest": digests[index], "enabled": true
-        });
+        let mut member = checks[index].member(true);
         member
             .as_object_mut()
             .unwrap()
@@ -3625,8 +3610,7 @@ async fn rule_set_completeness_counts_only_members_that_apply_at_check() {
     )
     .await;
 
-    let applied = checks;
-    let report = |repository: &str, set: &str, rules: &[Value], statuses: &[&str]| {
+    let report = |repository: &str, set: &str, rules: &[RegisteredCheck], statuses: &[&str]| {
         compliance_evidence(
             repository,
             &["check"],
@@ -3650,16 +3634,14 @@ async fn rule_set_completeness_counts_only_members_that_apply_at_check() {
         ),
         ("github.com/o/legacy", "legacy", vec![0], vec!["PASS"]),
     ] {
-        let results: Vec<Value> = results
-            .iter()
-            .map(|&index| applied[index].clone())
-            .collect();
+        let results: Vec<_> = results.iter().map(|&index| checks[index].clone()).collect();
         ingest(address, report(repository, set, &results, &statuses)).await;
     }
 
     let failure = |index: usize, status: &str| {
-        json!({"source": applied[index]["source"], "path": applied[index]["path"],
-               "id": applied[index]["id"], "version": "1.0", "status": status})
+        let rule = checks[index].rule();
+        json!({"source": rule["source"], "path": rule["path"],
+               "id": rule["id"], "version": "1.0", "status": status})
     };
     let entry = |repository: &str, complete: bool, failures: Vec<Value>| {
         json!({"repository": repository, "version": "1.0", "registered": true,
@@ -4001,29 +3983,20 @@ async fn verification_ignores_registrations_of_another_digest_scheme() {
     seed_v1_check(&pool, "v1-registered", "1.0").await;
     let address = start_open_service(pool).await;
 
-    let result = |id: &str, digest: &str| {
-        let mut rule = check_rule(id);
-        rule["digest"] = json!(digest);
-        rule
-    };
     let other_v2 = format!("v2:sha256:{}", "3".repeat(64));
-    let rules = [
-        result("v2-registered", V1_DIGEST),
-        result("v2-registered", &v2_digest),
-        result("v2-registered", &other_v2),
-        result("v1-registered", &v2_digest),
-        result("v1-registered", V1_DIGEST),
-        result("v1-registered", V1_OTHER_DIGEST),
-    ];
-    let mut report = envelope("github.com/example/consumer", &["ci"], COMMIT, &["PASS"; 6]);
-    for (result, rule) in report["attestation"]["results"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .zip(rules)
-    {
-        result["rule"] = rule;
-    }
+    let results = [
+        ("v2-registered", V1_DIGEST),
+        ("v2-registered", v2_digest.as_str()),
+        ("v2-registered", other_v2.as_str()),
+        ("v1-registered", v2_digest.as_str()),
+        ("v1-registered", V1_DIGEST),
+        ("v1-registered", V1_OTHER_DIGEST),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, (id, digest))| check_result(index, "PASS", &check_rule(id), digest))
+    .collect::<Vec<_>>();
+    let report = attestation_with_results("github.com/example/consumer", &["ci"], COMMIT, &results);
     let id = ingest(address, report).await;
 
     let (status, attestation) = read_json(address, format!("/v1/attestations/{id}")).await;

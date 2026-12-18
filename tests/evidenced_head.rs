@@ -1,4 +1,5 @@
 mod support {
+    pub mod bare_envelope;
     pub mod envelope;
     pub mod http_post;
     pub mod http_response;
@@ -11,7 +12,7 @@ use ledger::http;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::net::SocketAddr;
-use support::envelope::attestation_envelope as envelope;
+use support::bare_envelope::bare_attestation_envelope as envelope;
 use support::http_post::post;
 use support::migrated::migrated_pool;
 use support::platform_sync::{access, inventory_entry, post_sync, sync_now, user};

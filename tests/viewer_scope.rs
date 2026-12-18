@@ -1,4 +1,5 @@
 mod support {
+    pub mod bare_envelope;
     pub mod envelope;
     pub mod http_get_as;
     pub mod http_post;
@@ -6,6 +7,7 @@ mod support {
     pub mod migrated;
     pub mod platform_sync;
     pub mod postgres;
+    pub mod registered_checks;
     pub mod registered_rules;
 }
 
@@ -13,13 +15,13 @@ use ledger::http;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::net::SocketAddr;
-use support::envelope::attestation_envelope as envelope;
+use support::bare_envelope::bare_attestation_envelope;
 use support::http_get_as::get_as;
 use support::http_post::post;
 use support::migrated::migrated_pool;
 use support::platform_sync::{access as access_with, inventory_entry, post_sync, sync_now, user};
 use support::postgres::postgres;
-use support::registered_rules::{check_digest, seed_v2_check};
+use support::registered_checks::{RegisteredCheck, attestation_envelope};
 use tokio::net::TcpListener;
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -127,15 +129,11 @@ fn rule() -> Value {
     })
 }
 
-async fn register_set(address: SocketAddr, pool: &PgPool) {
-    let digest = seed_v2_check(pool, &rule(), COMMIT).await;
+async fn register_set(address: SocketAddr, check: &RegisteredCheck) {
     let sets = ["baseline", "private"].map(|id| {
         json!({
             "source": SET_SOURCE, "path": ".", "id": id, "version": "1.0",
-            "definition": {}, "members": [{
-                "source": rule()["source"], "path": rule()["path"], "id": "member",
-                "version": "1.0", "digest": digest, "enabled": true
-            }]
+            "definition": {}, "members": [check.member(true)]
         })
     });
     post_ok(
@@ -147,17 +145,23 @@ async fn register_set(address: SocketAddr, pool: &PgPool) {
     .await;
 }
 
-async fn facts(address: SocketAddr, repository: &str) {
-    let mut report = envelope(repository, &["check"], COMMIT, &["PASS"]);
+async fn bind_set(address: SocketAddr, repository: &str, check: &RegisteredCheck, id: &str) {
+    let mut report = attestation_envelope(
+        repository,
+        &["check"],
+        COMMIT,
+        std::slice::from_ref(check),
+        &["PASS"],
+    );
     report["attestation"]["rule_sets"] = json!([{
-        "source": SET_SOURCE, "path": ".", "id": "baseline", "version": "1.0",
+        "source": SET_SOURCE, "path": ".", "id": id, "version": "1.0",
         "execution_points": ["check"]
     }]);
-    report["attestation"]["results"][0]["rule"] = json!({
-        "source": rule()["source"], "path": rule()["path"], "id": "member",
-        "version": "1.0", "digest": check_digest(&rule())
-    });
     post_ok(address, "/v1/attestations", report, 201).await;
+}
+
+async fn facts(address: SocketAddr, repository: &str, check: &RegisteredCheck) {
+    bind_set(address, repository, check, "baseline").await;
     post_ok(
         address,
         "/v1/facts/releases",
@@ -180,30 +184,17 @@ async fn facts(address: SocketAddr, repository: &str) {
     .await;
 }
 
-// The newest check of the hidden repository binds only the set no visible repository uses.
-async fn bind_private_set(address: SocketAddr) {
-    let mut report = envelope(HIDDEN, &["check"], COMMIT, &["PASS"]);
-    report["attestation"]["rule_sets"] = json!([{
-        "source": SET_SOURCE, "path": ".", "id": "private", "version": "1.0",
-        "execution_points": ["check"]
-    }]);
-    report["attestation"]["results"][0]["rule"] = json!({
-        "source": rule()["source"], "path": rule()["path"], "id": "member",
-        "version": "1.0", "digest": check_digest(&rule())
-    });
-    post_ok(address, "/v1/attestations", report, 201).await;
-}
-
-async fn scoped_service() -> (SocketAddr, impl Sized) {
+async fn scoped_service() -> (SocketAddr, impl Sized, RegisteredCheck) {
     let postgres = postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
     seed(address).await;
-    register_set(address, &pool).await;
+    let check = RegisteredCheck::seed(&pool, rule(), COMMIT).await;
+    register_set(address, &check).await;
     for repository in REPOSITORIES.into_iter().chain([UNKNOWN]) {
-        facts(address, repository).await;
+        facts(address, repository, &check).await;
     }
-    (address, postgres)
+    (address, postgres, check)
 }
 
 fn repositories(entries: &Value) -> Vec<&str> {
@@ -240,7 +231,7 @@ async fn paged(address: SocketAddr, viewer: i64, path: &str) -> Vec<Value> {
 // @verifies REQ-0080: the repository overview covers only repositories the viewer can see.
 #[tokio::test(flavor = "multi_thread")]
 async fn overview_lists_only_visible_repositories() {
-    let (address, _postgres) = scoped_service().await;
+    let (address, _postgres, _) = scoped_service().await;
     for (viewer, expected) in [
         (FOREIGN, vec![OPEN]),
         (MEMBER, vec![OPEN, SHARED]),
@@ -259,7 +250,7 @@ async fn overview_lists_only_visible_repositories() {
 // @verifies REQ-0080: completed Rule Sets cover only repositories the viewer can see.
 #[tokio::test(flavor = "multi_thread")]
 async fn completed_rule_sets_cover_only_visible_repositories() {
-    let (address, _postgres) = scoped_service().await;
+    let (address, _postgres, _) = scoped_service().await;
     for (viewer, expected) in [
         (FOREIGN, vec![OPEN]),
         (MEMBER, vec![OPEN, SHARED]),
@@ -279,8 +270,8 @@ async fn completed_rule_sets_cover_only_visible_repositories() {
 // @verifies REQ-0080: Rule Set compliance lists only repositories the viewer can see.
 #[tokio::test(flavor = "multi_thread")]
 async fn rule_set_compliance_covers_only_visible_repositories() {
-    let (address, _postgres) = scoped_service().await;
-    bind_private_set(address).await;
+    let (address, _postgres, check) = scoped_service().await;
+    bind_set(address, HIDDEN, &check, "private").await;
     let identity = |id: &str| {
         format!(
             "/v1/rule-sets/compliance?source={}&path=.&id={id}",
@@ -304,8 +295,8 @@ async fn rule_set_compliance_covers_only_visible_repositories() {
 // unused, and its definition stays visible.
 #[tokio::test(flavor = "multi_thread")]
 async fn rule_set_usage_counts_only_visible_repositories() {
-    let (address, _postgres) = scoped_service().await;
-    bind_private_set(address).await;
+    let (address, _postgres, check) = scoped_service().await;
+    bind_set(address, HIDDEN, &check, "private").await;
     for (viewer, archived) in [(FOREIGN, true), (MEMBER, true), (OWNER, false)] {
         let (status, sets) = read_as(
             address,
@@ -348,7 +339,7 @@ async fn rule_set_usage_counts_only_visible_repositories() {
 // repositories, and a repository the viewer cannot see reads as one without releases.
 #[tokio::test(flavor = "multi_thread")]
 async fn release_lists_cover_only_visible_repositories() {
-    let (address, _postgres) = scoped_service().await;
+    let (address, _postgres, _) = scoped_service().await;
     for (viewer, expected) in [
         (FOREIGN, vec![OPEN]),
         (MEMBER, vec![OPEN, SHARED]),
@@ -382,7 +373,7 @@ async fn release_lists_cover_only_visible_repositories() {
 // unknown one.
 #[tokio::test(flavor = "multi_thread")]
 async fn release_cursors_of_invisible_repositories_are_rejected() {
-    let (address, _postgres) = scoped_service().await;
+    let (address, _postgres, _) = scoped_service().await;
     for repository in [HIDDEN, UNKNOWN] {
         let cursor = json!({"repository": repository, "version": "v1"}).to_string();
         let (status, _) = read_as(
@@ -399,7 +390,7 @@ async fn release_cursors_of_invisible_repositories_are_rejected() {
 // missing one, including guessed identifiers.
 #[tokio::test(flavor = "multi_thread")]
 async fn release_detail_hides_invisible_repositories() {
-    let (address, _postgres) = scoped_service().await;
+    let (address, _postgres, _) = scoped_service().await;
     let detail = |repository: &str| {
         format!(
             "/v1/releases/detail?repository={}&version=v1",
@@ -427,7 +418,7 @@ async fn release_detail_hides_invisible_repositories() {
 // @verifies REQ-0080: deployments, their paging and their filter cover only visible repositories.
 #[tokio::test(flavor = "multi_thread")]
 async fn deployments_cover_only_visible_repositories() {
-    let (address, _postgres) = scoped_service().await;
+    let (address, _postgres, _) = scoped_service().await;
     for (viewer, expected) in [
         (FOREIGN, vec![OPEN]),
         (MEMBER, vec![OPEN, SHARED]),
@@ -471,7 +462,7 @@ async fn deployments_cover_only_visible_repositories() {
 // @verifies REQ-0080, REQ-0120: the monitoring history and its cursor cover only visible repositories.
 #[tokio::test(flavor = "multi_thread")]
 async fn monitoring_history_covers_only_visible_repositories() {
-    let (address, _postgres) = scoped_service().await;
+    let (address, _postgres, _) = scoped_service().await;
     for repository in [SHARED, HIDDEN] {
         let request = json!({
             "sender": "cockpit", "repository": repository, "actor": OWNER.to_string(),
@@ -515,7 +506,7 @@ async fn monitoring_history_covers_only_visible_repositories() {
 // of an invisible repository read as those of an unknown one.
 #[tokio::test(flavor = "multi_thread")]
 async fn commit_reads_hide_invisible_repositories() {
-    let (address, _postgres) = scoped_service().await;
+    let (address, _postgres, _) = scoped_service().await;
     for repository in REPOSITORIES.into_iter().chain([UNKNOWN]) {
         let record = json!({
             "repository": repository, "sender": "ci", "truncated": false,
@@ -584,7 +575,7 @@ async fn commit_reads_hide_invisible_repositories() {
 async fn stored_ids(address: SocketAddr) -> Vec<(&'static str, String)> {
     let mut ids = Vec::new();
     for repository in REPOSITORIES.into_iter().chain([UNKNOWN]) {
-        let report = envelope(repository, &["check"], COMMIT, &["PASS"]);
+        let report = bare_attestation_envelope(repository, &["check"], COMMIT, &["PASS"]);
         let (status, receipt) = tokio::task::spawn_blocking(move || {
             post(address, "/v1/attestations", &report.to_string())
         })
@@ -603,7 +594,7 @@ async fn stored_ids(address: SocketAddr) -> Vec<(&'static str, String)> {
 // @verifies REQ-0080: the latest attestations cover only repositories the viewer can see.
 #[tokio::test(flavor = "multi_thread")]
 async fn latest_attestations_cover_only_visible_repositories() {
-    let (address, _postgres) = scoped_service().await;
+    let (address, _postgres, _) = scoped_service().await;
     for (viewer, expected) in [
         (FOREIGN, vec![OPEN]),
         (MEMBER, vec![OPEN, SHARED]),
@@ -619,7 +610,7 @@ async fn latest_attestations_cover_only_visible_repositories() {
 // cursor reveal nothing of repositories the viewer cannot see.
 #[tokio::test(flavor = "multi_thread")]
 async fn attestation_history_covers_only_visible_repositories() {
-    let (address, _postgres) = scoped_service().await;
+    let (address, _postgres, _) = scoped_service().await;
     stored_ids(address).await;
     for (viewer, expected) in [
         (FOREIGN, vec![OPEN, OPEN]),
@@ -669,7 +660,7 @@ async fn attestation_history_covers_only_visible_repositories() {
 // repository is invisible, including a guessed identifier.
 #[tokio::test(flavor = "multi_thread")]
 async fn attestation_detail_hides_invisible_repositories() {
-    let (address, _postgres) = scoped_service().await;
+    let (address, _postgres, _) = scoped_service().await;
     let ids = stored_ids(address).await;
     let detail = |id: &str| format!("/v1/attestations/{id}");
     let missing = read_as(
@@ -733,7 +724,7 @@ async fn write_monitoring(
 // @verifies REQ-0071: only an administrator with fresh stored access of that repository writes.
 #[tokio::test(flavor = "multi_thread")]
 async fn monitoring_writes_require_a_repository_administrator() {
-    let (address, _postgres) = scoped_service().await;
+    let (address, _postgres, _) = scoped_service().await;
     for clear in [false, true] {
         let (status, _) = write_monitoring(address, clear, HIDDEN, &OWNER.to_string()).await;
         assert_eq!(status, 204, "administrator, clear {clear}");
@@ -755,7 +746,7 @@ async fn monitoring_writes_require_a_repository_administrator() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn administrators_write_only_for_their_own_public_repository() {
-    let (address, _postgres) = scoped_service().await;
+    let (address, _postgres, _) = scoped_service().await;
     let owner = OWNER.to_string();
     assert_eq!(write_monitoring(address, false, OPEN, &owner).await.0, 204);
     assert_eq!(
@@ -792,7 +783,7 @@ async fn administrators_write_only_for_their_own_public_repository() {
 // @verifies REQ-0072: an overview entry states whether the viewer administers that repository.
 #[tokio::test(flavor = "multi_thread")]
 async fn overview_reports_whether_the_viewer_administers() {
-    let (address, _postgres) = scoped_service().await;
+    let (address, _postgres, _) = scoped_service().await;
     for (viewer, administered) in [
         (OWNER, vec![HIDDEN, OPEN, SHARED]),
         (MEMBER, vec![]),
