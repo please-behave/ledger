@@ -339,15 +339,19 @@ struct ViolationRow {
     rule_set_id: String,
     start: String,
     end: Option<String>,
+    outcome: String,
+    next_outcome: Option<String>,
     history_start: bool,
 }
 
 /// The visible repositories of the scope and the failing intervals of their counted Rule Sets
-/// that intersect the period.
+/// that intersect the period, or the intervals of every outcome but `not_required` when
+/// `every_outcome`, each with the outcome that followed it.
 pub(crate) async fn violations(
     pool: &PgPool,
     scope: &Scope,
     period: &Period,
+    every_outcome: bool,
     visible: Visibility,
 ) -> Result<Value, sqlx::Error> {
     let rows = bind_report(
@@ -356,6 +360,7 @@ pub(crate) async fn violations(
         scope,
         period,
     )
+    .bind(if every_outcome { "all" } else { "failing" })
     .fetch_all(pool)
     .await?;
     let violations = rows
@@ -368,7 +373,8 @@ pub(crate) async fn violations(
                         "source": row.rule_set_source, "path": row.rule_set_path,
                         "id": row.rule_set_id
                     },
-                    "start": row.start, "end": row.end, "history_start": row.history_start
+                    "start": row.start, "end": row.end, "outcome": row.outcome,
+                    "next_outcome": row.next_outcome, "history_start": row.history_start
                 })
             })
         })

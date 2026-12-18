@@ -165,6 +165,15 @@ fn report_reads<'a>(
             ("rank", "errors"),
         ]),
     ));
+    reads.push(uri(
+        "/v1/reports/violations",
+        [
+            ("repository", repository),
+            ("from", first.as_str()),
+            ("to", last.as_str()),
+            ("outcomes", "all"),
+        ],
+    ));
     let today = chrono::Utc::now().date_naive().to_string();
     reads.push(uri(
         "/v1/reports/point-in-time",

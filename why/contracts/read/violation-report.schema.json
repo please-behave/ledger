@@ -18,12 +18,17 @@
           "set": { "$ref": "policy-summary.schema.json#/$defs/set" },
           "start": { "$ref": "#/$defs/time" },
           "end": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/time" }] },
+          "outcome": { "$ref": "#/$defs/outcome" },
+          "next_outcome": {
+            "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/outcome" }, { "const": "not_required" }]
+          },
           "history_start": { "type": "boolean" }
         }
       }
     }
   },
   "$defs": {
+    "outcome": { "enum": ["no_evidence", "missing", "outdated", "failing", "waived", "met"] },
     "time": { "$ref": "attestation.schema.json#/$defs/summary/properties/received_at" }
   }
 }

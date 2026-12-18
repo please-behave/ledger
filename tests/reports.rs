@@ -617,19 +617,143 @@ async fn the_violation_report_lists_the_failing_intervals_of_the_period() {
             "recorded_since": day(-50),
             "violations": [
                 { "repository": "github.com/acme/a", "set": set("s1"), "start": time(-5),
-                  "end": null, "history_start": false },
+                  "end": null, "outcome": "failing", "next_outcome": null,
+                  "history_start": false },
                 { "repository": "github.com/acme/b", "set": set("s2"),
                   "start": at(-6, 0).format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string(),
-                  "end": null, "history_start": false },
+                  "end": null, "outcome": "failing", "next_outcome": null,
+                  "history_start": false },
                 { "repository": "github.com/acme/a", "set": set("s1"), "start": time(-7),
-                  "end": time(-6), "history_start": false },
+                  "end": time(-6), "outcome": "failing", "next_outcome": "met",
+                  "history_start": false },
                 { "repository": "github.com/acme/b", "set": set("s1"), "start": time(-9),
-                  "end": null, "history_start": true },
+                  "end": null, "outcome": "failing", "next_outcome": null,
+                  "history_start": true },
                 { "repository": "github.com/acme/a", "set": set("s1"), "start": time(-12),
-                  "end": time(-8), "history_start": false }
+                  "end": time(-8), "outcome": "failing", "next_outcome": "met",
+                  "history_start": false }
             ]
         })
     );
+}
+
+// @verifies REQ-0130, REQ-0132: the violation report states the outcome that followed each interval, and for one repository on request lists the intervals of every outcome but `not_required`, a forecast that has not begun ending nothing.
+#[tokio::test]
+async fn the_violation_report_states_the_following_outcome_and_lists_every_outcome() {
+    let mut world = World::start().await;
+    world
+        .sync(
+            "acme",
+            &[("a", &[VIEWER], json!({})), ("b", &[VIEWER], json!({}))],
+        )
+        .await;
+    world.status("acme/a", "current:PASS", at(-50, 10)).await;
+    world.outcome("acme/a", "s1", "outdated", at(-40, 10)).await;
+    world.outcome("acme/a", "s1", "failing", at(-30, 10)).await;
+    world.outcome("acme/a", "s1", "met", at(-20, 10)).await;
+    world.outcome("acme/a", "s1", "failing", at(-10, 10)).await;
+    world.outcome("acme/a", "s1", "waived", at(-8, 10)).await;
+    world.outcome("acme/a", "s1", "failing", at(-6, 10)).await;
+    world
+        .outcome("acme/a", "s1", "not_required", at(-4, 10))
+        .await;
+    world
+        .interval("acme/a", Some("s1"), "met", at(5, 10), true)
+        .await;
+    world.outcome("acme/a", "s2", "missing", at(-9, 10)).await;
+    world
+        .outcome("acme/a", "s2", "no_evidence", at(-3, 10))
+        .await;
+    world.outcome("acme/b", "s1", "failing", at(-9, 10)).await;
+    let time = |offset: i64| at(offset, 10).format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string();
+    let query = |extra: &str| format!("repository=github.com/acme/a&{}{extra}", period(-35, 0));
+
+    let failing = world.report("violations", &query("")).await;
+    let ends: Vec<(&Value, &Value)> = failing["violations"]
+        .as_array()
+        .expect("violations")
+        .iter()
+        .map(|entry| (&entry["outcome"], &entry["next_outcome"]))
+        .collect();
+    assert_eq!(
+        ends,
+        [
+            (&json!("failing"), &json!("not_required")),
+            (&json!("failing"), &json!("waived")),
+            (&json!("failing"), &json!("met")),
+        ]
+    );
+    assert_eq!(
+        failing,
+        world
+            .report("violations", &query("&outcomes=failing"))
+            .await
+    );
+
+    let all = world.report("violations", &query("&outcomes=all")).await;
+    let listed: Vec<(&Value, &Value, &Value, &Value)> = all["violations"]
+        .as_array()
+        .expect("violations")
+        .iter()
+        .map(|entry| {
+            (
+                &entry["set"]["id"],
+                &entry["outcome"],
+                &entry["start"],
+                &entry["end"],
+            )
+        })
+        .collect();
+    let (s1, s2) = (json!("s1"), json!("s2"));
+    let times: Vec<Value> = [-3, -9, -6, -8, -10, -20, -30, -40]
+        .iter()
+        .map(|offset| json!(time(*offset)))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            (&s2, &json!("no_evidence"), &times[0], &Value::Null),
+            (&s1, &json!("failing"), &times[2], &json!(time(-4))),
+            (&s1, &json!("waived"), &times[3], &json!(time(-6))),
+            (&s2, &json!("missing"), &times[1], &json!(time(-3))),
+            (&s1, &json!("failing"), &times[4], &json!(time(-8))),
+            (&s1, &json!("met"), &times[5], &json!(time(-10))),
+            (&s1, &json!("failing"), &times[6], &json!(time(-20))),
+            (&s1, &json!("outdated"), &times[7], &json!(time(-30))),
+        ]
+    );
+    let after: Vec<&Value> = all["violations"]
+        .as_array()
+        .expect("violations")
+        .iter()
+        .map(|entry| &entry["next_outcome"])
+        .collect();
+    assert_eq!(after[0], &Value::Null);
+    assert_eq!(after[1], &json!("not_required"));
+    assert_eq!(
+        all["violations"][5]["next_outcome"], "failing",
+        "a forecast that has not begun ends nothing: the open met interval is not listed"
+    );
+
+    for query in [
+        format!("{ACME}&{}&outcomes=all", period(-35, 0)),
+        format!(
+            "rule_set_source={SETS}&rule_set_path=sets&rule_set_id=s1&{}&outcomes=all",
+            period(-35, 0)
+        ),
+        query("&outcomes=every"),
+        query("&outcomes="),
+        query("&outcomes=all&outcomes=all"),
+    ] {
+        assert_eq!(world.status_of("violations", &query).await, 400, "{query}");
+    }
+    for report in ["compliance", "exemptions", "rule-effectiveness"] {
+        assert_eq!(
+            world.status_of(report, &query("&outcomes=failing")).await,
+            400,
+            "{report}"
+        );
+    }
 }
 
 fn policy(base_minimum: &str, waivers: &Value) -> Value {

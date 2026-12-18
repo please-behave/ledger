@@ -1193,14 +1193,12 @@ struct ReportQuery {
     rule_version: Option<String>,
     execution_point: Option<String>,
     rank: Option<String>,
+    outcomes: Option<String>,
 }
 
 impl ReportQuery {
     /// The scope and period of a report that selects no rule.
     fn parse(mut self) -> Result<(Scope, Period), StatusCode> {
-        if self.rank.is_some() {
-            return Err(StatusCode::BAD_REQUEST);
-        }
         match self.take_rule()? {
             Some(_) => Err(StatusCode::BAD_REQUEST),
             None => self.parse_scope(),
@@ -1240,8 +1238,12 @@ impl ReportQuery {
     }
 
     /// The scope that exactly one group of parameters names, and a period of at most 400 days
-    /// that ends no later than today in UTC.
+    /// that ends no later than today in UTC. A handler takes the parameters `rank` and `outcomes`
+    /// that it supports first; any left is not valid for the report.
     fn parse_scope(self) -> Result<(Scope, Period), StatusCode> {
+        if self.rank.is_some() || self.outcomes.is_some() {
+            return Err(StatusCode::BAD_REQUEST);
+        }
         let first = report_date(&self.from)?;
         let last = report_date(&self.to)?;
         let days = (last - first).num_days();
@@ -1344,10 +1346,18 @@ async fn compliance_report(
 async fn violations_report(
     State(pool): State<PgPool>,
     visible: Visible,
-    Query(query): Query<ReportQuery>,
+    Query(mut query): Query<ReportQuery>,
 ) -> Result<Json<Value>, StatusCode> {
+    let every_outcome = match query.outcomes.take().as_deref() {
+        None | Some("failing") => false,
+        Some("all") => true,
+        Some(_) => return Err(StatusCode::BAD_REQUEST),
+    };
     let (scope, period) = query.parse()?;
-    reports::violations(&pool, &scope, &period, visible.0)
+    if every_outcome && !matches!(scope, reports::Scope::Repository(_)) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    reports::violations(&pool, &scope, &period, every_outcome, visible.0)
         .await
         .map(Json)
         .map_err(|error| read_failure(&error))
