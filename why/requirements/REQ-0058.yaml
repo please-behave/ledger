@@ -2,9 +2,11 @@ id: REQ-0058
 name: Append Distinct Repository Head Observations
 area: platform
 description: >-
-  The ledger must append a reported default-branch head if no strictly earlier
-  observation is stored for the same qualified repository and branch, or if its
-  commit differs from the stored head immediately preceding it in observation
+  A reported head must name a repository in the inventory of the same sync and
+  match that entry's default branch; otherwise the ledger must reject the
+  whole sync. The ledger must append a reported default-branch head if no
+  strictly earlier observation is stored for the same qualified repository and
+  branch, or if its commit differs from the stored head immediately preceding it in observation
   time. Store the qualified repository, branch, full commit ID, commit time,
   observation time, ledger receipt time and sender. Exact retries must preserve
   the original observation and receipt time. Late reports must use the same

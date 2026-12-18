@@ -320,6 +320,8 @@ async fn reconciles_overlapping_scopes_by_completion_time() {
 }
 
 // @verifies REQ-0056: invalid payloads leave every fact untouched.
+// @verifies REQ-0058: a head of a repository missing from the inventory or on another branch than
+// its entry's default branch rejects the sync.
 #[tokio::test]
 async fn rejects_invalid_platform_syncs() {
     let database = postgres().await;
@@ -777,4 +779,50 @@ async fn rejects_invalid_ownership_files() {
         stored_ownership_file(&pool, "name").await.as_deref(),
         Some("CODEOWNERS")
     );
+}
+
+// @verifies REQ-0057, REQ-0058: a newer sighting replaces the stored default branch, an older one
+// leaves it, and heads are accepted on the default branch the same sync reports.
+#[tokio::test]
+async fn a_newer_sighting_replaces_the_default_branch() {
+    let database = postgres().await;
+    let pool = migrated_pool(&database).await;
+    let address = start_service(pool.clone()).await;
+    let default_branch = || async {
+        sqlx::query_scalar::<_, String>("select default_branch from repository_inventory")
+            .fetch_one(&pool)
+            .await
+            .expect("read the default branch")
+    };
+    report(
+        address,
+        &sync(
+            "owner/*",
+            FIRST,
+            &[repository("name")],
+            &[head("name", COMMIT, FIRST)],
+        ),
+    )
+    .await;
+    assert_eq!(default_branch().await, "main");
+
+    let mut renamed = repository("name");
+    renamed["default_branch"] = json!("trunk");
+    let mut trunk_head = head("name", OTHER_COMMIT, THIRD);
+    trunk_head["branch"] = json!("trunk");
+    report(address, &sync("owner/*", THIRD, &[renamed], &[trunk_head])).await;
+    assert_eq!(default_branch().await, "trunk");
+
+    report(
+        address,
+        &sync("owner/*", SECOND, &[repository("name")], &[]),
+    )
+    .await;
+    assert_eq!(default_branch().await, "trunk");
+    let branches: Vec<String> =
+        sqlx::query_scalar("select branch from repository_head_observations order by observed_at")
+            .fetch_all(&pool)
+            .await
+            .expect("read the head branches");
+    assert_eq!(branches, ["main", "trunk"]);
 }
