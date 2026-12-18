@@ -544,6 +544,7 @@ struct EffectivenessRow {
     key: RuleRow,
     runs: i64,
     failures: i64,
+    errors: i64,
     last_failure: Option<NaiveDate>,
     failed: bool,
     total: i64,
@@ -577,14 +578,16 @@ fn period_dates(period: &Period) -> impl Iterator<Item = NaiveDate> + '_ {
         .take_while(|day| *day <= period.last)
 }
 
-/// The runs and failures of each rule version and execution point in the visible repositories of
-/// the scope within the period, those that failed apart from those that never failed, and the runs
-/// and failures per day of a selected one.
+/// The runs, failures and errors of each rule version and execution point in the visible
+/// repositories of the scope within the period, those that failed apart from those that never
+/// failed (ranked by errors and listing only those with an error when `by_errors`), and the runs,
+/// failures and errors per day of a selected one.
 pub(crate) async fn rule_effectiveness(
     pool: &PgPool,
     scope: &Scope,
     period: &Period,
     rule: Option<&RuleKey>,
+    by_errors: bool,
     visible: Visibility,
 ) -> Result<Value, sqlx::Error> {
     let rows = bind_report(
@@ -594,6 +597,7 @@ pub(crate) async fn rule_effectiveness(
         period,
     )
     .bind(MAX_RANKED)
+    .bind(by_errors)
     .fetch_all(pool)
     .await?;
     let (mut failed, mut never_failed) = ((0, Vec::new()), (0, Vec::new()));
@@ -604,7 +608,7 @@ pub(crate) async fn rule_effectiveness(
             failed.0 = row.total;
             failed.1.push(json!({
                 "rule": rule, "execution_point": row.key.execution_point, "runs": row.runs,
-                "failures": row.failures, "failure_rate": share(row.failures, row.runs),
+                "failures": row.failures, "errors": row.errors, "failure_rate": share(row.failures, row.runs),
                 "last_failure": row.last_failure
             }));
         } else {
@@ -649,13 +653,17 @@ async fn rule_series(
     let mut counted = BTreeMap::new();
     for row in &rows {
         let day: NaiveDate = row.try_get("day")?;
-        let counts: (i64, i64) = (row.try_get("runs")?, row.try_get("failures")?);
+        let counts: (i64, i64, i64) = (
+            row.try_get("runs")?,
+            row.try_get("failures")?,
+            row.try_get("errors")?,
+        );
         counted.insert(day, counts);
     }
     let days: Vec<Value> = period_dates(period)
         .map(|date| {
-            let (runs, failures) = counted.get(&date).copied().unwrap_or_default();
-            json!({ "date": date, "runs": runs, "failures": failures })
+            let (runs, failures, errors) = counted.get(&date).copied().unwrap_or_default();
+            json!({ "date": date, "runs": runs, "failures": failures, "errors": errors })
         })
         .collect();
     Ok(json!({

@@ -953,7 +953,7 @@ async fn the_rule_effectiveness_report_ranks_failing_rules() {
     assert_eq!(
         report["failed"],
         json!({ "total": 1, "entries": [{
-            "rule": rule("lint"), "execution_point": "pre-commit", "runs": 3, "failures": 1,
+            "rule": rule("lint"), "execution_point": "pre-commit", "runs": 3, "failures": 1, "errors": 0,
             "failure_rate": 1.0 / 3.0, "last_failure": day(0)
         }] })
     );
@@ -978,13 +978,13 @@ async fn the_rule_effectiveness_report_ranks_failing_rules() {
     assert_eq!(
         (days[0].clone(), days[40].clone()),
         (
-            json!({ "date": day(-40), "runs": 1, "failures": 1 }),
-            json!({ "date": day(0), "runs": 3, "failures": 1 })
+            json!({ "date": day(-40), "runs": 1, "failures": 1, "errors": 0 }),
+            json!({ "date": day(0), "runs": 3, "failures": 1, "errors": 0 })
         )
     );
     assert_eq!(
         days[1],
-        json!({ "date": day(-39), "runs": 0, "failures": 0 })
+        json!({ "date": day(-39), "runs": 0, "failures": 0, "errors": 0 })
     );
     assert_eq!(series["failed"]["entries"][0]["runs"], 4);
 
@@ -1048,6 +1048,102 @@ async fn the_rule_effectiveness_report_ranks_failing_rules() {
 
 fn series_of(days: &Value, count: &str) -> Vec<i64> {
     series(days, "", count)
+}
+
+// @verifies REQ-0135: the errors among the failures are counted in the lists and the series, and `rank=errors` lists only the rules with an error, ranked by errors.
+#[tokio::test]
+async fn the_rule_effectiveness_report_counts_errors_and_ranks_by_them() {
+    let world = hook_world().await;
+    sqlx::query(
+        "insert into rule_result_days
+             (repository, day, rule_source, rule_path, rule_local_id, rule_version,
+              execution_point, runs, pass_count, fail_count, error_count)
+         values ('github.com/acme/b', $1, $2, 'checks', 'erroring', '1.0', 'pre-commit', 6, 2, 1, 3),
+                ('github.com/acme/b', $1, $2, 'checks', 'failing', '1.0', 'pre-commit', 9, 0, 9, 0),
+                ('github.com/acme/b', $1, $2, 'checks', 'broken', '1.0', 'pre-commit', 2, 0, 0, 2)",
+    )
+    .bind(day(-1))
+    .bind(RULES)
+    .execute(&world.pool)
+    .await
+    .expect("insert the aggregates");
+    let query = format!("{ACME}&{}", period(-7, 0));
+
+    let by_failures = world.report("rule-effectiveness", &query).await;
+    let entries = by_failures["failed"]["entries"]
+        .as_array()
+        .expect("entries");
+    let failures: Vec<(&Value, &Value, &Value)> = entries
+        .iter()
+        .map(|entry| (&entry["rule"]["id"], &entry["failures"], &entry["errors"]))
+        .collect();
+    assert_eq!(
+        failures,
+        [
+            (&json!("failing"), &json!(9), &json!(0)),
+            (&json!("erroring"), &json!(4), &json!(3)),
+            (&json!("broken"), &json!(2), &json!(2)),
+            (&json!("lint"), &json!(1), &json!(0)),
+        ]
+    );
+    assert_eq!(
+        by_failures,
+        world
+            .report("rule-effectiveness", &format!("{query}&rank=failures"))
+            .await
+    );
+
+    let by_errors = world
+        .report("rule-effectiveness", &format!("{query}&rank=errors"))
+        .await;
+    let ranked: Vec<(&Value, &Value, &Value)> = by_errors["failed"]["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .map(|entry| (&entry["rule"]["id"], &entry["failures"], &entry["errors"]))
+        .collect();
+    assert_eq!(
+        ranked,
+        [
+            (&json!("erroring"), &json!(4), &json!(3)),
+            (&json!("broken"), &json!(2), &json!(2)),
+        ]
+    );
+    assert_eq!(by_errors["failed"]["total"], 2);
+    assert_eq!(by_errors["never_failed"], by_failures["never_failed"]);
+
+    let selected = format!(
+        "{query}&rule_source={RULES}&rule_path=checks&rule_id=erroring&rule_version=1.0\
+         &execution_point=pre-commit"
+    );
+    let series = world.report("rule-effectiveness", &selected).await;
+    let days = series["series"]["days"].as_array().expect("days");
+    assert_eq!(
+        days[6],
+        json!({ "date": day(-1), "runs": 6, "failures": 4, "errors": 3 })
+    );
+    assert_eq!(days[0]["errors"], 0);
+
+    for rank in [
+        "rank=speed",
+        "rank=",
+        "rank=errors&rank=errors",
+        "rank=Errors",
+    ] {
+        assert_eq!(
+            world
+                .status_of("rule-effectiveness", &format!("{query}&{rank}"))
+                .await,
+            400,
+            "{rank}"
+        );
+    }
+    assert_eq!(
+        world
+            .status_of("compliance", &format!("{query}&rank=errors"))
+            .await,
+        400
+    );
 }
 
 // @verifies REQ-0135: the ranked lists hold at most 100 entries and state how many there are.

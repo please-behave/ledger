@@ -24,6 +24,7 @@
               "execution_point": { "$ref": "#/$defs/executionPoint" },
               "runs": { "type": "integer", "minimum": 1 },
               "failures": { "type": "integer", "minimum": 1 },
+              "errors": { "type": "integer", "minimum": 0 },
               "failure_rate": { "$ref": "#/$defs/share" },
               "last_failure": { "$ref": "compliance-report.schema.json#/$defs/date" }
             }
@@ -74,7 +75,8 @@
                 "properties": {
                   "date": { "$ref": "compliance-report.schema.json#/$defs/date" },
                   "runs": { "$ref": "compliance-report.schema.json#/$defs/count" },
-                  "failures": { "$ref": "compliance-report.schema.json#/$defs/count" }
+                  "failures": { "$ref": "compliance-report.schema.json#/$defs/count" },
+                  "errors": { "$ref": "compliance-report.schema.json#/$defs/count" }
                 }
               }
             }

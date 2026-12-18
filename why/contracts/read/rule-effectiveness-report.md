@@ -22,9 +22,22 @@ attestation; a failure is a `FAIL` or `ERROR` result.
 within the period, with its `runs`, `failures`, `failure_rate` (failures per
 run) and `last_failure`, the last day of the period with a failure. They are
 ranked by failures, then by runs, then by rule and execution point in code
-point order. `never_failed` lists those that ran within the period without a
+point order. `errors` is the number of those failures that are `ERROR`
+results, from `0` to `failures`. `never_failed` lists those that ran within the period without a
 failure, with their `runs`, ranked by runs and then the same way. Each holds at
 most the first 100 `entries` and states in `total` how many there are.
+
+## Ranking by errors
+
+The optional parameter `rank` is `failures`, the default, or `errors`. With
+`errors`, `failed` lists only the rule versions and execution points with at
+least one error within the period, ranked by errors, then failures, then runs,
+then by rule and execution point in code point order, and `total` counts those
+entries. `never_failed` and `series` do not change. Any other value or a
+repeated parameter returns `400`, as the shared rules of
+[scope and period](compliance-report.md#scope-and-period) require. The fields
+`errors` and `rank` are optional, so adding them keeps the compatibility
+version.
 
 ## Series of one rule
 
@@ -38,7 +51,7 @@ version of the [attestation envelope](../ingest/attestation.md). `rule_id` and
 return `400`.
 
 `series` then holds the selected rule and, in `days`, one entry per day of the
-period in order with its `runs` and `failures`, `0` on a day without runs. It
+period in order with its `runs`, `failures` and `errors`, `0` on a day without runs. It
 is `null` without a selection.
 
 The read changes no stored data.

@@ -1192,11 +1192,15 @@ struct ReportQuery {
     rule_id: Option<String>,
     rule_version: Option<String>,
     execution_point: Option<String>,
+    rank: Option<String>,
 }
 
 impl ReportQuery {
     /// The scope and period of a report that selects no rule.
     fn parse(mut self) -> Result<(Scope, Period), StatusCode> {
+        if self.rank.is_some() {
+            return Err(StatusCode::BAD_REQUEST);
+        }
         match self.take_rule()? {
             Some(_) => Err(StatusCode::BAD_REQUEST),
             None => self.parse_scope(),
@@ -1367,8 +1371,13 @@ async fn rule_effectiveness_report(
     Query(mut query): Query<ReportQuery>,
 ) -> Result<Json<Value>, StatusCode> {
     let rule = query.take_rule()?;
+    let by_errors = match query.rank.take().as_deref() {
+        None | Some("failures") => false,
+        Some("errors") => true,
+        Some(_) => return Err(StatusCode::BAD_REQUEST),
+    };
     let (scope, period) = query.parse_scope()?;
-    reports::rule_effectiveness(&pool, &scope, &period, rule.as_ref(), visible.0)
+    reports::rule_effectiveness(&pool, &scope, &period, rule.as_ref(), by_errors, visible.0)
         .await
         .map(Json)
         .map_err(|error| read_failure(&error))

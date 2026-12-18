@@ -1,8 +1,10 @@
 -- Requires the CTEs of `report_scope.sql`. The runs and failures per day of the period of one rule
--- version ($9 to $12) at one execution point ($13) over the repositories in scope.
+-- version ($9 to $12) at one execution point ($13) over the repositories in scope, with the errors
+-- among the failures.
 selected as (
     select d.day, sum(d.runs)::bigint as runs,
-           sum(d.fail_count + d.error_count)::bigint as failures
+           sum(d.fail_count + d.error_count)::bigint as failures,
+           sum(d.error_count)::bigint as errors
     from rule_result_days as d
     where d.repository in (select repository from scoped)
       and d.day between $7 and $8
@@ -10,4 +12,4 @@ selected as (
           = ($9, $10, $11, $12, $13)
     group by d.day
 )
-select day, runs, failures from selected order by day
+select day, runs, failures, errors from selected order by day

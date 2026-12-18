@@ -157,6 +157,14 @@ fn report_reads<'a>(
             ));
         }
     }
+    reads.push(uri(
+        "/v1/reports/rule-effectiveness",
+        owner.iter().copied().chain([
+            ("from", first.as_str()),
+            ("to", last.as_str()),
+            ("rank", "errors"),
+        ]),
+    ));
     let today = chrono::Utc::now().date_naive().to_string();
     reads.push(uri(
         "/v1/reports/point-in-time",
