@@ -11,6 +11,7 @@ const MAX_RULE_PATH_CHARS: usize = 256;
 const MAX_RULE_ID_CHARS: usize = 128;
 const MAX_RULE_VERSION_CHARS: usize = 64;
 const MAX_RULE_DIGEST_CHARS: usize = 128;
+const MAX_RESULT_ID_CHARS: usize = 512;
 const MAX_DURATION_MS: i32 = 86_400_000;
 const MAX_AGENT_CHARS: usize = 256;
 const MAX_CONTEXT_CHARS: usize = 128;
@@ -55,6 +56,7 @@ pub(crate) fn valid_commit(commit: &str) -> bool {
 #[serde(deny_unknown_fields)]
 pub struct Attestation {
     pub schema_version: i32,
+    #[serde(deserialize_with = "RepositoryIdentity::deserialize_ingest")]
     pub repository: RepositoryIdentity,
     #[serde(default, deserialize_with = "deserialize_present")]
     pub commit: Option<String>,
@@ -103,6 +105,7 @@ fn deserialize_rule_sets<'de, D: Deserializer<'de>>(deserializer: D) -> Result<V
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RuleResult {
+    #[serde(deserialize_with = "deserialize_result_id")]
     pub id: String,
     pub kind: Kind,
     pub status: Status,
@@ -128,6 +131,14 @@ fn deserialize_present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
 ) -> Result<Option<T>, D::Error> {
     T::deserialize(deserializer).map(Some)
+}
+
+fn deserialize_result_id<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let id = String::deserialize(deserializer)?;
+    if !bounded_text(&id, MAX_RESULT_ID_CHARS) {
+        return Err(D::Error::custom("invalid result ID"));
+    }
+    Ok(id)
 }
 
 fn deserialize_duration_ms<'de, D: Deserializer<'de>>(

@@ -259,6 +259,23 @@ async fn rejects_invalid_policy_batches_before_storage() {
     );
 }
 
+// @verifies REQ-0090: registration validates attribute names against the storage bounds.
+#[tokio::test]
+async fn validates_policy_attribute_name_length() {
+    let postgres = postgres().await;
+    let address = start(migrated_pool(&postgres).await).await;
+    for (length, status) in [(0, 400), (1, 200), (256, 200), (257, 400)] {
+        let mut document = empty_document(&format!("1.{length}"));
+        document["classes"]["selected"] = json!({
+            "type": "attribute", "name": "é".repeat(length), "values": ["production"]
+        });
+        assert_eq!(
+            submit(address, batch(vec![entry(document)])).await.0,
+            status
+        );
+    }
+}
+
 // @verifies REQ-0090, REQ-0117: invalid, duplicate, also only in case, and unbounded waivers leave no partial writes.
 #[tokio::test]
 async fn rejects_invalid_waivers_before_storage() {

@@ -5,7 +5,7 @@
   "additionalProperties": false,
   "required": ["repository", "sender", "ref_updates", "commits", "truncated"],
   "properties": {
-    "repository": { "type": "string", "minLength": 1, "not": { "pattern": "\\u0000" } },
+    "repository": { "type": "string", "minLength": 1, "maxLength": 2048, "not": { "pattern": "\\u0000" } },
     "sender": { "type": "string", "minLength": 1, "not": { "pattern": "\\u0000" } },
     "run_id": { "$ref": "#/$defs/runId" },
     "ref_updates": {

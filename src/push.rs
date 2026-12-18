@@ -12,6 +12,7 @@ const MAX_RUNS: usize = 1_000;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Push {
+    #[serde(deserialize_with = "RepositoryIdentity::deserialize_ingest")]
     pub repository: RepositoryIdentity,
     pub sender: String,
     #[serde(default, deserialize_with = "present")]
@@ -55,10 +56,7 @@ impl Push {
             "expected a JSON object"
         );
         let push: Self = serde_json::from_slice(body)?;
-        ensure!(
-            valid_text(&push.repository) && valid_text(&push.sender),
-            "invalid repository or sender"
-        );
+        ensure!(valid_text(&push.sender), "invalid sender");
         ensure!(
             (1..=MAX_REF_UPDATES).contains(&push.ref_updates.len()),
             "invalid ref update count"

@@ -1597,11 +1597,15 @@ fn version_history<T>(versions: Result<Vec<T>, sqlx::Error>) -> Result<Json<Vec<
 }
 
 fn storage_failure(error: &sqlx::Error) -> StatusCode {
-    let violates_constraint = error
-        .as_database_error()
-        .and_then(sqlx::error::DatabaseError::code)
-        .is_some_and(|code| code.starts_with("23"));
-    if violates_constraint {
+    if let Some(database_error) = error.as_database_error()
+        && database_error
+            .code()
+            .is_some_and(|code| code.starts_with("23"))
+    {
+        tracing::debug!(
+            constraint = database_error.constraint(),
+            "attestation violates a storage constraint"
+        );
         StatusCode::BAD_REQUEST
     } else {
         tracing::error!(%error, "cannot store the attestation");

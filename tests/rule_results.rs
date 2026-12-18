@@ -163,8 +163,7 @@ async fn utc_today(pool: &PgPool) -> String {
 }
 
 // @verifies REQ-0125: ingest counts each result per UTC day, repository, rule identity and version
-// and distinct execution point, per status, with the durations that are present, and leaves out
-// a result without rule metadata whose ID is empty.
+// and distinct execution point, per status, with the durations that are present.
 #[tokio::test]
 async fn ingest_counts_results_per_status_execution_point_and_duration() {
     let postgres = postgres().await;
@@ -182,7 +181,6 @@ async fn ingest_counts_results_per_status_execution_point_and_duration() {
                 result("ERROR", "1.0", None),
                 bare_result("NOT_RUN"),
                 bare_result("WARN"),
-                json!({"id": "", "kind": "check", "status": "FAIL"}),
             ],
         ),
     )
@@ -310,7 +308,7 @@ async fn the_day_boundary_is_utc() {
     );
 }
 
-// @verifies REQ-0126: the backfill adds only what ingest did not count, and a rerun adds nothing.
+// @verifies REQ-0125, REQ-0126: the backfill skips legacy empty IDs, adds only missing results, and a rerun adds nothing.
 #[tokio::test]
 async fn the_backfill_counts_each_result_once() {
     let postgres = postgres().await;
@@ -322,11 +320,19 @@ async fn the_backfill_counts_each_result_once() {
         envelope(REPOSITORY, &["ci"], &[result("FAIL", "1.0", Some(40))]),
     )
     .await;
-    ingest(
+    let legacy = ingest(
         address,
         envelope(other, &["pre-push"], &[bare_result("PASS")]),
     )
     .await;
+    sqlx::query(
+        "insert into attestation_results (attestation_id, position, rule_id, kind, status)
+         values ($1::text::uuid, 1, '', 'check', 'FAIL')",
+    )
+    .bind(legacy)
+    .execute(&pool)
+    .await
+    .expect("seed a result stored before ingest required a non-empty ID");
     // The attestations above stand for those stored before ingest maintained the aggregates.
     sqlx::raw_sql("truncate rule_result_days, rule_result_totals")
         .execute(&pool)

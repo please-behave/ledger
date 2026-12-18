@@ -12,8 +12,8 @@ as Rule Set registrations, including a Git host without a port.
 | `type` | Selector fields |
 |---|---|
 | `all` | Selects all repositories in the owner. |
-| `attribute` | `name` names a repository attribute and `values` lists the strings that match it. |
-| `repositories` | `repositories` lists normalized repository identities. Entries that differ only in case name the same repository. |
+| `attribute` | `name` names a repository attribute in 1 to 256 Unicode characters without NUL. `values` lists the non-empty strings that match it. |
+| `repositories` | `repositories` lists normalized repository identities of at most 256 Unicode characters. Entries that differ only in case name the same repository. |
 
 Each entry in `assignments` carries a `rule_set` table with `source`, `path`
 and `id`, a nonempty list of distinct declared class IDs in `classes`, and
@@ -25,7 +25,8 @@ Empty `assignments` declares a policy without assignments. A document with
 no assignments may have empty `classes`.
 
 The optional `waivers` list declares exceptions (why:DEC-0046). A waiver names
-one `repository` by its normalized identity and one `rule_set` with `source`,
+one `repository` by its normalized identity of at most 256 Unicode characters
+and one `rule_set` with `source`,
 `path` and `id`, and carries a `reason` of 1 to 1,024 characters and an
 `expires` date in the form of a stage date. A document waives a repository and
 Rule Set at most once; repository identities that differ only in case name

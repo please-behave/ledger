@@ -6,11 +6,13 @@ monitoring. These endpoints are private to the ledger. The gateway does
 not forward them. The ledger trusts the cockpit's sender label on the
 internal network (why:DEC-0007).
 
-Both endpoints take the repository key, compared ignoring case, and the viewer's immutable
+Both endpoints take the repository key in `host/owner/name` form, with at
+most 2,048 Unicode characters before and after lowercasing, and the viewer's immutable
 platform user ID (`actor`, a decimal integer without sign, spaces or leading
 zeros, from 1 up to 9223372036854775807) and display name (`actor_name`). See the
 [request schema](repository-monitoring.schema.json). A set request requires
-both `mode` and `note`. A clear request omits both.
+both `mode` and `note`. The note has at most 1,000 Unicode characters and
+contains a non-whitespace character. A clear request omits both.
 
 Setting stores the supplied values and the ledger's time of the change
 as current state (why:DEC-0032). An identical setting, including the actor

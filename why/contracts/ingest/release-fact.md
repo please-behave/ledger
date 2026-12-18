@@ -5,6 +5,8 @@ The [request schema](release-fact.schema.json) defines the body. The body limit
 is 2 MiB (2,097,152 bytes). The ledger rejects duplicate keys.
 
 The repository uses the same platform-neutral Git identity as attestations.
+Release facts use 1 to 256 Unicode characters without NUL for the repository
+and version.
 The version is an opaque string and is compared exactly, including whitespace
 and case. A release may have any version label, with or without a Git tag.
 The commit is the full Git object ID supplied in the request. The ledger

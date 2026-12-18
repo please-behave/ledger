@@ -4,7 +4,9 @@ area: attestations
 description: >-
   `POST /v1/attestations` must answer with `400` and store nothing when the
   body is not a valid envelope, contains an unknown field or violates a
-  database constraint.
+  database constraint. The ledger must enforce the envelope's repository and
+  result ID bounds before storing it. For a database constraint violation, it
+  must log the constraint name at debug level when the database supplies it.
 rationale: >-
   A malformed report must never become evidence that readers later have to
   interpret.

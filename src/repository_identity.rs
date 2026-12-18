@@ -1,4 +1,4 @@
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use sqlx::encode::IsNull;
 use sqlx::error::BoxDynError;
 use sqlx::postgres::{PgArgumentBuffer, PgHasArrayType, PgTypeInfo, Postgres};
@@ -14,6 +14,24 @@ use std::ops::Deref;
 pub struct RepositoryIdentity(String);
 
 impl RepositoryIdentity {
+    pub(crate) fn deserialize_ingest<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Self, D::Error> {
+        const MAX_REPOSITORY_CHARS: usize = 2_048;
+        let value = String::deserialize(deserializer)?;
+        if value.is_empty()
+            || value.contains('\0')
+            || value.chars().nth(MAX_REPOSITORY_CHARS).is_some()
+        {
+            return Err(D::Error::custom("invalid repository"));
+        }
+        let identity = Self::new(&value);
+        if identity.chars().nth(MAX_REPOSITORY_CHARS).is_some() {
+            return Err(D::Error::custom("normalized repository is too long"));
+        }
+        Ok(identity)
+    }
+
     #[must_use]
     pub fn new(identity: &str) -> Self {
         Self(identity.to_lowercase())

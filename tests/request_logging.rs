@@ -41,6 +41,7 @@ impl LogBuffer {
     fn capture() -> (Self, DefaultGuard) {
         let logs = Self::default();
         let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::DEBUG)
             .json()
             .flatten_event(true)
             .with_current_span(true)
@@ -142,6 +143,34 @@ async fn a_supplied_request_id_covers_reads_writes_and_failures() {
     assert_eq!(write["level"], "ERROR");
     assert_eq!(write["status"], 500);
     assert_eq!(write["span"]["request_id"], REQUEST_ID);
+}
+
+// @verifies REQ-0011: a storage constraint that rejects an attestation is logged by name at debug level.
+#[tokio::test]
+async fn an_ingest_constraint_failure_logs_the_constraint_name() {
+    let postgres = postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    sqlx::query("alter table attestations add constraint reject_test_ingest check (false)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (logs, _guard) = LogBuffer::capture();
+    let app = http::router(pool);
+
+    let (status, body) = send(&app, ingest_request(REQUEST_ID)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body, Vec::<u8>::new());
+
+    let lines = logs.take();
+    let failure = request_line(&lines, "attestation violates a storage constraint");
+    assert_eq!(failure["level"], "DEBUG");
+    assert_eq!(failure["constraint"], "reject_test_ingest");
+    assert_eq!(failure["span"]["request_id"], REQUEST_ID);
+    assert!(
+        !lines
+            .iter()
+            .any(|(line, _)| line.contains("github.com/example/logged"))
+    );
 }
 
 // @verifies REQ-0082: an absent, repeated or malformed request ID is replaced and changes no answer.

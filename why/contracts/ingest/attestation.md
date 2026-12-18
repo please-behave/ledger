@@ -12,6 +12,11 @@ Producer: the gateway. Consumer: the ledger. All paths of this API start with `/
 | `400` | The body is not a valid envelope, contains an unknown field or violates a database constraint. Nothing is stored. |
 
 Any other failure to store is answered with `500` and stores nothing.
+When a database constraint causes a `400`, the ledger logs the constraint
+name at debug level when PostgreSQL supplies it.
+
+The `repository` identity has 1 to 2,048 Unicode characters without NUL and
+must fit the same limit after lowercasing.
 
 The gateway may include `auth_method` alongside `sender`, with the value
 `api_key` or `github_oidc` from its authentication of the sender. The stored
@@ -39,7 +44,8 @@ run with a commit (why:DEC-0047).
 
 ## Rule metadata
 
-A result still identifies the rule within the run by its top-level `id`.
+A result identifies the rule within the run by its top-level `id`, a string
+of 1 to 512 Unicode characters without NUL.
 It may also include a `rule` object carrying the stable identity defined in
 why:DEC-0010. The object requires `source` (normalized Git repository
 identity), `path` (repository-relative rule directory) and `id` (rule ID

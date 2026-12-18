@@ -5,7 +5,8 @@ mod support {
     pub mod postgres;
 }
 
-use ledger::http;
+use ledger::{attestation::Envelope, http};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::net::SocketAddr;
@@ -143,11 +144,11 @@ async fn stores_run_ids_and_rejects_invalid_link_batches() {
     }
     assert_eq!(count(&pool, "commit_links").await, 0);
 
-    let (status, body) = tokio::task::spawn_blocking(move || {
-        post(address, "/v1/commit-links", &request.to_string())
-    })
-    .await
-    .unwrap();
+    let body = request.to_string();
+    let (status, body) =
+        tokio::task::spawn_blocking(move || post(address, "/v1/commit-links", &body))
+            .await
+            .unwrap();
     assert_eq!(status, 201);
     assert_eq!(body, "");
     let rows: Vec<(Uuid, String, String, String)> = sqlx::query_as(
@@ -165,6 +166,25 @@ async fn stores_run_ids_and_rejects_invalid_link_batches() {
             COMMIT.into()
         ))
     );
+
+    let schema = serde_json::from_str(include_str!(
+        "../why/contracts/ingest/commit-link.schema.json"
+    ))
+    .unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    for (length, status) in [(2048, 201), (2049, 400)] {
+        let mut bounded = request.clone();
+        bounded["repository"] = json!("r".repeat(length));
+        assert_eq!(validator.is_valid(&bounded), status == 201);
+        assert_eq!(
+            tokio::task::spawn_blocking(move || {
+                post(address, "/v1/commit-links", &bounded.to_string())
+            })
+            .await
+            .unwrap(),
+            (status, String::new())
+        );
+    }
 }
 
 fn push_record() -> Value {
@@ -318,6 +338,7 @@ async fn invalid_pushes_are_rejected_without_storing_anything() {
         |runs: usize| json!({"commit": COMMIT, "run_ids": (0..runs).map(run).collect::<Vec<_>>()});
     let invalid: Vec<(&str, Value)> = vec![
         ("repository", json!("")),
+        ("repository", json!("r".repeat(2049))),
         ("repository", json!("github.com/owner/name\0")),
         ("sender", json!("")),
         ("sender", json!("c\0i")),
@@ -397,8 +418,10 @@ async fn invalid_pushes_are_rejected_without_storing_anything() {
     assert_no_push_stored(&pool).await;
 
     let mut largest = push_record();
+    largest["repository"] = json!("r".repeat(2048));
     largest["commits"] = json!(vec![commit_with(100); 10]);
     largest["ref_updates"] = json!(vec![update; 20]);
+    assert!(schema.is_valid(&largest));
     assert_eq!(send_push(address, largest.to_string()).await.0, 201);
 }
 
@@ -533,6 +556,48 @@ fn ingest_schema() -> jsonschema::Validator {
     ))
     .expect("parse the ingest schema");
     jsonschema::validator_for(&schema).expect("compile the ingest schema")
+}
+
+// @verifies REQ-0011: repository and result ID bounds are enforced before storage.
+#[tokio::test]
+async fn validates_attestation_repository_and_result_id_bounds() {
+    let postgres = postgres().await;
+    let address = start_service(migrated_pool(&postgres).await).await;
+    let validator = ingest_schema();
+    for (field, values) in [
+        (
+            "/attestation/repository",
+            ["é".repeat(2048), "r".repeat(2049)],
+        ),
+        (
+            "/attestation/results/0/id",
+            ["é".repeat(512), "i".repeat(513)],
+        ),
+    ] {
+        for (value, valid) in [
+            (values[0].as_str(), true),
+            (values[1].as_str(), false),
+            ("x", true),
+            ("", false),
+            ("x\0", false),
+        ] {
+            let mut document = envelope();
+            *document.pointer_mut(field).unwrap() = json!(value);
+            assert_eq!(validator.is_valid(&document), valid, "{field}");
+            assert_eq!(Envelope::deserialize(&document).is_ok(), valid, "{field}");
+            assert_eq!(
+                ingest(address, document.to_string()).await.0,
+                if valid { 201 } else { 400 },
+                "{field}"
+            );
+        }
+    }
+
+    let mut document = envelope();
+    document["attestation"]["repository"] = json!("İ".repeat(1025));
+    assert!(validator.is_valid(&document));
+    assert!(Envelope::deserialize(&document).is_err());
+    assert_eq!(ingest(address, document.to_string()).await.0, 400);
 }
 
 // @verifies REQ-0005, REQ-0011: invalid report fields are rejected without storage.

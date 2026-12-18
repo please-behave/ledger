@@ -3336,6 +3336,13 @@ async fn repository_monitoring_validates_the_request_and_the_repository_key() {
         write_monitoring(address, CLEAR_MONITORING, actor.clone()).await,
         404
     );
+    for (length, status) in [(2048, 404), (2049, 400)] {
+        let key = format!("host/owner/{}", "r".repeat(length - "host/owner/".len()));
+        assert_eq!(
+            write_monitoring(address, CLEAR_MONITORING, monitoring_actor(&key)).await,
+            status
+        );
+    }
 
     // An attestation establishes a known key even before it carries a commit,
     // but without stored access nobody administers it.

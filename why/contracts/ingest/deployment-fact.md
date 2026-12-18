@@ -10,6 +10,8 @@ key label for API key authentication. The pair of sender and target name
 must identify a registered target. The subject is the deployed repository
 and uses the normalized Git identity of why:DEC-0010. It may belong to any
 repository, regardless of who owns the target (why:DEC-0022, why:DEC-0023).
+The repository, version and sender each have 1 to 256 Unicode characters
+without NUL.
 
 The ledger compares each report with the most recent event for that
 owner, target name and subject repository. Versions are opaque strings

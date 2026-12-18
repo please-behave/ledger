@@ -6,6 +6,7 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CommitLink {
+    #[serde(deserialize_with = "RepositoryIdentity::deserialize_ingest")]
     pub repository: RepositoryIdentity,
     pub commit: String,
     pub run_ids: Vec<RunId>,
@@ -19,12 +20,10 @@ impl CommitLink {
             "expected a JSON object"
         );
         let link: Self = serde_json::from_slice(body)?;
-        for value in [link.repository.as_str(), &link.sender] {
-            ensure!(
-                !value.is_empty() && !value.contains('\0'),
-                "invalid repository or sender"
-            );
-        }
+        ensure!(
+            !link.sender.is_empty() && !link.sender.contains('\0'),
+            "invalid sender"
+        );
         ensure!(valid_commit(&link.commit), "invalid linked commit");
         ensure!(
             (1..=100).contains(&link.run_ids.len()),

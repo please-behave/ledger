@@ -4,8 +4,9 @@ At `pre-push` the CLI sends one push record through the gateway, which
 forwards it to the ledger at `POST /v1/pushes` using
 [the push record schema](push.schema.json) (why:DEC-0047). The record carries:
 
-- `repository`, the normalized repository identity, and `sender`, the
-  authenticated sender label;
+- `repository`, an identity of 1 to 2,048 Unicode characters without NUL that
+  must fit the same limit after lowercasing, and `sender`, the authenticated
+  sender label (non-empty and without NUL);
 - an optional `run_id`, the ID of the pre-push run;
 - `ref_updates`, 1 to 20 updated references in the order of the push, each
   with its name `ref` (not empty, without NUL characters), its `old` object ID,

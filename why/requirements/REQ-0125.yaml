@@ -11,8 +11,9 @@ description: >-
   failure is a FAIL or ERROR result. A result counts once for each distinct,
   non-empty execution point of its attestation. A result without rule
   metadata is keyed by its result ID with empty source, path and version and
-  is left out when that ID is empty; a result whose metadata has no version
-  is keyed with an empty version. The raw results stay the source of truth.
+  is left out when that ID is empty in a previously stored attestation. A
+  result whose metadata has no version is keyed with an empty version. The
+  raw results stay the source of truth.
 rationale: >-
   Whether a rule ever failed, and later trend reports, can then be answered
   from a row per repository, rule version and execution point instead of a

@@ -30,6 +30,7 @@ pub(crate) enum MonitoringOutcome {
 pub(crate) struct MonitoringRequest {
     #[serde(rename = "sender")]
     _sender: String,
+    #[serde(deserialize_with = "RepositoryIdentity::deserialize_ingest")]
     repository: RepositoryIdentity,
     actor: String,
     actor_name: String,

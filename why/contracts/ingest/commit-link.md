@@ -5,6 +5,9 @@ The gateway sends an authenticated association to the ledger at
 It supplies the normalized repository and authenticated sender label alongside
 the full Git object ID and 1 to 100 run IDs. Run IDs use the UUID syntax of the
 [attestation envelope](attestation.md).
+The repository has 1 to 2,048 Unicode characters without NUL and must fit
+the same limit after lowercasing. The sender label is non-empty and contains
+no NUL characters.
 
 | Status | Meaning |
 | --- | --- |
