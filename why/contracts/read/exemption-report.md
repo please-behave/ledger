@@ -8,6 +8,10 @@ which also defines `repositories`, the visibility and the errors. The
 [response schema](exemption-report.schema.json) defines the shape and
 [api.yaml](api.yaml) the compatibility version.
 
+The report reads the state intervals; `recorded_since` is the day of the
+earliest one that has begun
+([recorded since](compliance-report.md#recorded-since)).
+
 `exemptions` holds each such interval that intersects the period, newest first
 by `start`, monitoring intervals before waived ones that begin at the same
 time. `end` is `null` for an interval that still holds.

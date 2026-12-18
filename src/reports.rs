@@ -244,12 +244,14 @@ struct OwnerCompliance {
     host: String,
     owner: String,
     repositories: i64,
+    recorded_since: Option<NaiveDate>,
     days: Vec<Day>,
 }
 
 #[derive(Serialize)]
 pub(crate) struct Compliance {
     repositories: i64,
+    recorded_since: Option<NaiveDate>,
     days: Vec<Day>,
     owners: Vec<OwnerCompliance>,
 }
@@ -294,8 +296,10 @@ pub(crate) async fn compliance(
             *change += row.change;
         }
     }
+    let recorded = recorded_by_owner(pool, scope, period, History::StateIntervals, visible).await?;
     let mut total = Compliance {
         repositories: 0,
+        recorded_since: recorded.values().min().copied(),
         days: dates.iter().copied().map(Day::new).collect(),
         owners: Vec::new(),
     };
@@ -314,6 +318,9 @@ pub(crate) async fn compliance(
         }
         total.repositories += repositories;
         total.owners.push(OwnerCompliance {
+            recorded_since: recorded
+                .get(&(platform.clone(), host.clone(), owner.clone()))
+                .copied(),
             platform,
             host,
             owner,
@@ -368,6 +375,8 @@ pub(crate) async fn violations(
         .collect::<Result<Vec<_>, _>>()?;
     Ok(json!({
         "repositories": repository_count(pool, scope, period, visible).await?,
+        "recorded_since":
+            recorded_since(pool, scope, period, History::StateIntervals, visible).await?,
         "violations": violations
     }))
 }
@@ -449,8 +458,71 @@ pub(crate) async fn exemptions(
         .collect::<Result<Vec<_>, _>>()?;
     Ok(json!({
         "repositories": repository_count(pool, scope, period, visible).await?,
+        "recorded_since":
+            recorded_since(pool, scope, period, History::StateIntervals, visible).await?,
         "exemptions": exemptions
     }))
+}
+
+/// The history that a report reads, which begins on different days for each kind.
+#[derive(Clone, Copy)]
+enum History {
+    StateIntervals,
+    RuleResults,
+    Pushes,
+    Checks,
+}
+
+impl History {
+    fn statement(self) -> &'static str {
+        match self {
+            Self::StateIntervals => report_statement!("report_recorded_since_state_intervals.sql"),
+            Self::RuleResults => report_statement!("report_recorded_since_rule_results.sql"),
+            Self::Pushes => report_statement!("report_recorded_since_pushes.sql"),
+            Self::Checks => report_statement!("report_recorded_since_checks.sql"),
+        }
+    }
+}
+
+/// The UTC day of the earliest record of `history` of the repositories in scope, per owner that
+/// has one.
+async fn recorded_by_owner(
+    pool: &PgPool,
+    scope: &Scope,
+    period: &Period,
+    history: History,
+    visible: Visibility,
+) -> Result<BTreeMap<OwnerKey, NaiveDate>, sqlx::Error> {
+    let rows = bind_report(history.statement(), visible, scope, period)
+        .fetch_all(pool)
+        .await?;
+    rows.iter()
+        .map(|row| {
+            Ok((
+                (
+                    row.try_get("platform")?,
+                    row.try_get("host")?,
+                    row.try_get("owner")?,
+                ),
+                row.try_get("recorded_since")?,
+            ))
+        })
+        .collect()
+}
+
+/// The UTC day of the earliest record of `history` of the repositories in scope, or `None`
+/// without one.
+async fn recorded_since(
+    pool: &PgPool,
+    scope: &Scope,
+    period: &Period,
+    history: History,
+    visible: Visibility,
+) -> Result<Option<NaiveDate>, sqlx::Error> {
+    Ok(recorded_by_owner(pool, scope, period, history, visible)
+        .await?
+        .into_values()
+        .min())
 }
 
 async fn repository_count(
@@ -624,6 +696,8 @@ pub(crate) async fn rule_effectiveness(
     };
     Ok(json!({
         "repositories": repository_count(pool, scope, period, visible).await?,
+        "recorded_since":
+            recorded_since(pool, scope, period, History::RuleResults, visible).await?,
         "failed": ranked(failed.0, failed.1),
         "never_failed": ranked(never_failed.0, never_failed.1),
         "series": series
@@ -778,6 +852,7 @@ pub(crate) async fn hook_friction(
         .collect();
     Ok(json!({
         "repositories": repository_count(pool, scope, period, visible).await?,
+        "recorded_since": recorded_since(pool, scope, period, History::Pushes, visible).await?,
         "commits": total.commits,
         "points": total.points(),
         "days": days,
@@ -858,6 +933,7 @@ pub(crate) async fn hook_coverage(
         .collect();
     Ok(json!({
         "repositories": repository_count(pool, scope, period, visible).await?,
+        "recorded_since": recorded_since(pool, scope, period, History::Checks, visible).await?,
         "commits": commits,
         "covered": covered,
         "share": share(covered, commits),

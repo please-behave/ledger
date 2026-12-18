@@ -18,6 +18,10 @@ rule metadata is listed under its result ID as `id` with an empty `source`,
 `path` and `version`. A result counts once for each execution point of its
 attestation; a failure is a `FAIL` or `ERROR` result.
 
+`recorded_since` is the day of the earliest first run of a rule in the
+repositories in scope
+([recorded since](compliance-report.md#recorded-since)).
+
 `failed` lists each rule version and execution point with at least one failure
 within the period, with its `runs`, `failures`, `failure_rate` (failures per
 run) and `last_failure`, the last day of the period with a failure. They are

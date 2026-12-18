@@ -429,6 +429,88 @@ async fn the_compliance_report_of_a_rule_set_counts_it_per_owner() {
     assert_eq!(series(&single["days"], "outcomes", "failing"), [1]);
 }
 
+// @verifies REQ-0130: the reports of the state intervals state the day of the earliest interval that has begun over the visible repositories in scope, also before the period, and per owner for the compliance report.
+#[tokio::test]
+async fn the_interval_reports_state_the_first_recorded_day() {
+    let world = compliance_world().await;
+    world
+        .status("acme/hidden", "current:PASS", at(-50, 10))
+        .await;
+    let owner = format!("{ACME}&{}", period(-3, -1));
+    let rule_set = format!(
+        "rule_set_source={SETS}&rule_set_path=sets&rule_set_id=s1&{}",
+        period(-3, -1)
+    );
+    for report in ["compliance", "violations", "exemptions"] {
+        let acme = world.report(report, &owner).await;
+        assert_eq!(acme["recorded_since"], json!(day(-20)), "{report}");
+        let both = world.report(report, &rule_set).await;
+        assert_eq!(both["recorded_since"], json!(day(-30)), "{report}");
+        let bare = world
+            .report(
+                report,
+                &format!("repository=github.com/acme/hidden&{}", period(-3, -1)),
+            )
+            .await;
+        assert_eq!(bare["recorded_since"], Value::Null, "{report}: invisible");
+    }
+    let report = world.report("compliance", &rule_set).await;
+    let per_owner: Vec<&Value> = report["owners"]
+        .as_array()
+        .expect("owners")
+        .iter()
+        .map(|owner| &owner["recorded_since"])
+        .collect();
+    assert_eq!(per_owner, [&json!(day(-20)), &json!(day(-30))]);
+}
+
+// @verifies REQ-0130: the reports of the rule results and the commit summaries state the day of their earliest first run, push or check over the visible repositories in scope, also before the period, and null without one.
+#[tokio::test]
+async fn the_aggregate_reports_state_the_first_recorded_day() {
+    let world = hook_world().await;
+    for (table, column) in [
+        ("rule_result_totals", "first_run_at"),
+        ("commit_summaries", "first_push_at"),
+        ("commit_summaries", "first_check_at"),
+    ] {
+        world
+            .backdate(
+                table,
+                column,
+                "repository = 'github.com/acme/c'",
+                at(-100, 9),
+            )
+            .await;
+        world
+            .backdate(
+                table,
+                column,
+                "repository = 'github.com/acme/a'",
+                at(-40, 9),
+            )
+            .await;
+    }
+    let owner = format!("{ACME}&{}", period(-3, -1));
+    for (report, expected) in [
+        ("rule-effectiveness", day(-40)),
+        ("hook-friction", day(-40)),
+        ("hook-coverage", day(-40)),
+    ] {
+        let body = world.report(report, &owner).await;
+        assert_eq!(body["recorded_since"], json!(expected), "{report}");
+    }
+    let bare = format!("repository=github.com/acme/b&{}", period(-3, -1));
+    for report in ["rule-effectiveness", "hook-friction"] {
+        let body = world.report(report, &bare).await;
+        assert_eq!(body["recorded_since"], Value::Null, "{report}: no record");
+    }
+    let hidden = format!("repository=github.com/acme/c&{}", period(-3, -1));
+    for report in ["rule-effectiveness", "hook-friction", "hook-coverage"] {
+        let body = world.report(report, &hidden).await;
+        assert_eq!(body["recorded_since"], Value::Null, "{report}: invisible");
+    }
+}
+
 // @verifies REQ-0130, REQ-0135, REQ-0136, REQ-0137: the scope and the period are validated, the period is at most 400 days up to today, and an invisible scope reports no repositories.
 #[tokio::test]
 async fn a_report_takes_one_scope_and_a_bounded_period() {
@@ -488,7 +570,10 @@ async fn a_report_takes_one_scope_and_a_bounded_period() {
     assert_eq!(series(&report["days"], "outcomes", "failing"), [0; 6]);
     assert_eq!(series(&report["days"], "", "without_history"), [0; 6]);
     let violations = world.report("violations", &hidden).await;
-    assert_eq!(violations, json!({ "repositories": 0, "violations": [] }));
+    assert_eq!(
+        violations,
+        json!({ "repositories": 0, "recorded_since": null, "violations": [] })
+    );
 }
 
 // @verifies REQ-0130, REQ-0132: failing intervals before the period are left out, those across and inside it and the open one are listed with their bounds, and one that began with the history is marked.
@@ -529,6 +614,7 @@ async fn the_violation_report_lists_the_failing_intervals_of_the_period() {
         report,
         json!({
             "repositories": 2,
+            "recorded_since": day(-50),
             "violations": [
                 { "repository": "github.com/acme/a", "set": set("s1"), "start": time(-5),
                   "end": null, "history_start": false },
@@ -610,6 +696,7 @@ async fn the_exemption_report_lists_monitoring_and_waived_intervals() {
     let expected = |repositories: i64| {
         json!({
             "repositories": repositories,
+            "recorded_since": day(-50),
             "exemptions": [
                 monitoring("lenient", -8, -7),
                 { "kind": "waived", "repository": "github.com/acme/a", "set": set("base"),
@@ -652,7 +739,7 @@ async fn the_exemption_report_lists_monitoring_and_waived_intervals() {
         .await;
     assert_eq!(
         before_binding,
-        json!({ "repositories": 0, "exemptions": [] })
+        json!({ "repositories": 0, "recorded_since": null, "exemptions": [] })
     );
 }
 

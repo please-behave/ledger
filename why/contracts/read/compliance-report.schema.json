@@ -6,6 +6,7 @@
   "required": ["repositories", "days", "owners"],
   "properties": {
     "repositories": { "$ref": "#/$defs/count" },
+    "recorded_since": { "anyOf": [{ "$ref": "#/$defs/date" }, { "type": "null" }] },
     "days": { "$ref": "#/$defs/days" },
     "owners": {
       "type": "array",
@@ -18,6 +19,7 @@
           "host": { "$ref": "../ingest/policy-bindings.schema.json#/$defs/owner/properties/host" },
           "owner": { "$ref": "../ingest/policy-bindings.schema.json#/$defs/owner/properties/owner" },
           "repositories": { "$ref": "#/$defs/count" },
+          "recorded_since": { "anyOf": [{ "$ref": "#/$defs/date" }, { "type": "null" }] },
           "days": { "$ref": "#/$defs/days" }
         }
       }

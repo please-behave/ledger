@@ -6,6 +6,7 @@
   "required": ["repositories", "failed", "never_failed", "series"],
   "properties": {
     "repositories": { "$ref": "compliance-report.schema.json#/$defs/count" },
+    "recorded_since": { "anyOf": [{ "$ref": "compliance-report.schema.json#/$defs/date" }, { "type": "null" }] },
     "failed": {
       "type": "object",
       "additionalProperties": false,

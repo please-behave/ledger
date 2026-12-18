@@ -8,7 +8,8 @@ description: >-
   missing, repeated, unknown or invalid scope or period. It must sum only over
   the repositories in scope that the viewer can see, state how many these are,
   and mark the days and intervals before the history of a repository began as
-  without history.
+  without history, and must state the first day recorded for the history it
+  reads over the repositories in scope.
 rationale: >-
   Reports answer questions over a period within the viewer's visibility, and a
   bounded period keeps their cost within a budget.

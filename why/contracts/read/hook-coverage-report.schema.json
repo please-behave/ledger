@@ -6,6 +6,7 @@
   "required": ["repositories", "commits", "covered", "share", "days", "by_repository", "by_sender"],
   "properties": {
     "repositories": { "$ref": "compliance-report.schema.json#/$defs/count" },
+    "recorded_since": { "anyOf": [{ "$ref": "compliance-report.schema.json#/$defs/date" }, { "type": "null" }] },
     "commits": { "$ref": "compliance-report.schema.json#/$defs/count" },
     "covered": { "$ref": "compliance-report.schema.json#/$defs/count" },
     "share": { "$ref": "#/$defs/optionalShare" },

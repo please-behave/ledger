@@ -40,6 +40,28 @@ returns `0` and empty results.
 The history of a repository begins with its first recorded interval; it is
 never reconstructed. Times before it are reported as without history.
 
+### Recorded since
+
+Each report states in the optional field `recorded_since` the first day
+recorded for the history it reads, as a calendar date in UTC, or `null` when
+nothing is recorded for the repositories it counts. It is the UTC day of the
+earliest record over the visible repositories in scope, and it does not depend
+on the period except through the repositories in scope, which for a policy or
+Rule Set scope depend on it. It may lie before, inside or after the period.
+The histories begin on different days:
+
+| Report | History | `recorded_since` |
+| --- | --- | --- |
+| Compliance, violations, exemptions | The state intervals (REQ-0121), never reconstructed. | The earliest interval that has begun, of any dimension: the start of a repository's history. |
+| Rule effectiveness | The rule result aggregates (REQ-0125), backfilled from every stored result (REQ-0126). | The earliest first run of a rule. |
+| Hook friction | The commit summaries (REQ-0128), backfilled from stored push records and check attestations. | The earliest first push of a commit. |
+| Hook coverage | The commit summaries. | The earliest first check of a commit. |
+
+While a backfill is in progress, the date of a report that reads aggregates can
+move earlier until it completes. The compliance report also states the field
+for each entry of `owners`, over that owner's repositories in scope. The field
+is optional in the schema, so adding it keeps the compatibility version.
+
 ## Days
 
 The state of a day is the one at its end, for today the one now: the newest

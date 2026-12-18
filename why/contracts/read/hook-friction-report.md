@@ -8,6 +8,10 @@ which also defines `repositories`, the visibility and the errors. The
 [response schema](hook-friction-report.schema.json) defines the shape and
 [api.yaml](api.yaml) the compatibility version.
 
+`recorded_since` is the day of the earliest first push of a commit in the
+repositories in scope
+([recorded since](compliance-report.md#recorded-since)).
+
 The report reads the commit summaries (REQ-0128): a commit counts on the UTC
 day on which the ledger received the first push record that contains it, when
 that day lies in the period. Its runs are the attestations that resolve to it

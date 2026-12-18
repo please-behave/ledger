@@ -8,6 +8,10 @@ also defines `repositories`, the visibility and the errors. The
 [response schema](hook-coverage-report.schema.json) defines the shape and
 [api.yaml](api.yaml) the compatibility version.
 
+`recorded_since` is the day of the earliest first check of a commit in the
+repositories in scope
+([recorded since](compliance-report.md#recorded-since)).
+
 The report reads the commit summaries (REQ-0128): a commit counts on the UTC
 day on which the ledger received the first check attestation that reports it,
 when that day lies in the period. It is `covered` when at least one run

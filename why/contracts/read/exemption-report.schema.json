@@ -6,6 +6,7 @@
   "required": ["repositories", "exemptions"],
   "properties": {
     "repositories": { "$ref": "compliance-report.schema.json#/$defs/count" },
+    "recorded_since": { "anyOf": [{ "$ref": "compliance-report.schema.json#/$defs/date" }, { "type": "null" }] },
     "exemptions": {
       "type": "array",
       "items": { "oneOf": [{ "$ref": "#/$defs/monitoring" }, { "$ref": "#/$defs/waived" }] }

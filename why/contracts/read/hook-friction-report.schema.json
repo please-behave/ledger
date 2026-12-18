@@ -6,6 +6,7 @@
   "required": ["repositories", "commits", "points", "days", "rules"],
   "properties": {
     "repositories": { "$ref": "compliance-report.schema.json#/$defs/count" },
+    "recorded_since": { "anyOf": [{ "$ref": "compliance-report.schema.json#/$defs/date" }, { "type": "null" }] },
     "commits": { "$ref": "compliance-report.schema.json#/$defs/count" },
     "points": { "$ref": "#/$defs/points" },
     "days": {
