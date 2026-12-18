@@ -1,37 +1,22 @@
--- Requires the CTEs of `report_scope.sql`. The lenient and ignored monitoring intervals and the
--- waived intervals of each counted Rule Set of the repositories in scope that intersect the period,
--- newest first. A monitoring interval begins with a `set` event and ends with the next event of its
--- repository. A waived interval carries the waiver that applied when it began: of the waivers for
--- its repository and Rule Set in the policy versions registered by then that had not expired, the
--- one that expires last, as the evaluation chooses it.
+-- Requires the CTEs of `report_scope.sql` and `report_series.sql`. The lenient and ignored
+-- monitoring intervals and the waived intervals of each counted Rule Set of the repositories in
+-- scope that intersect the period, newest first. A monitoring interval begins with a `set` event
+-- and ends with the next event of its repository. A waived interval carries the waiver that applied
+-- when it began: of the waivers for its repository and Rule Set in the policy versions registered
+-- by then that had not expired, the one that expires last, as the evaluation chooses it.
 history as (
     select s.repository,
            (select min(h.valid_from) from repository_state_intervals as h
             where h.repository = s.repository) as began
     from scoped as s
 ), monitoring as (
-    select e.id, e.repository, e.event, e.mode, e.note, e.actor_id, e.actor_name,
-           e.occurred_at as valid_from,
-           lead(e.occurred_at) over (partition by e.repository order by e.occurred_at, e.id)
-               as valid_until
-    from scoped as s
-    join repository_monitoring_events as e on e.repository = s.repository
-), waived as (
-    select i.id, i.repository, i.rule_set_source, i.rule_set_path, i.rule_set_id, i.outcome,
-           i.valid_from,
-           lead(i.valid_from) over (
-               partition by i.repository, i.rule_set_source, i.rule_set_path, i.rule_set_id
-               order by i.valid_from, i.id) as valid_until
-    from scoped as s
-    join repository_state_intervals as i on i.repository = s.repository
-    where i.dimension = 'rule_set'
-      and i.valid_from <= now()
-      and ($3 in ('owner', 'repository')
-           or (i.rule_set_source, i.rule_set_path, i.rule_set_id) in (select * from scoped_sets))
+    select id, repository, event, mode, note, actor_id, actor_name, occurred_at as valid_from,
+           valid_until
+    from monitoring_events
 ), waivers as (
     select distinct on (i.id) i.id, w.reason, w.expires, p.source, p.path, p.ref, p.version,
            p.sender
-    from waived as i
+    from rule_set_intervals as i
     join policy_waivers as w
       on w.repository = i.repository
      and (w.rule_set_source, w.rule_set_path, w.rule_set_id)
@@ -57,7 +42,7 @@ history as (
     select 'waived', i.repository, i.rule_set_source, i.rule_set_path, i.rule_set_id,
            i.valid_from, i.valid_until, i.valid_from = h.began, null, null, null, w.reason,
            w.expires, w.source, w.path, w.ref, w.version, w.sender, i.id, 1
-    from waived as i
+    from rule_set_intervals as i
     join history as h on h.repository = i.repository
     left join waivers as w on w.id = i.id
     where i.outcome = 'waived'

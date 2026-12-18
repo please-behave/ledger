@@ -124,7 +124,8 @@ records with the backfill that `ledger` runs after start. It then replaces the y
 before the fixture's epoch with a history for the reports: a status change of
 every repository each week, an outcome change of every required Rule Set every
 two weeks and a monitoring change of every tenth repository each month. The
-reports read 400 days that end a month after that year.
+reports read 400 days that end a month after that year, and the compliance,
+violation and exemption reports also the last 30 of those days.
 
 The generated policies look ahead: for a seed, a quarter of the assignments
 announce a third stage dated 2099-01-01, and a third of the assignments whose

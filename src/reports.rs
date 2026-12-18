@@ -6,8 +6,9 @@ use sqlx::{FromRow, PgPool, Row, postgres::PgArguments, query::Query, types::Jso
 use std::collections::BTreeMap;
 
 // Each report over a period is the CTE `visible` of the viewer followed by `report_scope.sql`,
-// which selects the visible repositories of the scope, and the statement of the report. The
-// parameters are the viewer ($1, $2), the scope ($3 to $6) and the first and last day ($7, $8).
+// which selects the visible repositories of the scope, for the reports over state intervals and
+// monitoring events `report_series.sql`, which reads the part of their series that the period
+// needs, and the statement of the report. The parameters are the viewer ($1, $2), the scope ($3 to $6) and the first and last day ($7, $8).
 
 /// The longest period of a report, in days.
 pub(crate) const MAX_PERIOD_DAYS: i64 = 400;
@@ -67,14 +68,13 @@ pub(crate) struct Period {
 }
 
 macro_rules! report_statement {
-    ($report:literal) => {
+    ($($part:literal),+) => {
         concat!(
             "with visible as (",
             visible_repositories_sql!("$1", "$2"),
             "), ",
             include_str!("report_scope.sql"),
-            ", ",
-            include_str!($report)
+            $(", ", include_str!($part)),+
         )
     };
 }
@@ -265,7 +265,7 @@ pub(crate) async fn compliance(
     visible: Visibility,
 ) -> Result<Compliance, sqlx::Error> {
     let rows = bind_report(
-        report_statement!("report_compliance.sql"),
+        report_statement!("report_series.sql", "report_compliance.sql"),
         visible,
         scope,
         period,
@@ -355,7 +355,7 @@ pub(crate) async fn violations(
     visible: Visibility,
 ) -> Result<Value, sqlx::Error> {
     let rows = bind_report(
-        report_statement!("report_violations.sql"),
+        report_statement!("report_series.sql", "report_violations.sql"),
         visible,
         scope,
         period,
@@ -451,7 +451,7 @@ pub(crate) async fn exemptions(
     visible: Visibility,
 ) -> Result<Value, sqlx::Error> {
     let rows = bind_report(
-        report_statement!("report_exemptions.sql"),
+        report_statement!("report_series.sql", "report_exemptions.sql"),
         visible,
         scope,
         period,

@@ -867,6 +867,171 @@ async fn the_exemption_report_lists_monitoring_and_waived_intervals() {
     );
 }
 
+/// The statement of a report over a period with every repository visible, whose rows the test
+/// compares as JSON values.
+fn rows_statement(series: &str, report: &str) -> String {
+    format!(
+        "select coalesce(jsonb_agg(to_jsonb(r)), '[]'::jsonb) from (
+             with visible as (select repository from repository_inventory), {}, {series}{report}
+         ) as r",
+        include_str!("../src/report_scope.sql")
+    )
+}
+
+async fn report_rows(
+    world: &World,
+    statement: &str,
+    scope: (&str, [&str; 3]),
+    first: NaiveDate,
+    last: NaiveDate,
+    outcomes: &str,
+) -> Vec<String> {
+    let rows: Value = sqlx::query_scalar(sqlx::AssertSqlSafe(statement.to_owned()))
+        .bind(0_i64)
+        .bind(0_i64)
+        .bind(scope.0)
+        .bind(scope.1[0])
+        .bind(scope.1[1])
+        .bind(scope.1[2])
+        .bind(first)
+        .bind(last)
+        .bind(outcomes)
+        .fetch_one(&world.pool)
+        .await
+        .expect("the report statement runs");
+    let mut rows: Vec<String> = rows
+        .as_array()
+        .expect("rows")
+        .iter()
+        .map(Value::to_string)
+        .collect();
+    rows.sort();
+    rows
+}
+
+// @verifies REQ-0130, REQ-0131, REQ-0132, REQ-0133: the reports over state intervals and monitoring events read only the part of each series that the period needs and return what reading every series whole returns, for every period and scope.
+#[tokio::test]
+async fn the_interval_reports_read_only_the_series_a_period_needs() {
+    let mut world = World::start().await;
+    world
+        .sync(
+            "acme",
+            &[("a", &[VIEWER], json!({})), ("b", &[VIEWER], json!({}))],
+        )
+        .await;
+    world.sync("other", &[("c", &[VIEWER], json!({}))]).await;
+    let waiver = json!([{
+        "repository": "github.com/acme/a", "rule_set": set("base"),
+        "reason": "Replaced next quarter.", "expires": day(20).to_string()
+    }]);
+    world.register("1.0", policy("2.0", &waiver)).await;
+    world.bind().await;
+    world
+        .backdate("policy_registrations", "registered_at", "true", at(-40, 0))
+        .await;
+    world
+        .backdate("policy_binding_events", "occurred_at", "true", at(-35, 0))
+        .await;
+    world.status("acme/a", "current:PASS", at(-30, 10)).await;
+    world.status("acme/a", "pending:FAIL", at(-10, 10)).await;
+    world.status("acme/a", "current:PASS", at(-10, 14)).await;
+    world.status("acme/a", "overdue:FAIL", at(-4, 9)).await;
+    world.outcome("acme/a", "base", "met", at(-30, 10)).await;
+    world
+        .outcome("acme/a", "base", "failing", at(-12, 10))
+        .await;
+    world.outcome("acme/a", "base", "waived", at(-9, 8)).await;
+    world.outcome("acme/a", "base", "met", at(-9, 9)).await;
+    world.outcome("acme/a", "base", "waived", at(-7, 10)).await;
+    world
+        .interval("acme/a", Some("base"), "outdated", at(-5, 0), true)
+        .await;
+    world.outcome("acme/a", "base", "failing", at(-3, 10)).await;
+    world
+        .interval(
+            "acme/a",
+            Some("base"),
+            "outdated",
+            Utc::now() + TimeDelta::minutes(30),
+            true,
+        )
+        .await;
+    world
+        .outcome("acme/a", "gold", "failing", at(-14, 10))
+        .await;
+    world
+        .outcome("acme/a", "gold", "not_required", at(-6, 10))
+        .await;
+    world
+        .status("acme/b", "never_integrated", at(-13, 10))
+        .await;
+    world
+        .outcome("acme/b", "base", "missing", at(-13, 10))
+        .await;
+    world.outcome("acme/b", "base", "met", at(-2, 10)).await;
+    world.status("other/c", "current:PASS", at(-40, 10)).await;
+    world
+        .outcome("other/c", "base", "failing", at(-40, 10))
+        .await;
+    world.outcome("other/c", "base", "met", at(-1, 10)).await;
+    world
+        .monitoring("acme/a", Some("lenient"), at(-20, 10))
+        .await;
+    world.monitoring("acme/a", None, at(-11, 9)).await;
+    world
+        .monitoring("acme/a", Some("ignored"), at(-11, 10))
+        .await;
+    world.monitoring("acme/a", None, at(-2, 10)).await;
+    world
+        .monitoring("acme/b", Some("lenient"), at(-5, 10))
+        .await;
+
+    let series = include_str!("../src/report_series.sql").to_owned() + ", ";
+    let reports = [
+        (
+            rows_statement(&series, include_str!("../src/report_compliance.sql")),
+            rows_statement("", include_str!("support/unbounded_report_compliance.sql")),
+            "",
+        ),
+        (
+            rows_statement(&series, include_str!("../src/report_violations.sql")),
+            rows_statement("", include_str!("support/unbounded_report_violations.sql")),
+            "failing",
+        ),
+        (
+            rows_statement(&series, include_str!("../src/report_violations.sql")),
+            rows_statement("", include_str!("support/unbounded_report_violations.sql")),
+            "all",
+        ),
+        (
+            rows_statement(&series, include_str!("../src/report_exemptions.sql")),
+            rows_statement("", include_str!("support/unbounded_report_exemptions.sql")),
+            "",
+        ),
+    ];
+    let scopes = [
+        ("owner", ["github", "github.com", "acme"]),
+        ("repository", ["github.com/acme/a", "", ""]),
+        ("policy", [POLICY, ".", REF]),
+        ("rule_set", [SETS, "sets", "base"]),
+    ];
+    for first in -16..=1 {
+        for last in first..=1 {
+            for scope in scopes {
+                for (bounded, unbounded, outcomes) in &reports {
+                    let (first, last) = (day(first), day(last));
+                    assert_eq!(
+                        report_rows(&world, bounded, scope, first, last, outcomes).await,
+                        report_rows(&world, unbounded, scope, first, last, outcomes).await,
+                        "{} {first} to {last}, {outcomes}",
+                        scope.0
+                    );
+                }
+            }
+        }
+    }
+}
+
 // @verifies REQ-0134: the policies, versions, classes, required Rule Sets and recorded state of a repository are those at the end of the day, and an invisible repository has none.
 #[tokio::test]
 async fn the_point_in_time_report_states_what_applied_then() {

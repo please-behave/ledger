@@ -124,7 +124,8 @@ pub async fn cases(
 
 /// The reports over the longest period, which ends a month after the year of history that the
 /// benchmark seeds before the fixture's epoch, of the owner of the bound policy, of that policy and
-/// of a Rule Set, and the point in time today of a repository with required Rule Sets.
+/// of a Rule Set, the reports that read state intervals also over the last 30 days of that period,
+/// and the point in time today of a repository with required Rule Sets.
 fn report_reads<'a>(
     owner: &[(&'static str, &'a str); 3],
     policy: &[(&str, &'a str); 3],
@@ -133,6 +134,7 @@ fn report_reads<'a>(
 ) -> Vec<String> {
     let last = crate::dataset::epoch().date_naive() + chrono::TimeDelta::days(34);
     let first = (last - chrono::TimeDelta::days(399)).to_string();
+    let recent = (last - chrono::TimeDelta::days(29)).to_string();
     let last = last.to_string();
     let scopes = [
         *owner,
@@ -155,6 +157,17 @@ fn report_reads<'a>(
                     .iter()
                     .copied()
                     .chain([("from", first.as_str()), ("to", last.as_str())]),
+            ));
+        }
+    }
+    for report in ["compliance", "violations", "exemptions"] {
+        for scope in &scopes {
+            reads.push(uri(
+                &format!("/v1/reports/{report}"),
+                scope
+                    .iter()
+                    .copied()
+                    .chain([("from", recent.as_str()), ("to", last.as_str())]),
             ));
         }
     }

@@ -80,6 +80,7 @@ files:
   - src/policy_normalization.rs
   - src/reports.rs
   - src/report_scope.sql
+  - src/report_series.sql
   - src/report_compliance.sql
   - src/report_violations.sql
   - src/report_exemptions.sql
