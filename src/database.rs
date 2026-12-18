@@ -867,6 +867,39 @@ pub(crate) async fn policy_registrations(
 }
 
 #[derive(Serialize, FromRow)]
+pub(crate) struct PolicyRegistration {
+    source: String,
+    path: String,
+    #[serde(rename = "ref")]
+    #[sqlx(rename = "ref")]
+    branch_ref: String,
+    version: String,
+    commit: String,
+    digest: String,
+    registered_at: chrono::DateTime<chrono::Utc>,
+    document: Json<Value>,
+}
+
+/// The registered version of a policy source that `version` names numerically, whole.
+pub(crate) async fn policy_registration(
+    pool: &PgPool,
+    source: &PolicySource,
+    version: &str,
+) -> Result<Option<PolicyRegistration>, sqlx::Error> {
+    sqlx::query_as(
+        "select source, path, ref, version, commit_sha as commit, digest, registered_at, document
+         from policy_registrations
+         where (source, path, ref, version_key) = ($1, $2, $3, $4::text[]::numeric[])",
+    )
+    .bind(&source.source)
+    .bind(&source.path)
+    .bind(&source.branch_ref)
+    .bind(version_parts(version).as_slice())
+    .fetch_optional(pool)
+    .await
+}
+
+#[derive(Serialize, FromRow)]
 pub(crate) struct RuleSummary {
     source: String,
     path: String,

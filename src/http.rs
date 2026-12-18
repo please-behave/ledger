@@ -92,6 +92,7 @@ fn router_with_policy_limits(
         .route("/v1/rule-sets/detail", get(rule_set_detail))
         .route("/v1/rule-sets/compliance", get(rule_set_compliance))
         .route("/v1/policy-registrations", get(policy_registrations))
+        .route("/v1/policy-registrations/detail", get(policy_registration))
         .route("/v1/policy-bindings", get(policy_bindings))
         .route("/v1/policy-bindings/summary", get(policy_summary))
         .route("/v1/reports/compliance", get(compliance_report))
@@ -535,6 +536,48 @@ async fn policy_registrations(
         "highest_version": registrations.first().map(|registration| &registration.version),
         "registrations": registrations
     })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PolicyVersionQuery {
+    source: String,
+    path: String,
+    #[serde(rename = "ref")]
+    branch_ref: String,
+    version: String,
+}
+
+async fn policy_registration(
+    State(pool): State<PgPool>,
+    visible: Visible,
+    Query(query): Query<PolicyVersionQuery>,
+) -> Result<Json<database::PolicyRegistration>, StatusCode> {
+    let source = PolicySource {
+        source: query.source,
+        path: query.path,
+        branch_ref: query.branch_ref,
+    };
+    let valid = source.is_valid().map_err(|error| {
+        tracing::error!(%error, "cannot validate the policy source");
+        StatusCode::INTERNAL_SERVER_ERROR
+    })?;
+    if !valid || !valid_version(&query.version) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    if !visible
+        .0
+        .includes(&pool, &source.source)
+        .await
+        .map_err(|error| read_failure(&error))?
+    {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    database::policy_registration(&pool, &source, &query.version)
+        .await
+        .map_err(|error| read_failure(&error))?
+        .map(Json)
+        .ok_or(StatusCode::NOT_FOUND)
 }
 
 const UNBIND_ROUTE: &str = "/v1/policy-bindings/remove";

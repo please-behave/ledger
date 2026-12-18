@@ -235,6 +235,151 @@ async fn reads_the_highest_version_and_history_for_visible_sources() {
     );
 }
 
+fn detail_query(version: &str) -> String {
+    let query = form_urlencoded::Serializer::new(String::new())
+        .append_pair("source", SOURCE)
+        .append_pair("path", ".")
+        .append_pair("ref", REF)
+        .append_pair("version", version)
+        .finish();
+    format!("{ROUTE}/detail?{query}")
+}
+
+fn detail_validator() -> jsonschema::Validator {
+    let contracts = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("why/contracts");
+    let load = |path: std::path::PathBuf| -> Value {
+        serde_json::from_str(&std::fs::read_to_string(path).expect("a schema")).expect("JSON")
+    };
+    let mut registry = jsonschema::Registry::new();
+    for api in ["read", "ingest"] {
+        for file in std::fs::read_dir(contracts.join(api)).expect("the contracts") {
+            let path = file.expect("an entry").path();
+            let name = path.file_name().and_then(|n| n.to_str()).expect("a name");
+            if name.ends_with(".schema.json") {
+                registry = registry
+                    .add(
+                        format!("https://ledger.example/{api}/{name}"),
+                        load(path.clone()),
+                    )
+                    .expect("a resource");
+            }
+        }
+    }
+    let registry = registry.prepare().expect("the registry");
+    jsonschema::draft202012::options()
+        .should_validate_formats(true)
+        .with_base_uri("https://ledger.example/read/policy-registration.schema.json")
+        .with_registry(&registry)
+        .build(&load(
+            contracts.join("read/policy-registration.schema.json"),
+        ))
+        .expect("the schema")
+}
+
+// @verifies REQ-0141: a registered version is returned whole as registered, with the case of its identities, and a numeric version names it.
+// @verifies REQ-0078: the read requires an authenticated viewer ID.
+// @verifies REQ-0080: a hidden repository's registration reads as unknown.
+#[tokio::test]
+async fn reads_one_registered_version_whole() {
+    let postgres = postgres().await;
+    let address = start(migrated_pool(&postgres).await).await;
+    let now = sync_now();
+    post_sync(
+        address,
+        "example/*",
+        now,
+        &[inventory_entry(
+            "governance",
+            false,
+            &access("all", now, &[user(1, "pull", false)]),
+        )],
+        &[],
+    )
+    .await;
+    let mut document = vectors()
+        .into_iter()
+        .find(|vector| {
+            vector
+                .input
+                .get("waivers")
+                .is_some_and(|w| w[0].is_object())
+        })
+        .expect("a vector with waivers")
+        .input;
+    document["version"] = json!("3.1");
+    document["waivers"][0]["repository"] = json!("github.com/Example/Zeta");
+    let receipts = outcomes(
+        address,
+        batch(vec![
+            entry(document.clone()),
+            entry(empty_document("4.0.0")),
+        ]),
+    )
+    .await;
+
+    let validator = detail_validator();
+    let (status, body) = history(address, detail_query("3.1.0"), Some("1")).await;
+    assert_eq!(status, 200, "{body}");
+    let found: Value = serde_json::from_str(&body).expect("a version");
+    assert!(validator.is_valid(&found), "{found}");
+    assert_eq!(found["document"], document);
+    assert_eq!(found["version"], "3.1");
+    assert_eq!(
+        found["document"]["waivers"][0]["repository"],
+        "github.com/Example/Zeta"
+    );
+    assert_eq!(
+        (
+            &found["source"],
+            &found["path"],
+            &found["ref"],
+            &found["commit"]
+        ),
+        (&json!(SOURCE), &json!("."), &json!(REF), &json!(COMMIT))
+    );
+    assert_eq!(found["digest"], receipts[0]["digest"]);
+    assert_eq!(
+        history(address, detail_query("3.1"), Some("1")).await.1,
+        body
+    );
+    let (status, body) = history(address, detail_query("4.0"), Some("1")).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).expect("a version")["version"],
+        "4.0.0"
+    );
+
+    for version in ["3.2", "3", "3.1.1"] {
+        let (status, _) = history(address, detail_query(version), Some("1")).await;
+        assert_eq!(status, if version == "3" { 400 } else { 404 }, "{version}");
+    }
+    assert_eq!(
+        history(address, detail_query("3.1"), Some("2")).await.0,
+        404,
+        "a source the viewer cannot see reads as unknown"
+    );
+    let unknown = detail_query("3.1").replace("governance", "unknown");
+    assert_eq!(history(address, unknown, Some("2")).await.0, 404);
+    assert_eq!(history(address, detail_query("3.1"), None).await.0, 400);
+    let valid = detail_query("3.1");
+    for route in [
+        valid.replace("&version=3.1", ""),
+        valid.replace("source=", "other="),
+        format!("{valid}&version=4.0"),
+        format!("{valid}&extra=1"),
+        detail_query("03.1"),
+        detail_query("3.1.0.0"),
+        detail_query(""),
+        valid.replace("refs%2Fheads%2Fmain", "main"),
+    ] {
+        assert_eq!(
+            history(address, route.clone(), Some("1")).await.0,
+            400,
+            "{route}"
+        );
+    }
+}
+
 // @verifies REQ-0090: malformed envelopes and invalid documents leave no partial writes.
 #[tokio::test]
 async fn rejects_invalid_policy_batches_before_storage() {

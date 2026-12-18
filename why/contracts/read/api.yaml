@@ -252,6 +252,16 @@ contracts:
       - REQ-0078
       - REQ-0080
       - REQ-0092
+  - id: CON-0049
+    name: Registered Policy Version
+    document: policy-registration.md
+    schema: policy-registration.schema.json
+    requirements:
+      - REQ-0063
+      - REQ-0078
+      - REQ-0080
+      - REQ-0117
+      - REQ-0141
   - id: CON-0036
     name: Policy Bindings and History
     document: policy-bindings.md

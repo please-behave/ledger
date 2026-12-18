@@ -58,6 +58,7 @@ pub async fn cases(
         ("owner", bound.owner.as_str()),
     ];
     reads.push(uri("/v1/policy-bindings/summary", binding_query));
+    reads.push(policy_version_read(router, &uri("/v1/policy-registrations", policy)).await?);
     let reports = report_reads(&binding_query, &policy, &set, &required);
     reads.push(rule_series_read(router, &reports[0]).await?);
     reads.extend(reports);
@@ -180,6 +181,24 @@ fn report_reads<'a>(
         [("repository", repository), ("date", today.as_str())],
     ));
     reads
+}
+
+/// The read of the highest registered version of the policy that `history`, the registration
+/// history of its source, names.
+async fn policy_version_read(router: &Router, history: &str) -> Result<String> {
+    let registrations: Value = serde_json::from_slice(&get(router, history).await?)?;
+    let Some(version) = registrations["highest_version"].as_str() else {
+        anyhow::bail!("the registration history of the bound policy has no version");
+    };
+    let detail = history.replacen(
+        "/v1/policy-registrations?",
+        "/v1/policy-registrations/detail?",
+        1,
+    );
+    let selection = Serializer::new(String::new())
+        .append_pair("version", version)
+        .finish();
+    Ok(format!("{detail}&{selection}"))
 }
 
 /// The read of `report`, the rule effectiveness report of the owner, with the series of the rule

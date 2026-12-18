@@ -1,0 +1,15 @@
+id: REQ-0141
+name: Read a Registered Policy Version
+area: policies
+description: >-
+  For a source repository the viewer can see, the ledger must return the
+  registered policy version that the requested numeric version names at the
+  requested directory and branch, with its declared version, commit, digest and
+  registration time and its document as registered. An unknown source, an
+  unknown version and a source the viewer cannot see must read as unknown.
+rationale: >-
+  A viewer sees the classes, assignments and waivers that a registered version
+  declared, also for versions registered before, while private repository
+  contents follow the viewer's access.
+decisions:
+  - why:DEC-0044

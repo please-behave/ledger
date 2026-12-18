@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Registered policy version",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "source",
+    "path",
+    "ref",
+    "version",
+    "commit",
+    "digest",
+    "registered_at",
+    "document"
+  ],
+  "properties": {
+    "source": {
+      "$ref": "../ingest/rule-set-registration.schema.json#/$defs/source"
+    },
+    "path": {
+      "$ref": "../ingest/rule-set-registration.schema.json#/$defs/path"
+    },
+    "ref": {
+      "$ref": "../ingest/policy-registration.schema.json#/$defs/branchRef"
+    },
+    "version": {
+      "$ref": "policy-registrations.schema.json#/properties/registrations/items/properties/version"
+    },
+    "commit": {
+      "$ref": "policy-registrations.schema.json#/properties/registrations/items/properties/commit"
+    },
+    "digest": {
+      "$ref": "policy-registrations.schema.json#/properties/registrations/items/properties/digest"
+    },
+    "registered_at": {
+      "$ref": "policy-registrations.schema.json#/properties/registrations/items/properties/registered_at"
+    },
+    "document": {
+      "$ref": "../ingest/policy-document.schema.json"
+    }
+  }
+}
