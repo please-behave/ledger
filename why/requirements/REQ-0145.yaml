@@ -1,0 +1,20 @@
+id: REQ-0145
+name: Read Where a Rule Failed
+area: rules
+description: >-
+  `GET /v1/rules/failures` must list, for one rule identity and, when given,
+  one version and one execution point, each repository the viewer can see in
+  which the rule had a FAIL or ERROR result within the period, with its runs,
+  failures, the errors among them, the receipt time of the newest failure and
+  the identifier of the newest attestation in which the rule's result was
+  FAIL, or of the newest with ERROR when there is none. Entries are ranked by
+  failures and then the newest failure, descending, at most 100 with their
+  total and the number of visible repositories in which the rule ran within the
+  period. Runs and failures count as in the rule effectiveness report. An
+  unknown rule and a rule that never failed return an empty list.
+rationale: >-
+  A person who suspects a rule gets from the rule to the repositories where it
+  fails and to a failing run there, without searching the attestation list by
+  hand, and a viewer learns nothing about repositories they cannot see.
+decisions:
+  - why:DEC-0048

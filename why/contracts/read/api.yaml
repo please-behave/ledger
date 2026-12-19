@@ -370,3 +370,12 @@ contracts:
       - REQ-0117
       - REQ-0130
       - REQ-0137
+  - id: CON-0050
+    name: Where a Rule Failed
+    document: rule-failures.md
+    schema: rule-failures.schema.json
+    requirements:
+      - REQ-0063
+      - REQ-0078
+      - REQ-0080
+      - REQ-0145

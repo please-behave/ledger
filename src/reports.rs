@@ -1020,6 +1020,73 @@ async fn rule_series(
     }))
 }
 
+/// One rule identity and, when given, one version and one execution point of it, as the read of
+/// where a rule failed selects it.
+pub(crate) struct RuleFilter {
+    pub source: String,
+    pub path: String,
+    pub id: String,
+    pub version: Option<String>,
+    pub execution_point: Option<String>,
+}
+
+#[derive(FromRow)]
+struct RuleFailureRow {
+    repository: Option<String>,
+    runs: Option<i64>,
+    failures: Option<i64>,
+    errors: Option<i64>,
+    last_failure_at: Option<String>,
+    failed_attestation: Option<String>,
+    errored_attestation: Option<String>,
+    total: i64,
+    ran: i64,
+}
+
+/// The visible repositories in which the rule failed within the period, ranked by failures and
+/// then the last failure, with the newest attestation in which the rule failed in each, the
+/// number of those repositories and the number of visible repositories in which the rule ran.
+pub(crate) async fn rule_failures(
+    pool: &PgPool,
+    rule: &RuleFilter,
+    period: &Period,
+    visible: Visibility,
+) -> Result<Value, sqlx::Error> {
+    let every_visible = Scope::Selection {
+        organization: None,
+        mine: false,
+        filters: SelectionFilters::default(),
+    };
+    let rows = bind_report(
+        report_statement!("rule_failures.sql"),
+        visible,
+        &every_visible,
+        period,
+    )
+    .bind(&rule.source)
+    .bind(&rule.path)
+    .bind(&rule.id)
+    .bind(&rule.version)
+    .bind(&rule.execution_point)
+    .bind(MAX_RANKED)
+    .fetch_all(pool)
+    .await?;
+    let (mut total, mut ran, mut entries) = (0, 0, Vec::new());
+    for row in &rows {
+        let row = RuleFailureRow::from_row(row)?;
+        (total, ran) = (row.total, row.ran);
+        if let Some(repository) = row.repository {
+            entries.push(json!({
+                "repository": repository, "runs": row.runs, "failures": row.failures,
+                "errors": row.errors, "last_failure_at": row.last_failure_at,
+                "failed_attestation": row.failed_attestation,
+                "errored_attestation": row.errored_attestation
+            }));
+        }
+    }
+    Ok(json!({ "repositories": ran, "total": total, "entries": entries }))
+}
+
 #[derive(FromRow)]
 struct FrictionRow {
     day: NaiveDate,

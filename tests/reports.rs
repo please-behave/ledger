@@ -2521,3 +2521,324 @@ async fn the_hook_coverage_report_shares_checked_commits_with_local_runs() {
         (&json!(0), &json!(0), &Value::Null)
     );
 }
+
+impl World {
+    /// An agent run at `point` in `repository` of the owner acme with one result per rule ID,
+    /// version and status, and the identifier of its attestation.
+    async fn attest(
+        &self,
+        repository: &str,
+        point: &str,
+        results: &[(&str, &str, &str)],
+    ) -> String {
+        let results: Vec<Value> = results
+            .iter()
+            .map(|(id, version, status)| {
+                let mut metadata = rule(id);
+                metadata["version"] = json!(version);
+                metadata["digest"] = json!("sha256:rule");
+                json!({ "id": id, "kind": "check", "status": status, "rule": metadata })
+            })
+            .collect();
+        self.submit(
+            "/v1/attestations",
+            json!({
+                "sender": DEVELOPER,
+                "attestation": {
+                    "schema_version": 1, "repository": format!("github.com/acme/{repository}"),
+                    "commit": sha('9'), "agent": "claude", "execution_points": [point],
+                    "overall": "FAIL", "results": results
+                }
+            }),
+        )
+        .await;
+        sqlx::query_scalar(
+            "select id::text from attestations order by received_at desc, id desc limit 1",
+        )
+        .fetch_one(&self.pool)
+        .await
+        .expect("the newest attestation")
+    }
+
+    async fn rule_failures_as(&self, viewer: i64, query: &str) -> (u16, Value) {
+        let (status, body) = self
+            .read_as(viewer, format!("/v1/rules/failures?{query}"))
+            .await;
+        if status == 200 {
+            let errors: Vec<String> = validator("rule-failures")
+                .iter_errors(&body)
+                .map(|error| error.to_string())
+                .collect();
+            assert!(errors.is_empty(), "{errors:?}: {body}");
+        }
+        (status, body)
+    }
+
+    async fn rule_failures(&self, query: &str) -> Value {
+        let (status, body) = self.rule_failures_as(VIEWER, query).await;
+        assert_eq!(status, 200, "{query}: {body}");
+        body
+    }
+}
+
+fn lint(rest: &str) -> String {
+    format!("rule_source={RULES}&rule_path=checks&rule_id=lint&{rest}")
+}
+
+/// The failures of the entries of a read of where a rule failed, by repository.
+fn failures_by_repository(read: &Value) -> Vec<(String, i64)> {
+    read["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .map(|entry| {
+            (
+                entry["repository"]
+                    .as_str()
+                    .expect("a repository")
+                    .to_owned(),
+                entry["failures"].as_i64().expect("failures"),
+            )
+        })
+        .collect()
+}
+
+// @verifies REQ-0145: the visible repositories in which a rule failed are ranked by failures with runs, errors apart, the newest failure and the newest attestation with FAIL, or with ERROR when there is no FAIL; a repository the viewer cannot see counts nowhere, and the failures sum to those of the rule effectiveness report.
+#[tokio::test]
+async fn the_rule_failures_read_lists_where_a_rule_failed() {
+    let mut world = World::start().await;
+    world
+        .sync(
+            "acme",
+            &[
+                ("a", &[VIEWER], json!({})),
+                ("b", &[VIEWER], json!({})),
+                ("c", &[STRANGER], json!({})),
+                ("d", &[VIEWER], json!({})),
+            ],
+        )
+        .await;
+    world
+        .attest(
+            "a",
+            "pre-commit",
+            &[("lint", "1.0", "FAIL"), ("test", "1.0", "PASS")],
+        )
+        .await;
+    let errored_before = world
+        .attest("a", "pre-commit", &[("lint", "1.0", "ERROR")])
+        .await;
+    let newest_fail = world
+        .attest("a", "pre-commit", &[("lint", "1.0", "FAIL")])
+        .await;
+    world
+        .attest("a", "pre-commit", &[("lint", "1.0", "PASS")])
+        .await;
+    let only_error = world
+        .attest("b", "pre-commit", &[("lint", "1.0", "ERROR")])
+        .await;
+    world
+        .attest("c", "pre-commit", &[("lint", "1.0", "FAIL")])
+        .await;
+    world
+        .attest("d", "pre-commit", &[("lint", "1.0", "PASS")])
+        .await;
+    let times: Vec<(String, String)> = sqlx::query_as(
+        "select id::text, to_char(received_at at time zone 'utc', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')
+         from attestations",
+    )
+    .fetch_all(&world.pool)
+    .await
+    .expect("receipt times");
+    let time = |id: &str| {
+        times
+            .iter()
+            .find(|(attestation, _)| attestation == id)
+            .map(|(_, at)| at.clone())
+            .expect("a stored attestation")
+    };
+
+    let read = world.rule_failures(&lint(&period(-7, 0))).await;
+    assert_eq!(
+        read,
+        json!({
+            "repositories": 3, "total": 2,
+            "entries": [
+                {
+                    "repository": "github.com/acme/a", "runs": 4, "failures": 3, "errors": 1,
+                    "last_failure_at": time(&newest_fail), "failed_attestation": newest_fail,
+                    "errored_attestation": null
+                },
+                {
+                    "repository": "github.com/acme/b", "runs": 1, "failures": 1, "errors": 1,
+                    "last_failure_at": time(&only_error), "failed_attestation": null,
+                    "errored_attestation": only_error
+                }
+            ]
+        })
+    );
+    assert_ne!(errored_before, newest_fail);
+
+    let effectiveness = world
+        .report("rule-effectiveness", &format!("all=true&{}", period(-7, 0)))
+        .await;
+    let reported: i64 = effectiveness["failed"]["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .filter(|entry| entry["rule"]["id"] == "lint")
+        .map(|entry| entry["failures"].as_i64().expect("failures"))
+        .sum();
+    let listed: i64 = failures_by_repository(&read)
+        .iter()
+        .map(|(_, failures)| failures)
+        .sum();
+    assert_eq!(listed, reported);
+
+    let (status, hidden) = world
+        .rule_failures_as(STRANGER, &lint(&period(-7, 0)))
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        failures_by_repository(&hidden),
+        [("github.com/acme/c".to_owned(), 1)]
+    );
+    assert_eq!(hidden["repositories"], 1);
+
+    let earlier = world.rule_failures(&lint(&period(-7, -1))).await;
+    assert_eq!(
+        earlier,
+        json!({ "repositories": 0, "total": 0, "entries": [] })
+    );
+}
+
+// @verifies REQ-0145: a version and an execution point select only the results of that version and of attestations at that point, an unknown rule or one that never failed returns an empty list, and malformed rule or period parameters return 400.
+#[tokio::test]
+async fn the_rule_failures_read_selects_a_version_and_an_execution_point() {
+    let mut world = World::start().await;
+    world
+        .sync(
+            "acme",
+            &[("a", &[VIEWER], json!({})), ("b", &[VIEWER], json!({}))],
+        )
+        .await;
+    let old = world
+        .attest("a", "pre-commit", &[("lint", "1.0", "FAIL")])
+        .await;
+    let new = world
+        .attest("a", "pre-push", &[("lint", "2.0", "FAIL")])
+        .await;
+    world
+        .attest("b", "pre-push", &[("lint", "2.0", "PASS")])
+        .await;
+    let attestations = |read: &Value| -> Vec<Value> {
+        read["entries"]
+            .as_array()
+            .expect("entries")
+            .iter()
+            .map(|entry| entry["failed_attestation"].clone())
+            .collect()
+    };
+
+    let every = world.rule_failures(&lint(&period(-1, 0))).await;
+    assert_eq!(every["entries"][0]["failures"], 2);
+    assert_eq!(attestations(&every), [json!(new)]);
+    let version = world
+        .rule_failures(&lint(&format!("rule_version=1.0&{}", period(-1, 0))))
+        .await;
+    assert_eq!(
+        (attestations(&version), &version["repositories"]),
+        (vec![json!(old)], &json!(1))
+    );
+    let point = world
+        .rule_failures(&lint(&format!(
+            "execution_point=pre-push&{}",
+            period(-1, 0)
+        )))
+        .await;
+    assert_eq!(
+        (attestations(&point), &point["repositories"]),
+        (vec![json!(new)], &json!(2))
+    );
+    let both = world
+        .rule_failures(&lint(&format!(
+            "rule_version=1.0&execution_point=pre-push&{}",
+            period(-1, 0)
+        )))
+        .await;
+    assert_eq!(
+        both,
+        json!({ "repositories": 0, "total": 0, "entries": [] })
+    );
+
+    let empty = json!({ "repositories": 0, "total": 0, "entries": [] });
+    let unknown = format!(
+        "rule_source={RULES}&rule_path=checks&rule_id=unknown&{}",
+        period(-1, 0)
+    );
+    assert_eq!(world.rule_failures(&unknown).await, empty);
+    let passing = format!(
+        "rule_source={RULES}&rule_path=checks&rule_id=test&{}",
+        period(-1, 0)
+    );
+    assert_eq!(world.rule_failures(&passing).await, empty);
+
+    for query in [
+        period(-1, 0),
+        lint("from=2020-01-01"),
+        format!("rule_source={RULES}&rule_path=checks&{}", period(-1, 0)),
+        format!(
+            "rule_source=&rule_path=&rule_id=lint&rule_version=1.0&{}",
+            period(-1, 0)
+        ),
+        lint(&format!("rule_version=1&{}", period(-1, 0))),
+        lint(&format!("execution_point=&{}", period(-1, 0))),
+        lint(&format!("rule_id=test&{}", period(-1, 0))),
+        lint(&format!("from={}&to={}", day(-400), day(0))),
+        lint(&format!("from={}&to={}", day(0), day(1))),
+        lint(&format!("outcome=FAIL&{}", period(-1, 0))),
+        lint(&format!("all=true&{}", period(-1, 0))),
+    ] {
+        assert_eq!(
+            world.rule_failures_as(VIEWER, &query).await.0,
+            400,
+            "{query}"
+        );
+    }
+    let without_metadata = format!("rule_source=&rule_path=&rule_id=lint&{}", period(-1, 0));
+    assert_eq!(world.rule_failures(&without_metadata).await, empty);
+}
+
+// @verifies REQ-0145: at most 100 repositories are listed, ranked by failures and then the newest failure, with the total of all in which the rule failed.
+#[tokio::test]
+async fn the_rule_failures_read_lists_at_most_one_hundred_with_the_total() {
+    let mut world = World::start().await;
+    let names: Vec<String> = (0..102).map(|number| format!("r{number:03}")).collect();
+    let repositories: Vec<(&str, &[i64], Value)> = names
+        .iter()
+        .map(|name| (name.as_str(), &[VIEWER][..], json!({})))
+        .collect();
+    world.sync("acme", &repositories).await;
+    for name in &names {
+        world
+            .attest(name, "pre-commit", &[("lint", "1.0", "FAIL")])
+            .await;
+    }
+    world
+        .attest("r000", "pre-commit", &[("lint", "1.0", "FAIL")])
+        .await;
+
+    let read = world.rule_failures(&lint(&period(-1, 0))).await;
+    assert_eq!(
+        (&read["total"], &read["repositories"]),
+        (&json!(102), &json!(102))
+    );
+    let listed = failures_by_repository(&read);
+    assert_eq!(listed.len(), 100);
+    assert_eq!(listed[0], ("github.com/acme/r000".to_owned(), 2));
+    assert_eq!(
+        (listed[1].0.as_str(), listed[99].0.as_str()),
+        ("github.com/acme/r101", "github.com/acme/r003"),
+        "ties are ranked by the newest failure"
+    );
+}

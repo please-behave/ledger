@@ -106,6 +106,7 @@ files:
   - src/report_hook_friction.sql
   - src/report_hook_friction_rules.sql
   - src/report_hook_coverage.sql
+  - src/rule_failures.sql
   - migrations/20261121000000_create_attestations.sql
   - migrations/20261122000000_add_rule_identity.sql
   - migrations/20261122000001_index_rule_identity_version.sql
@@ -220,6 +221,7 @@ requirements:
   - REQ-0126
   - REQ-0143
   - REQ-0144
+  - REQ-0145
   - REQ-0127
   - REQ-0128
   - REQ-0129

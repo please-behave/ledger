@@ -61,6 +61,7 @@ pub async fn cases(
     reads.push(policy_version_read(router, &uri("/v1/policy-registrations", policy)).await?);
     let reports = report_reads(&binding_query, &policy, &set, &required);
     reads.push(rule_series_read(router, &reports[0]).await?);
+    reads.push(rule_failures_read(router).await?);
     reads.extend(reports);
     if let Some((repository, commit)) = &busy {
         let pushed = [("repository", repository.as_str()), ("commit", *commit)];
@@ -286,6 +287,38 @@ async fn rule_series_read(router: &Router, report: &str) -> Result<String> {
         ])
         .finish();
     Ok(format!("{report}&{selection}"))
+}
+
+/// Where the rule with the most failures in every visible repository failed, over the longest
+/// period of the reports, in all its versions and at every execution point.
+async fn rule_failures_read(router: &Router) -> Result<String> {
+    let last = crate::dataset::epoch().date_naive() + chrono::TimeDelta::days(34);
+    let first = (last - chrono::TimeDelta::days(399)).to_string();
+    let last = last.to_string();
+    let period = [("from", first.as_str()), ("to", last.as_str())];
+    let report = uri(
+        "/v1/reports/rule-effectiveness",
+        [("all", "true")].into_iter().chain(period),
+    );
+    let ranked: Value = serde_json::from_slice(&get(router, &report).await?)?;
+    let rule = &ranked["failed"]["entries"][0]["rule"];
+    let (Some(source), Some(path), Some(id)) = (
+        rule["source"].as_str(),
+        rule["path"].as_str(),
+        rule["id"].as_str(),
+    ) else {
+        anyhow::bail!("the rule effectiveness report of every repository lists no failed rule");
+    };
+    Ok(uri(
+        "/v1/rules/failures",
+        [
+            ("rule_source", source),
+            ("rule_path", path),
+            ("rule_id", id),
+        ]
+        .into_iter()
+        .chain(period),
+    ))
 }
 
 /// The values of a scope under the parameter names of the reports.

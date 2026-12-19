@@ -88,6 +88,7 @@ fn router_with_policy_limits(
         .route("/v1/deployments", get(deployments))
         .route("/v1/rules", get(rules))
         .route("/v1/rules/detail", get(rule_detail))
+        .route("/v1/rules/failures", get(rule_failures))
         .route("/v1/viewer/access", get(viewer_access))
         .route("/v1/rule-sets", get(rule_sets))
         .route("/v1/rule-sets/detail", get(rule_set_detail))
@@ -1291,11 +1292,7 @@ impl ReportQuery {
         ) {
             (None, None, None, None, None) => Ok(None),
             (Some(source), Some(path), Some(id), Some(version), Some(execution_point)) => {
-                let without_metadata = source.is_empty() && path.is_empty() && version.is_empty();
-                let with_metadata = valid_rule_identity(&source, &path, &id)
-                    && (version.is_empty() || valid_version(&version));
-                let named = |value: &str| !value.is_empty() && !value.contains('\0');
-                if (without_metadata || with_metadata) && named(&id) && named(&execution_point) {
+                if valid_rule_key(&source, &path, &id, Some(&version), Some(&execution_point)) {
                     Ok(Some(RuleKey {
                         source,
                         path,
@@ -1319,12 +1316,7 @@ impl ReportQuery {
         if self.rank.is_some() || self.outcomes.is_some() {
             return Err(StatusCode::BAD_REQUEST);
         }
-        let first = report_date(&self.from)?;
-        let last = report_date(&self.to)?;
-        let days = (last - first).num_days();
-        if !(0..reports::MAX_PERIOD_DAYS).contains(&days) {
-            return Err(StatusCode::BAD_REQUEST);
-        }
+        let period = report_period(&self.from, &self.to)?;
         let selected = |flag: Option<String>| match flag.as_deref() {
             None => Ok(false),
             Some("true") => Ok(true),
@@ -1392,7 +1384,37 @@ impl ReportQuery {
             ) if valid_rule_identity(&source, &path, &id) => Scope::RuleSet { source, path, id },
             _ => return Err(StatusCode::BAD_REQUEST),
         };
-        Ok((scope, Period { first, last }))
+        Ok((scope, period))
+    }
+}
+
+/// The rule that a rule source, path, ID and, when given, version and execution point name, with
+/// the bounds of the rule effectiveness report. A rule without metadata has an empty source, path
+/// and version.
+fn valid_rule_key(
+    source: &str,
+    path: &str,
+    id: &str,
+    version: Option<&str>,
+    execution_point: Option<&str>,
+) -> bool {
+    let version = version.unwrap_or_default();
+    let without_metadata = source.is_empty() && path.is_empty() && version.is_empty();
+    let with_metadata =
+        valid_rule_identity(source, path, id) && (version.is_empty() || valid_version(version));
+    let named = |value: &str| !value.is_empty() && !value.contains('\0');
+    (without_metadata || with_metadata) && named(id) && execution_point.is_none_or(named)
+}
+
+/// A period of at most 400 days from `from` to `to` that ends no later than today in UTC.
+fn report_period(from: &str, to: &str) -> Result<Period, StatusCode> {
+    let first = report_date(from)?;
+    let last = report_date(to)?;
+    let days = (last - first).num_days();
+    if (0..reports::MAX_PERIOD_DAYS).contains(&days) {
+        Ok(Period { first, last })
+    } else {
+        Err(StatusCode::BAD_REQUEST)
     }
 }
 
@@ -1555,6 +1577,46 @@ async fn rule_effectiveness_report(
     };
     let (scope, period) = query.parse_scope()?;
     reports::rule_effectiveness(&pool, &scope, &period, rule.as_ref(), by_errors, visible.0)
+        .await
+        .map(Json)
+        .map_err(|error| read_failure(&error))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RuleFailuresQuery {
+    rule_source: String,
+    rule_path: String,
+    rule_id: String,
+    rule_version: Option<String>,
+    execution_point: Option<String>,
+    from: String,
+    to: String,
+}
+
+async fn rule_failures(
+    State(pool): State<PgPool>,
+    visible: Visible,
+    Query(query): Query<RuleFailuresQuery>,
+) -> Result<Json<Value>, StatusCode> {
+    if !valid_rule_key(
+        &query.rule_source,
+        &query.rule_path,
+        &query.rule_id,
+        query.rule_version.as_deref(),
+        query.execution_point.as_deref(),
+    ) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let period = report_period(&query.from, &query.to)?;
+    let rule = reports::RuleFilter {
+        source: query.rule_source,
+        path: query.rule_path,
+        id: query.rule_id,
+        version: query.rule_version,
+        execution_point: query.execution_point,
+    };
+    reports::rule_failures(&pool, &rule, &period, visible.0)
         .await
         .map(Json)
         .map_err(|error| read_failure(&error))
