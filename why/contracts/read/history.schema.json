@@ -11,9 +11,16 @@
   },
   "$defs": {
     "filters": {
-      "description": "Decoded repeatable query filters. Each array item represents a separate occurrence.",
+      "description": "Decoded query filters. Each array item of a repeatable filter represents a separate occurrence; each rule parameter occurs at most once, and `rule_version` and `rule_status` require the rule identity.",
       "type": "object",
       "additionalProperties": false,
+      "dependentRequired": {
+        "rule_source": ["rule_path", "rule_id"],
+        "rule_path": ["rule_source", "rule_id"],
+        "rule_id": ["rule_source", "rule_path"],
+        "rule_version": ["rule_source", "rule_path", "rule_id"],
+        "rule_status": ["rule_source", "rule_path", "rule_id"]
+      },
       "properties": {
         "sender": { "$ref": "#/$defs/textFilter" },
         "overall": {
@@ -24,6 +31,11 @@
         },
         "execution_point": { "$ref": "#/$defs/textFilter" },
         "context": { "$ref": "#/$defs/textFilter" },
+        "rule_source": { "type": "string", "maxLength": 256 },
+        "rule_path": { "type": "string", "maxLength": 256 },
+        "rule_id": { "type": "string", "minLength": 1, "not": { "pattern": "\\u0000" } },
+        "rule_version": { "type": "string", "maxLength": 64 },
+        "rule_status": { "$ref": "attestation.schema.json#/properties/results/items/properties/status" },
         "q": {
           "$ref": "#/$defs/textFilter",
           "items": {

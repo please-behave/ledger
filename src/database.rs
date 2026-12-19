@@ -2275,8 +2275,22 @@ pub(crate) struct HistoryFilters {
     pub execution_points: Vec<String>,
     pub contexts: Vec<String>,
     pub search_terms: Vec<Vec<String>>,
+    pub rule: Option<RuleResultFilter>,
 }
 
+/// A rule identity, keyed as the rule result aggregates key it, and optionally a version of it and
+/// the status of its result.
+pub(crate) struct RuleResultFilter {
+    pub source: String,
+    pub path: String,
+    pub id: String,
+    pub version: Option<String>,
+    pub status: Option<String>,
+}
+
+// The rule filter is a scalar subquery with `limit 1` rather than `exists`: PostgreSQL turns an
+// `exists` into a hashed subplan over every stored result, while the page needs only the results
+// of the attestations it walks through.
 pub(crate) async fn attestation_history(
     pool: &PgPool,
     before: Option<Uuid>,
@@ -2303,6 +2317,15 @@ pub(crate) async fn attestation_history(
                     and strpos(lower(sender), lower(term)) = 0 \
               ) \
           )) \
+          and ($11::text is null or ( \
+              select true from attestation_results as r \
+              where r.attestation_id = attestations.id \
+                and coalesce(r.rule_source, '') = $11 and coalesce(r.rule_path, '') = $12 \
+                and coalesce(r.rule_local_id, r.rule_id) = $13 \
+                and ($14::text is null or coalesce(r.rule_version, '') = $14) \
+                and ($15::text is null or r.status = $15) \
+              limit 1 \
+          )) \
           order by id desc limit $2) a \
          order by a.id desc"
         ),
@@ -2319,6 +2342,11 @@ pub(crate) async fn attestation_history(
     .bind(&filters.contexts)
     .bind(visible.viewer)
     .bind(visible.max_age_seconds)
+    .bind(filters.rule.as_ref().map(|rule| &rule.source))
+    .bind(filters.rule.as_ref().map(|rule| &rule.path))
+    .bind(filters.rule.as_ref().map(|rule| &rule.id))
+    .bind(filters.rule.as_ref().and_then(|rule| rule.version.as_ref()))
+    .bind(filters.rule.as_ref().and_then(|rule| rule.status.as_ref()))
     .fetch_all(pool)
     .await
 }

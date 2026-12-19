@@ -2842,3 +2842,160 @@ async fn the_rule_failures_read_lists_at_most_one_hundred_with_the_total() {
         "ties are ranked by the newest failure"
     );
 }
+
+impl World {
+    /// The identifiers of a page of the attestation list as `viewer` reads it.
+    async fn listed_as(&self, viewer: i64, query: &str) -> Vec<String> {
+        let (status, body) = self
+            .read_as(viewer, format!("/v1/attestations?{query}"))
+            .await;
+        assert_eq!(status, 200, "{query}: {body}");
+        body.as_array()
+            .expect("a page")
+            .iter()
+            .map(|summary| summary["id"].as_str().expect("an id").to_owned())
+            .collect()
+    }
+}
+
+// @verifies REQ-0068: a rule alone, with a version and with the status of its result filters the attestation list to the attestations with such a result, combined with the repository and execution point filters, before each page and only over the visible repositories; the newest failing attestation that the read of where a rule failed names is in the list filtered by the rule and FAIL.
+#[tokio::test]
+async fn the_attestation_list_filters_by_a_rule_and_its_result() {
+    let mut world = World::start().await;
+    world
+        .sync(
+            "acme",
+            &[
+                ("a", &[VIEWER], json!({})),
+                ("b", &[VIEWER], json!({})),
+                ("c", &[STRANGER], json!({})),
+            ],
+        )
+        .await;
+    let first = world
+        .attest("a", "pre-commit", &[("lint", "1.0", "FAIL")])
+        .await;
+    let pushed = world
+        .attest("a", "pre-push", &[("lint", "2.0", "PASS")])
+        .await;
+    let other_rule = world
+        .attest("a", "pre-commit", &[("test", "1.0", "FAIL")])
+        .await;
+    let errored = world
+        .attest("b", "pre-commit", &[("lint", "1.0", "ERROR")])
+        .await;
+    let hidden = world
+        .attest("c", "pre-commit", &[("lint", "1.0", "FAIL")])
+        .await;
+    let newest = world
+        .attest(
+            "a",
+            "pre-commit",
+            &[("test", "1.0", "PASS"), ("lint", "1.0", "FAIL")],
+        )
+        .await;
+
+    assert_eq!(
+        world.listed_as(VIEWER, "").await,
+        [
+            newest.as_str(),
+            errored.as_str(),
+            other_rule.as_str(),
+            pushed.as_str(),
+            first.as_str()
+        ]
+    );
+    assert_eq!(
+        world.listed_as(VIEWER, &lint("")).await,
+        [
+            newest.as_str(),
+            errored.as_str(),
+            pushed.as_str(),
+            first.as_str()
+        ]
+    );
+    assert_eq!(
+        world.listed_as(VIEWER, &lint("rule_version=1.0")).await,
+        [newest.as_str(), errored.as_str(), first.as_str()]
+    );
+    assert_eq!(
+        world.listed_as(VIEWER, &lint("rule_status=FAIL")).await,
+        [newest.as_str(), first.as_str()]
+    );
+    assert_eq!(
+        world
+            .listed_as(VIEWER, &lint("rule_version=2.0&rule_status=FAIL"))
+            .await,
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        world
+            .listed_as(
+                VIEWER,
+                &lint("repository=github.com%2Facme%2Fa&execution_point=pre-push")
+            )
+            .await,
+        [pushed.as_str()]
+    );
+    let page = world.listed_as(VIEWER, &lint("limit=2")).await;
+    assert_eq!(page, [newest.as_str(), errored.as_str()]);
+    assert_eq!(
+        world
+            .listed_as(VIEWER, &lint(&format!("limit=2&before={}", page[1])))
+            .await,
+        [pushed.as_str(), first.as_str()]
+    );
+    assert_eq!(
+        world.listed_as(STRANGER, &lint("")).await,
+        [hidden.as_str()]
+    );
+    assert_eq!(
+        world
+            .listed_as(VIEWER, "rule_source=&rule_path=&rule_id=lint")
+            .await,
+        Vec::<String>::new()
+    );
+
+    let failures = world.rule_failures(&lint(&period(-1, 0))).await;
+    let named = failures["entries"][0]["failed_attestation"]
+        .as_str()
+        .expect("the newest failing attestation")
+        .to_owned();
+    assert_eq!(named, newest);
+    assert!(
+        world
+            .listed_as(
+                VIEWER,
+                &lint("rule_status=FAIL&repository=github.com%2Facme%2Fa")
+            )
+            .await
+            .contains(&named)
+    );
+}
+
+// @verifies REQ-0068: a status without a rule, an incomplete, repeated or invalid rule parameter and an unknown status return 400.
+#[tokio::test]
+async fn the_attestation_list_rejects_a_malformed_rule_filter() {
+    let world = World::start().await;
+    for query in [
+        "rule_status=FAIL".to_owned(),
+        "rule_id=lint".to_owned(),
+        format!("rule_source={RULES}&rule_id=lint"),
+        lint("rule_status=fail"),
+        lint("rule_status=FAIL&rule_status=PASS"),
+        lint("rule_version=1"),
+        lint("rule_id=test"),
+        "rule_source=&rule_path=&rule_id=lint&rule_version=1.0".to_owned(),
+        "rule_source=&rule_path=&rule_id=".to_owned(),
+        lint("execution_point=pre-commit&rule_execution_point=pre-commit"),
+    ] {
+        assert_eq!(
+            world
+                .read_as(VIEWER, format!("/v1/attestations?{query}"))
+                .await
+                .0,
+            400,
+            "{query}"
+        );
+    }
+}

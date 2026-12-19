@@ -2,6 +2,6 @@ id: REQ-0068
 name: Attestation History Filters
 area: attestations
 description: >-
-  `GET /v1/attestations` must apply the optional sender, overall status, execution point, context and text search filters before limiting each page. Repeated values of one filter must match by OR and distinct filters must match by AND. The context filter must match the exact stored context. Text search must match every term of a value case-insensitively against the stored repository or sender. Invalid filter values and violations of the occurrence or value length limits must return `400`.
+  `GET /v1/attestations` must apply the optional sender, overall status, execution point, context, text search and rule filters before limiting each page. The rule filter names one rule identity, optionally one version of it and optionally the status of its result, with the bounds of the rule effectiveness report, and keeps only attestations with a result of that rule, of that version and with that status; a status without a rule returns `400`. Repeated values of one filter must match by OR and distinct filters must match by AND. The context filter must match the exact stored context. Text search must match every term of a value case-insensitively against the stored repository or sender. Invalid filter values and violations of the occurrence or value length limits must return `400`.
 rationale: >-
   Readers can page through every matching attestation without first fetching the rest of the history.

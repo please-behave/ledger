@@ -751,6 +751,7 @@ impl HistoryPage {
     fn parse(query: Option<&str>) -> Option<Self> {
         let (mut limit, mut before, mut repository) = (None, None, None);
         let mut filters = database::HistoryFilters::default();
+        let mut rule = std::collections::BTreeMap::new();
         for pair in query
             .unwrap_or_default()
             .split('&')
@@ -787,15 +788,55 @@ impl HistoryPage {
                     let search = filter_value(pair, filters.search_terms.len())?;
                     filters.search_terms.push(search_terms(&search)?);
                 }
+                "rule_source" | "rule_path" | "rule_id" | "rule_version" | "rule_status" => {
+                    let (name, value) = form_urlencoded::parse(pair.as_bytes()).next()?;
+                    if rule.insert(name.into_owned(), value.into_owned()).is_some() {
+                        return None;
+                    }
+                }
                 _ => return None,
             }
         }
+        filters.rule = history_rule(rule).ok()?;
         Some(Self {
             limit: page_limit(limit).ok()?,
             before,
             repository,
             filters,
         })
+    }
+}
+
+/// The rule filter of the history read from its parameters, or none without them: a rule identity
+/// with the bounds of the rule effectiveness report, optionally a version of it and the status of
+/// its result. `400` for an incomplete or invalid rule, or a status without a rule.
+fn history_rule(
+    mut parameters: std::collections::BTreeMap<String, String>,
+) -> Result<Option<database::RuleResultFilter>, StatusCode> {
+    if parameters.is_empty() {
+        return Ok(None);
+    }
+    let mut required = |name| parameters.remove(name).ok_or(StatusCode::BAD_REQUEST);
+    let (source, path, id) = (
+        required("rule_source")?,
+        required("rule_path")?,
+        required("rule_id")?,
+    );
+    let version = parameters.remove("rule_version");
+    let status = parameters.remove("rule_status");
+    let known_status = status
+        .as_deref()
+        .is_none_or(|status| matches!(status, "PASS" | "FAIL" | "ERROR" | "NOT_RUN" | "WARN"));
+    if valid_rule_key(&source, &path, &id, version.as_deref(), None) && known_status {
+        Ok(Some(database::RuleResultFilter {
+            source,
+            path,
+            id,
+            version,
+            status,
+        }))
+    } else {
+        Err(StatusCode::BAD_REQUEST)
     }
 }
 

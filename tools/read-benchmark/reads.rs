@@ -62,6 +62,7 @@ pub async fn cases(
     let reports = report_reads(&binding_query, &policy, &set, &required);
     reads.push(rule_series_read(router, &reports[0]).await?);
     reads.push(rule_failures_read(router).await?);
+    reads.extend(rule_list_reads(router).await?);
     reads.extend(reports);
     if let Some((repository, commit)) = &busy {
         let pushed = [("repository", repository.as_str()), ("commit", *commit)];
@@ -319,6 +320,58 @@ async fn rule_failures_read(router: &Router) -> Result<String> {
         .into_iter()
         .chain(period),
     ))
+}
+
+/// A page of the attestation list filtered by the rule with the most results and by one with few
+/// among those that the rule effectiveness report of every visible repository lists over the
+/// longest period of the reports.
+async fn rule_list_reads(router: &Router) -> Result<Vec<String>> {
+    let last = crate::dataset::epoch().date_naive() + chrono::TimeDelta::days(34);
+    let first = (last - chrono::TimeDelta::days(399)).to_string();
+    let last = last.to_string();
+    let report = uri(
+        "/v1/reports/rule-effectiveness",
+        [
+            ("all", "true"),
+            ("from", first.as_str()),
+            ("to", last.as_str()),
+        ],
+    );
+    let ranked: Value = serde_json::from_slice(&get(router, &report).await?)?;
+    let mut runs: std::collections::BTreeMap<(String, String, String), i64> =
+        std::collections::BTreeMap::new();
+    for list in ["failed", "never_failed"] {
+        for entry in ranked[list]["entries"].as_array().into_iter().flatten() {
+            let rule = &entry["rule"];
+            let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+            *runs
+                .entry((
+                    text(&rule["source"]),
+                    text(&rule["path"]),
+                    text(&rule["id"]),
+                ))
+                .or_default() += entry["runs"].as_i64().unwrap_or_default();
+        }
+    }
+    let most = runs.iter().max_by_key(|(_, runs)| **runs);
+    let fewest = runs.iter().min_by_key(|(_, runs)| **runs);
+    let (Some((most, _)), Some((fewest, _))) = (most, fewest) else {
+        anyhow::bail!("the rule effectiveness report of every repository lists no rule");
+    };
+    Ok([most, fewest]
+        .into_iter()
+        .map(|(source, path, id)| {
+            uri(
+                "/v1/attestations",
+                [
+                    ("rule_source", source.as_str()),
+                    ("rule_path", path.as_str()),
+                    ("rule_id", id.as_str()),
+                    ("limit", "100"),
+                ],
+            )
+        })
+        .collect())
 }
 
 /// The values of a scope under the parameter names of the reports.
