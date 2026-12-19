@@ -181,3 +181,52 @@ async fn the_new_indexes_are_valid_after_migrating() {
         assert!(definition.contains(columns), "{index}: {definition}");
     }
 }
+
+#[tokio::test]
+async fn the_day_tables_accept_bounded_codes_after_migrating() {
+    let database = postgres().await;
+    let pool = ledger::database::connect(&database.url)
+        .await
+        .expect("connect");
+    ledger::database::migrate(&pool).await.expect("migrate");
+
+    sqlx::query(
+        "insert into repository_days
+             (repository, day, state, verdict, monitoring, met, failing, outdated, missing,
+              no_evidence, waived, seen)
+         values ($1, date '2026-12-01', 4, 2, 1, 3, 1, 0, 0, 0, 1, 15),
+                ($1, date '2026-12-02', null, null, null, 0, 0, 0, 0, 0, 0, 0)",
+    )
+    .bind(REPOSITORY)
+    .execute(&pool)
+    .await
+    .expect("store two days");
+    for (column, value) in [
+        ("state", 5),
+        ("verdict", 3),
+        ("monitoring", 2),
+        ("failing", -1),
+        ("seen", 16),
+    ] {
+        let stored = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "update repository_days set {column} = {value}
+             where repository = $1 and day = date '2026-12-02'"
+        )))
+        .bind(REPOSITORY)
+        .execute(&pool)
+        .await;
+        assert!(stored.is_err(), "{column} = {value} is out of range");
+    }
+
+    sqlx::query("insert into repository_days_closed (last_day) values (date '2026-12-02')")
+        .execute(&pool)
+        .await
+        .expect("record the last closed day");
+    assert!(
+        sqlx::query("insert into repository_days_closed (only_row, last_day) values (false, date '2026-12-03')")
+            .execute(&pool)
+            .await
+            .is_err(),
+        "the table holds one row"
+    );
+}
