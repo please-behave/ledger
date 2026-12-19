@@ -1091,6 +1091,153 @@ async fn the_overview_filters_by_assignment_and_outcome() {
     }
 }
 
+// @verifies REQ-0142: over each class of an owner's bound policy the overview lists as many entries as the summary counts members, and over a property the repositories whose known value is or contains it, archived ones only with `include_archived`.
+#[tokio::test]
+async fn the_overview_filters_by_class_and_custom_property() {
+    let (world, _database) = World::start().await;
+    for (name, archived, fork, properties) in [
+        ("app", false, false, Some(json!({ "tier": "critical" }))),
+        (
+            "lib",
+            false,
+            false,
+            Some(json!({ "tier": ["low", "critical"] })),
+        ),
+        ("tool", false, false, Some(json!({ "tier": "low" }))),
+        ("copy", false, true, Some(json!({ "tier": "critical" }))),
+        ("old", true, false, Some(json!({ "tier": "critical" }))),
+        ("new", false, false, None),
+    ] {
+        world.repository("acme", name, archived, fork).await;
+        if let Some(properties) = properties {
+            world.properties("acme", name, properties, "known").await;
+        }
+    }
+    world
+        .policy(
+            POLICY,
+            "1.0",
+            json!([assignment(
+                "tier",
+                &["tiers", "everyone", "listed"],
+                &[(day(-1), "1.0")]
+            )]),
+            json!({
+                "everyone": { "type": "all" },
+                "tiers": { "type": "attribute", "name": "tier", "values": ["critical"] },
+                "listed": {
+                    "type": "repositories",
+                    "repositories": ["github.com/acme/copy", "github.com/acme/old"]
+                }
+            }),
+        )
+        .await;
+    world.bind("acme", POLICY, "bound").await;
+    world.keep().await;
+
+    let class = |id: &str| {
+        format!(
+            "class_source=github.com%2Fgovernance%2Fpolicies&class_path=.&class_ref=refs%2Fheads%2Fmain&class_id={id}"
+        )
+    };
+    let repositories = |names: &[&str]| -> Vec<String> {
+        names
+            .iter()
+            .map(|name| format!("github.com/acme/{name}"))
+            .collect()
+    };
+    let classes = world.classes_of("acme", "1").await;
+    for counted in classes.as_array().expect("classes") {
+        let id = counted["id"].as_str().expect("id");
+        for archived in ["", "&include_archived=true"] {
+            assert_eq!(
+                world
+                    .listed(&format!("{}{archived}", class(id)), "1")
+                    .await
+                    .len() as u64,
+                counted["members"].as_u64().expect("members"),
+                "{id}{archived}"
+            );
+        }
+    }
+    assert_eq!(
+        world.listed(&class("everyone"), "1").await,
+        repositories(&["app", "lib", "new", "tool"])
+    );
+    assert_eq!(
+        world.listed(&class("tiers"), "1").await,
+        repositories(&["app", "lib"])
+    );
+    assert_eq!(
+        world.listed(&class("listed"), "1").await,
+        repositories(&["copy"])
+    );
+    assert_eq!(
+        world.listed(&class("listed"), "3").await,
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        world.listed("property=tier&value=critical", "1").await,
+        repositories(&["app", "copy", "lib"])
+    );
+    assert_eq!(
+        world
+            .listed("property=tier&value=critical&include_archived=true", "1")
+            .await,
+        repositories(&["app", "copy", "lib", "old"])
+    );
+    assert_eq!(
+        world.listed("property=tier&value=Critical", "1").await,
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        world
+            .listed(
+                &format!("{}&property=tier&value=low", class("everyone")),
+                "1"
+            )
+            .await,
+        repositories(&["lib", "tool"])
+    );
+    assert_eq!(
+        world
+            .listed(&format!("{}&{}", class("tiers"), filter(0, None)), "1")
+            .await,
+        repositories(&["app", "lib"])
+    );
+    assert_eq!(
+        world
+            .listed(&format!("property=tier&value=low&{}", filter(0, None)), "1")
+            .await,
+        repositories(&["lib", "tool"])
+    );
+    assert_eq!(world.listed("", "1").await.len(), 5);
+
+    for query in [
+        "class_source=github.com%2Fgovernance%2Fpolicies&class_path=.&class_ref=refs%2Fheads%2Fmain"
+            .to_owned(),
+        "class_id=tiers".to_owned(),
+        class("bad%20id"),
+        class(&"x".repeat(129)),
+        format!("{}&class_id=tiers", class("tiers")),
+        "class_source=nowhere&class_path=.&class_ref=refs%2Fheads%2Fmain&class_id=tiers".to_owned(),
+        "property=tier".to_owned(),
+        "value=critical".to_owned(),
+        "property=tier&value=".to_owned(),
+        format!("property=tier&value={}", "v".repeat(76)),
+        "property=tier&value=a%00b".to_owned(),
+        "property=tier&property=tier&value=low".to_owned(),
+    ] {
+        let address = world.address;
+        let path = format!("/v1/repositories/overview?{query}");
+        let (status, _) =
+            tokio::task::spawn_blocking(move || get_as(address, &path, &[("X-Viewer-Id", "1")]))
+                .await
+                .expect("the read finishes");
+        assert_eq!(status, 400, "{query}");
+    }
+}
+
 const EXCEPTIONS: &str = "github.com/governance/exceptions";
 
 fn waiver(repository: &str, set: &str, reason: &str, expires: &str) -> Value {

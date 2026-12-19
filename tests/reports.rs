@@ -127,11 +127,15 @@ impl World {
     }
 
     async fn bind(&self) {
+        self.bind_owner("acme").await;
+    }
+
+    async fn bind_owner(&self, owner: &str) {
         self.submit(
             "/v1/policy-bindings",
             json!({
                 "sender": "cockpit",
-                "owner": { "platform": "github", "host": "github.com", "owner": "acme" },
+                "owner": { "platform": "github", "host": "github.com", "owner": owner },
                 "policy": { "source": POLICY, "path": ".", "ref": REF },
                 "actor": ADMINISTRATOR.to_string(), "actor_name": "Ada"
             }),
@@ -634,6 +638,222 @@ async fn every_report_over_a_period_takes_a_selection() {
     }
 }
 
+/// A repository of a sync that the viewer sees with `permission`, a fork or archived as given, with
+/// its custom properties or, for null, with none stored.
+struct Classified<'a> {
+    name: &'a str,
+    permission: &'a str,
+    fork: bool,
+    archived: bool,
+    properties: Value,
+}
+
+async fn sync_classified(world: &World, owner: &str, repositories: &[Classified<'_>]) {
+    let completed_at = sync_now();
+    let entries: Vec<Value> = repositories
+        .iter()
+        .map(|repository| {
+            let viewer = if repository.permission.is_empty() {
+                user(STRANGER, "admin", true)
+            } else {
+                user(VIEWER, repository.permission, false)
+            };
+            let mut entry = inventory_entry(
+                repository.name,
+                repository.archived,
+                &access("all", completed_at, &[viewer]),
+            );
+            entry["fork"] = json!(repository.fork);
+            if !repository.properties.is_null() {
+                entry["properties"] = repository.properties.clone();
+            }
+            entry
+        })
+        .collect();
+    let mut body = sync_body(&format!("{owner}/*"), completed_at, &entries, &[]);
+    body["owner_administrators"] =
+        json!({ "coverage": "known", "read_at": completed_at, "users": [ADMINISTRATOR] });
+    let (status, receipt) = post_sync_body(world.address, &body).await;
+    assert_eq!(status, 204, "{receipt}");
+}
+
+/// Two owners that bind the policy and one that does not, with repositories of every kind of class
+/// membership and property value. The viewer can push to `acme/a` and `other/h` and does not see
+/// `acme/hidden`; the Rule Set of `acme/a` and `other/h` is failing.
+async fn class_world() -> World {
+    let world = World::start().await;
+    let repository = |name, permission, fork, archived, properties| Classified {
+        name,
+        permission,
+        fork,
+        archived,
+        properties,
+    };
+    let gold = || json!({ "tier": "gold" });
+    sync_classified(
+        &world,
+        "acme",
+        &[
+            repository("a", "push", false, false, gold()),
+            repository("b", "pull", false, false, json!({ "tier": "silver" })),
+            repository("fork", "pull", true, false, gold()),
+            repository("old", "pull", false, true, gold()),
+            repository("unknown", "pull", false, false, Value::Null),
+            repository("hidden", "", false, false, gold()),
+        ],
+    )
+    .await;
+    sync_classified(
+        &world,
+        "other",
+        &[
+            repository(
+                "g",
+                "pull",
+                false,
+                false,
+                json!({ "tier": ["silver", "gold"] }),
+            ),
+            repository("h", "push", false, false, json!({ "tier": "Gold" })),
+        ],
+    )
+    .await;
+    sync_classified(
+        &world,
+        "lone",
+        &[repository("l", "pull", false, false, gold())],
+    )
+    .await;
+    world
+        .register(
+            "1.0",
+            json!({
+                "classes": {
+                    "everyone": { "type": "all" },
+                    "gold": { "type": "attribute", "name": "tier", "values": ["gold"] },
+                    "listed": {
+                        "type": "repositories",
+                        "repositories": ["github.com/acme/fork", "github.com/other/g"]
+                    }
+                },
+                "assignments": [
+                    { "rule_set": set("base"), "classes": ["everyone", "listed"],
+                      "stages": [{ "date": day(-30).to_string(), "minimum_version": "1.0" }] }
+                ]
+            }),
+        )
+        .await;
+    world.bind_owner("acme").await;
+    world.bind_owner("other").await;
+    for repository in ["acme/a", "acme/b", "other/g", "other/h", "lone/l"] {
+        let outcome = if ["acme/a", "other/h"].contains(&repository) {
+            "failing"
+        } else {
+            "met"
+        };
+        world
+            .outcome(repository, "base", outcome, at(-10, 10))
+            .await;
+    }
+    world
+}
+
+fn class(id: &str) -> String {
+    format!("class_source={POLICY}&class_path=.&class_ref={REF}&class_id={id}")
+}
+
+// @verifies REQ-0130: a class of a policy selects the visible members of the class in the repositories of every owner that binds the policy, an `all` class without forks, a list class with them, and no archived repository or one with unknown properties; a property selects the visible repositories whose known value is or contains the value exactly.
+#[tokio::test]
+async fn a_report_selects_a_class_or_a_custom_property() {
+    let world = class_world().await;
+    let count = |filter: String| {
+        let world = &world;
+        async move {
+            world
+                .report("compliance", &format!("{filter}&{}", period(-5, -1)))
+                .await["repositories"]
+                .as_i64()
+                .expect("repositories")
+        }
+    };
+    assert_eq!(count(class("everyone")).await, 5, "a, b, unknown, g and h");
+    assert_eq!(
+        count(class("gold")).await,
+        2,
+        "a and the list of g, not h by case"
+    );
+    assert_eq!(count(class("listed")).await, 2, "the fork and g");
+    assert_eq!(count(class("missing")).await, 0);
+    assert_eq!(
+        count(format!(
+            "class_source={POLICY}&class_path=other&class_ref={REF}&class_id=everyone"
+        ))
+        .await,
+        0,
+        "a policy no owner binds"
+    );
+    assert_eq!(
+        count("property=tier&value=gold".to_owned()).await,
+        5,
+        "a, the fork, the archived old, g's list and the unbound l"
+    );
+    assert_eq!(count("property=tier&value=Gold".to_owned()).await, 1);
+    assert_eq!(count("property=team&value=gold".to_owned()).await, 0);
+
+    assert_eq!(count(format!("{}&{ACME}", class("everyone"))).await, 3);
+    assert_eq!(count(format!("{}&mine=true", class("everyone"))).await, 2);
+    assert_eq!(
+        count(format!("{}&property=tier&value=gold", class("everyone"))).await,
+        2,
+        "a and g"
+    );
+    assert_eq!(
+        count("property=tier&value=gold&platform=github&host=github.com&owner=other".to_owned())
+            .await,
+        1
+    );
+    assert_eq!(
+        count("property=tier&value=gold&mine=true".to_owned()).await,
+        1
+    );
+}
+
+// @verifies REQ-0130, REQ-0131, REQ-0132, REQ-0133, REQ-0135, REQ-0136, REQ-0137: each report over a period accepts a class or property selection.
+#[tokio::test]
+async fn every_report_over_a_period_takes_a_class_or_property() {
+    let world = class_world().await;
+    for (filter, repositories, failing) in [
+        (
+            class("everyone"),
+            5,
+            vec!["github.com/acme/a", "github.com/other/h"],
+        ),
+        (
+            "property=tier&value=gold".to_owned(),
+            5,
+            vec!["github.com/acme/a"],
+        ),
+    ] {
+        let query = format!("{filter}&{}", period(-5, -1));
+        let violations = world.report("violations", &query).await;
+        assert_eq!(violations["repositories"], repositories, "{query}");
+        assert_eq!(violating(&violations), failing, "{query}");
+        for report in [
+            "compliance",
+            "exemptions",
+            "rule-effectiveness",
+            "hook-friction",
+            "hook-coverage",
+        ] {
+            assert_eq!(
+                world.report(report, &query).await["repositories"],
+                repositories,
+                "{report}?{query}"
+            );
+        }
+    }
+}
+
 // @verifies REQ-0130: the reports of the state intervals state the day of the earliest interval that has begun over the visible repositories in scope, also before the period, and per owner for the compliance report.
 #[tokio::test]
 async fn the_interval_reports_state_the_first_recorded_day() {
@@ -716,7 +936,7 @@ async fn the_aggregate_reports_state_the_first_recorded_day() {
     }
 }
 
-// @verifies REQ-0130, REQ-0135, REQ-0136, REQ-0137: the scope and the period are validated, the period is at most 400 days up to today, and an invisible scope reports no repositories.
+// @verifies REQ-0130, REQ-0135, REQ-0136, REQ-0137: the scope, its class and property filters and the period are validated, the period is at most 400 days up to today, and an invisible scope reports no repositories.
 #[tokio::test]
 async fn a_report_takes_one_scope_and_a_bounded_period() {
     let world = compliance_world().await;
@@ -779,6 +999,39 @@ async fn a_report_takes_one_scope_and_a_bounded_period() {
             ),
             format!(
                 "{ACME}&rule_set_source={SETS}&rule_set_path=sets&rule_set_id=s1&{}",
+                period(-2, -1)
+            ),
+            format!(
+                "class_source={POLICY}&class_path=.&class_ref={REF}&{}",
+                period(-2, -1)
+            ),
+            format!("class_id=gold&{}", period(-2, -1)),
+            format!("{}&{}", class("bad id"), period(-2, -1)),
+            format!("{}&{}", class(&"x".repeat(129)), period(-2, -1)),
+            format!(
+                "class_source=no-source&class_path=.&class_ref={REF}&class_id=gold&{}",
+                period(-2, -1)
+            ),
+            format!("{}&class_id=gold&{}", class("gold"), period(-2, -1)),
+            format!("property=tier&{}", period(-2, -1)),
+            format!("value=gold&{}", period(-2, -1)),
+            format!("property=&value=gold&{}", period(-2, -1)),
+            format!("property=tier&value={}&{}", "v".repeat(76), period(-2, -1)),
+            format!("property=tier&value=a%00b&{}", period(-2, -1)),
+            format!("property=tier&value=gold&value=gold&{}", period(-2, -1)),
+            format!("{}&all=true&{}", class("gold"), period(-2, -1)),
+            format!("property=tier&value=gold&all=true&{}", period(-2, -1)),
+            format!(
+                "{}&repository=github.com/acme/a&{}",
+                class("gold"),
+                period(-2, -1)
+            ),
+            format!(
+                "property=tier&value=gold&policy_source={POLICY}&policy_path=.&policy_ref={REF}&{}",
+                period(-2, -1)
+            ),
+            format!(
+                "property=tier&value=gold&rule_set_source={SETS}&rule_set_path=sets&rule_set_id=s1&{}",
                 period(-2, -1)
             ),
         ] {
@@ -1099,7 +1352,10 @@ async fn the_exemption_report_lists_monitoring_and_waived_intervals() {
 fn rows_statement(series: &str, report: &str) -> String {
     format!(
         "select coalesce(jsonb_agg(to_jsonb(r)), '[]'::jsonb) from (
-             with visible as (select repository from repository_inventory), {}, {series}{report}
+             with visible as (select repository from repository_inventory), filtered as (
+                 select repository from visible
+                 where coalesce($10::text, $11::text, $12::text, $13::text, $14::text, $15::text) is not null
+             ), {}, {series}{report}
          ) as r",
         include_str!("../src/report_scope.sql")
     )
@@ -1123,6 +1379,12 @@ async fn report_rows(
         .bind(first)
         .bind(last)
         .bind(false)
+        .bind(None::<&str>)
+        .bind(None::<&str>)
+        .bind(None::<&str>)
+        .bind(None::<&str>)
+        .bind(None::<&str>)
+        .bind(None::<&str>)
         .bind(outcomes)
         .fetch_one(&world.pool)
         .await

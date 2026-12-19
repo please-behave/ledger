@@ -177,3 +177,21 @@ outcome. Naming only part of the assignment, an outcome without an assignment,
 an unknown outcome or a negative position returns `400`. The heartbeat summary
 covers the returned entries. The parameters are optional, so adding them keeps
 the compatibility version.
+
+## Class and property filters
+
+The query parameters `class_source`, `class_path`, `class_ref` and `class_id`
+name a class of a policy, and `property` and `value` a custom property value,
+with the values, the members and the `400` cases of the class and custom
+property filters of the report
+[selection](compliance-report.md#scope-and-period): all four class parameters
+or none, both property parameters or neither, each value in its format, and
+every parameter at most once. With them the overview contains only the entries
+of the visible repositories that the filter selects today. Over a class it
+lists exactly the repositories that the [policy compliance summary](policy-summary.md)
+counts as `members` of that class; archived repositories belong to no class,
+also with `include_archived=true`. A property filter selects archived
+repositories only with `include_archived=true`. The filters combine with each
+other, with `include_archived` and with the policy assignment filter, all with
+AND, and the heartbeat summary covers the returned entries. The parameters are
+optional, so adding them keeps the compatibility version.

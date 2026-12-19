@@ -1,6 +1,6 @@
 -- Requires the CTEs of `report_scope.sql` and `report_series.sql`. The failing intervals of each
 -- counted Rule Set of the repositories in scope that intersect the period, newest first, or with
--- `$10` = 'all' the intervals of every outcome but `not_required`, with the outcome that follows
+-- `$16` = 'all' the intervals of every outcome but `not_required`, with the outcome that follows
 -- each. An interval ends where the next one of its Rule Set begins and is open while none has. One
 -- that begins with the history of its repository may have begun before.
 history as (
@@ -15,7 +15,7 @@ select i.repository, i.rule_set_source, i.rule_set_path, i.rule_set_id,
        i.outcome, i.next_outcome, i.valid_from = h.began as history_start
 from rule_set_intervals as i
 join history as h on h.repository = i.repository
-where (i.outcome = 'failing' or ($10 = 'all' and i.outcome <> 'not_required'))
+where (i.outcome = 'failing' or ($16 = 'all' and i.outcome <> 'not_required'))
   and i.valid_from < (select ends from period)
   and (i.valid_until is null or i.valid_until > (select starts from period))
 order by i.valid_from desc, i.id desc

@@ -19,6 +19,7 @@ use crate::repository_monitoring::{
     self, MonitoringAction, MonitoringEvent, MonitoringOutcome, MonitoringRequest,
 };
 use crate::repository_overview::{self, AssignmentFilter, RepositoryOverview};
+use crate::repository_selection::{ClassFilter, PropertyFilter, SelectionFilters};
 use crate::rule_set_registration::{RuleSetRequest, SetOutcome};
 use crate::target_registration::{TargetOutcome, TargetRequest};
 use crate::viewer_access::{self, Visibility};
@@ -858,6 +859,12 @@ struct OverviewQuery {
     policy_ref: Option<String>,
     assignment: Option<i32>,
     outcome: Option<String>,
+    class_source: Option<String>,
+    class_path: Option<String>,
+    class_ref: Option<String>,
+    class_id: Option<String>,
+    property: Option<String>,
+    value: Option<String>,
 }
 
 impl OverviewQuery {
@@ -907,14 +914,30 @@ async fn repository_overview(
     State(pool): State<PgPool>,
     Extension(config): Extension<OverviewConfig>,
     visible: Visible,
-    Query(query): Query<OverviewQuery>,
+    Query(mut query): Query<OverviewQuery>,
 ) -> Result<Json<RepositoryOverview>, StatusCode> {
     let include_archived = query.include_archived;
+    let selection = selection_filters(
+        (
+            query.class_source.take(),
+            query.class_path.take(),
+            query.class_ref.take(),
+            query.class_id.take(),
+        ),
+        (query.property.take(), query.value.take()),
+    )?;
     let filter = query.filter()?;
-    repository_overview::read(&pool, &config, include_archived, visible.0, filter.as_ref())
-        .await
-        .map(Json)
-        .map_err(|error| read_failure(&error))
+    repository_overview::read(
+        &pool,
+        &config,
+        include_archived,
+        visible.0,
+        filter.as_ref(),
+        &selection,
+    )
+    .await
+    .map(Json)
+    .map_err(|error| read_failure(&error))
 }
 
 async fn viewer_access(
@@ -1230,6 +1253,12 @@ struct ReportQuery {
     rule_set_source: Option<String>,
     rule_set_path: Option<String>,
     rule_set_id: Option<String>,
+    class_source: Option<String>,
+    class_path: Option<String>,
+    class_ref: Option<String>,
+    class_id: Option<String>,
+    property: Option<String>,
+    value: Option<String>,
     from: String,
     to: String,
     rule_source: Option<String>,
@@ -1303,16 +1332,29 @@ impl ReportQuery {
         };
         let all = selected(self.all)?;
         let mine = selected(self.mine)?;
+        let filters = selection_filters(
+            (
+                self.class_source,
+                self.class_path,
+                self.class_ref,
+                self.class_id,
+            ),
+            (self.property, self.value),
+        )?;
+        let selecting = mine || !filters.is_empty();
         let scope = match (
             (self.platform, self.host, self.owner),
             self.repository,
             (self.policy_source, self.policy_path, self.policy_ref),
             (self.rule_set_source, self.rule_set_path, self.rule_set_id),
         ) {
-            ((None, None, None), None, (None, None, None), (None, None, None)) if all != mine => {
+            ((None, None, None), None, (None, None, None), (None, None, None))
+                if all != selecting =>
+            {
                 Scope::Selection {
                     organization: None,
                     mine,
+                    filters,
                 }
             }
             (
@@ -1323,8 +1365,9 @@ impl ReportQuery {
             ) if !all => Scope::Selection {
                 organization: Some(report_organization(platform, &host, &owner)?),
                 mine,
+                filters,
             },
-            _ if all || mine => return Err(StatusCode::BAD_REQUEST),
+            _ if all || selecting => return Err(StatusCode::BAD_REQUEST),
             ((None, None, None), Some(repository), (None, None, None), (None, None, None)) => {
                 Scope::Repository(report_repository(&repository)?.to_string())
             }
@@ -1334,17 +1377,7 @@ impl ReportQuery {
                 (Some(source), Some(path), Some(branch_ref)),
                 (None, None, None),
             ) => {
-                let policy = PolicySource {
-                    source,
-                    path,
-                    branch_ref,
-                };
-                if !policy.is_valid().map_err(|error| {
-                    tracing::error!(%error, "cannot validate the report policy");
-                    StatusCode::INTERNAL_SERVER_ERROR
-                })? {
-                    return Err(StatusCode::BAD_REQUEST);
-                }
+                let policy = report_policy(source, path, branch_ref)?;
                 Scope::Policy {
                     source: policy.source,
                     path: policy.path,
@@ -1369,6 +1402,70 @@ fn report_date(value: &str) -> Result<chrono::NaiveDate, StatusCode> {
         .ok()
         .filter(|date| value.len() == 10 && *date <= chrono::Utc::now().date_naive())
         .ok_or(StatusCode::BAD_REQUEST)
+}
+
+/// A policy that a report or filter names, valid as on policy registrations.
+fn report_policy(
+    source: String,
+    path: String,
+    branch_ref: String,
+) -> Result<PolicySource, StatusCode> {
+    let policy = PolicySource {
+        source,
+        path,
+        branch_ref,
+    };
+    if policy.is_valid().map_err(|error| {
+        tracing::error!(%error, "cannot validate the report policy");
+        StatusCode::INTERNAL_SERVER_ERROR
+    })? {
+        Ok(policy)
+    } else {
+        Err(StatusCode::BAD_REQUEST)
+    }
+}
+
+/// The class filter, all of the policy source, path, ref and class ID or none of them, and the
+/// custom property filter, a property name and value or neither, of a selection of repositories.
+fn selection_filters(
+    class: (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    ),
+    property: (Option<String>, Option<String>),
+) -> Result<SelectionFilters, StatusCode> {
+    let class = match class {
+        (None, None, None, None) => None,
+        (Some(source), Some(path), Some(branch_ref), Some(id)) if valid_class_id(&id) => {
+            let policy = report_policy(source, path, branch_ref)?;
+            Some(ClassFilter {
+                source: policy.source,
+                path: policy.path,
+                reference: policy.branch_ref,
+                id,
+            })
+        }
+        _ => return Err(StatusCode::BAD_REQUEST),
+    };
+    let text = |value: &str| (1..=75).contains(&value.chars().count()) && !value.contains('\0');
+    let property = match property {
+        (None, None) => None,
+        (Some(name), Some(value)) if text(&name) && text(&value) => {
+            Some(PropertyFilter { name, value })
+        }
+        _ => return Err(StatusCode::BAD_REQUEST),
+    };
+    Ok(SelectionFilters { class, property })
+}
+
+/// A class ID of a policy document: 1 to 128 ASCII letters, digits, underscores and hyphens.
+fn valid_class_id(id: &str) -> bool {
+    (1..=128).contains(&id.len())
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
 }
 
 /// The owner of an organization filter, valid as on binding writes.

@@ -28,6 +28,8 @@ scope:
   - >-
     Narrows the overview to the repositories of one policy assignment and outcome against it, from the kept requirements.
   - >-
+    Selects the visible repositories of a class of a policy, with the membership rules of the policy evaluation, and of a stored custom property value, for the overview and the report selections.
+  - >-
     Derives each repository's status on read from heartbeats, sampled heads and check evidence.
 out_of_scope:
   - description: Reading the thresholds from the environment.
@@ -46,6 +48,7 @@ files:
   - src/rule_set_intervals.sql
   - src/repository_overview.rs
   - src/repository_overview.sql
+  - src/repository_selection.rs
   - src/repository_monitoring.rs
   - src/viewer_access.rs
   - why/contracts/ingest/platform-sync.schema.json
@@ -76,6 +79,7 @@ requirements:
   - REQ-0112
   - REQ-0113
   - REQ-0115
+  - REQ-0142
   - REQ-0120
   - REQ-0121
   - REQ-0122

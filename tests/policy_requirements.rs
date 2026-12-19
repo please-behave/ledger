@@ -50,6 +50,8 @@ const FRESH: &str = concat!(
     "with repositories as (
          select platform, host, owner, name, repository, archived, fork from repository_inventory
      ), ",
+    include_str!("../src/policy_members.sql"),
+    ", ",
     include_str!("../src/policy_scope.sql"),
     "
      select distinct s.repository, s.rule_set_id,
@@ -80,6 +82,8 @@ const FRESH_SUMMARY: &str = concat!(
     "with repositories as (
          select platform, host, owner, name, repository, archived, fork from repository_inventory
      ), ",
+    include_str!("../src/policy_members.sql"),
+    ", ",
     include_str!("../src/policy_scope.sql"),
     ", evaluation_date as (select $1::date as day), ",
     include_str!("../src/policy_evaluation.sql"),
@@ -107,6 +111,8 @@ const FRESH_WAIVERS: &str = concat!(
     "with repositories as (
          select platform, host, owner, name, repository, archived, fork from repository_inventory
      ), ",
+    include_str!("../src/policy_members.sql"),
+    ", ",
     include_str!("../src/policy_scope.sql"),
     ", evaluation_date as (select date '0001-01-01' as day), ",
     include_str!("../src/policy_evaluation.sql"),

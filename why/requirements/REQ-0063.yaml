@@ -18,11 +18,14 @@ description: >-
   over a period of up to 400 days with a year of recorded history, and 250
   milliseconds for every other Read API endpoint. Until the ledger keeps daily
   counts for them, the compliance, violation and exemption reports of every
-  visible repository have an interim budget of 15 seconds: they read the
-  intervals of about 70,000 series, which costs more than 5 seconds whatever
-  the period is. The interim budget ends with the kept daily counts. The budgets are thresholds that give orientation:
-  they express the relative cost a request may have, and measured times
-  depend on the machine they are taken on.
+  visible repository, and of a class or custom property selection across the
+  owners of the fleet, have an interim budget of 15 seconds: they read the
+  intervals of tens of thousands of series, up to about 70,000, which costs
+  more than 5 seconds whatever the period is. The interim budget applies to
+  these three reports only and ends with the kept daily counts. The budgets
+  are thresholds that give orientation: they express the relative cost a
+  request may have, and measured times depend on the machine they are taken
+  on.
 rationale: >-
   Governance policies must stay fast for the largest organization an
   instance serves, and a common budget per kind of request makes read

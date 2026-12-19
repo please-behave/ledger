@@ -5,9 +5,9 @@ use sqlx::{FromRow, PgConnection, postgres::PgArguments, query::Query};
 // The kept requirements of a repository are the rows of the scope of `policy_scope.sql` that the
 // evaluation of `policy_evaluation.sql` starts from: per required Rule Set every stage of every
 // assignment that applies, whether the repository has check evidence, and the waiver of the bound
-// policies that expires last. Which stage is in force
-// is decided at read time from the stage dates. The statement is the `repositories` CTE of the
-// selected repositories followed by that file, so that no second implementation of the scope exists.
+// policies that expires last. Which stage is in force is decided at read time from the stage dates.
+// The statement is the `repositories` CTE of the selected repositories followed by
+// `policy_members.sql` and that file, so that no second implementation of the scope exists.
 // The summary timeline of `policy_timeline.sql` is replaced by further statements from the stages
 // just written, with the outcome of `policy_outcome.sql`.
 // The state intervals of the same repositories follow: the forecasts from now on are deleted, and
@@ -81,6 +81,8 @@ macro_rules! keep_statement {
             "with repositories as (",
             repositories!($predicate),
             "), ",
+            include_str!("policy_members.sql"),
+            ", ",
             include_str!("policy_scope.sql"),
             ", sets as (
                  select distinct repository, rule_set_source, rule_set_path, rule_set_id from scoped

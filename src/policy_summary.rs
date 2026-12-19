@@ -4,9 +4,9 @@ use serde_json::Value;
 use sqlx::{PgPool, types::Json};
 
 // The statement is the `repositories` CTE of the visible repositories of one owner followed by
-// `policy_scope.sql` for the active bindings, the classes and their members, `kept_stages`, the
-// kept requirement stages of the repositories that are not archived, `selected`, the assignments
-// of those bindings, `policy_assignment_state.sql`, which reads the kept requirements of the
+// `policy_members.sql` and `policy_scope.sql` for the active bindings, the classes and their
+// members, `kept_stages`, the kept requirement stages of the repositories that are not archived,
+// `selected`, the assignments of those bindings, `policy_assignment_state.sql`, which reads the kept requirements of the
 // repositories in scope, `policy_outcome.sql` for the outcome against each assignment, and
 // `policy_summary.sql`, which counts them.
 
@@ -26,6 +26,8 @@ pub(crate) async fn read(
              where (platform, host, owner) = ($1, $2, $3)
                and repository in (select repository from visible)
          ), ",
+        include_str!("policy_members.sql"),
+        ", ",
         include_str!("policy_scope.sql"),
         ", kept_stages as materialized (
              -- An owner has few repositories, so their stages are read by key. The planner would

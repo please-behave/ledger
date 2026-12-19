@@ -21,6 +21,7 @@ mod reports;
 pub mod repository_identity;
 mod repository_monitoring;
 mod repository_overview;
+mod repository_selection;
 pub mod rule_digest;
 mod rule_results;
 mod rule_set_registration;

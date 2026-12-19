@@ -1,0 +1,19 @@
+id: REQ-0142
+name: Filter the Repository Overview by Class and Custom Property
+area: policies
+description: >-
+  The repository overview must accept the query parameters `class_source`,
+  `class_path`, `class_ref` and `class_id`, which name a class of a policy, and
+  `property` and `value`, which name a custom property value, with the values
+  and the `400` cases of the class and custom property filters of REQ-0130.
+  With them it must return only the entries of the visible repositories that
+  the filter selects today, over a class exactly the repositories that REQ-0114
+  counts as members of that class, and the filters must combine with each
+  other, with `include_archived` and with the assignment filter of REQ-0115.
+  Without these parameters the overview must be unchanged.
+rationale: >-
+  A viewer follows the member count of a class to the repositories behind it,
+  and looks at the repositories of a business unit, product or team that a
+  custom property of the code host names.
+decisions:
+  - why:DEC-0037

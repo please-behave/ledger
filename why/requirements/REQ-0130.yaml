@@ -4,7 +4,8 @@ area: platform
 description: >-
   Every report read must take as its scope a single repository, policy or Rule
   Set, or a selection of the visible repositories by every visible repository,
-  owner and the viewer's push access, combined, and a period from one UTC
+  owner, the viewer's push access, class of a policy and custom property,
+  combined, and a period from one UTC
   calendar date to another of at most 400 days that ends no later than today,
   and must return `400` for a missing, repeated, unknown or invalid scope or
   period. It must sum only over the repositories in scope that the viewer can

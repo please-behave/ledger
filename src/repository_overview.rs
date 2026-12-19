@@ -1,4 +1,5 @@
 use crate::config::OverviewConfig;
+use crate::repository_selection::{SelectionFilters, repository_selection_sql};
 use crate::viewer_access::{Visibility, visible_repositories_sql};
 use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
@@ -412,24 +413,52 @@ pub(crate) struct AssignmentFilter {
     pub outcome: Option<String>,
 }
 
+// The CTE `filtered` of the visible repositories that the class ($4 to $7) and property ($8, $9)
+// filters select, which `repository_overview.sql` reads when a filter is given.
+macro_rules! selection_filtered {
+    () => {
+        concat!(
+            "filtered as (select repository from visible where ",
+            repository_selection_sql!("repository", "$4", "$5", "$6", "$7", "$8", "$9"),
+            "), "
+        )
+    };
+}
+
 pub(crate) async fn read(
     pool: &PgPool,
     config: &OverviewConfig,
     include_archived: bool,
     visible: Visibility,
     filter: Option<&AssignmentFilter>,
+    selection: &SelectionFilters,
 ) -> Result<RepositoryOverview, sqlx::Error> {
+    let [
+        class_source,
+        class_path,
+        class_ref,
+        class_id,
+        property,
+        value,
+    ] = selection.parameters();
     let rows: Vec<RepositoryFacts> = match filter {
         None => {
             sqlx::query_as(concat!(
                 "with visible as (",
                 visible_repositories_sql!("$2", "$3"),
                 "), ",
+                selection_filtered!(),
                 include_str!("repository_overview.sql")
             ))
             .bind(include_archived)
             .bind(visible.viewer)
             .bind(visible.max_age_seconds)
+            .bind(class_source)
+            .bind(class_path)
+            .bind(class_ref)
+            .bind(class_id)
+            .bind(property)
+            .bind(value)
             .fetch_all(pool)
             .await?
         }
@@ -443,25 +472,32 @@ pub(crate) async fn read(
                      -- One assignment of all visible repositories: a scan keeps only its stages.
                      select s.*
                      from repository_policy_requirement_stages as s
-                     where (s.policy_source, s.policy_path, s.policy_ref, s.assignment) = ($4, $5, $6, $7)
+                     where (s.policy_source, s.policy_path, s.policy_ref, s.assignment) = ($10, $11, $12, $13)
                        and s.repository in (select repository from viewable)
                  ), selected as (
-                     select $4::text as policy_source, $5::text as policy_path,
-                            $6::text as policy_ref, $7::integer as assignment
+                     select $10::text as policy_source, $11::text as policy_path,
+                            $12::text as policy_ref, $13::integer as assignment
                  ), ",
                 include_str!("policy_assignment_state.sql"),
                 ", ",
                 include_str!("policy_outcome.sql"),
                 ", visible as (
-                     select repository from evaluated where outcome = $8
+                     select repository from evaluated where outcome = $14
                      union
-                     select repository from assignment_stages where $8::text is null
+                     select repository from assignment_stages where $14::text is null
                  ), ",
+                selection_filtered!(),
                 include_str!("repository_overview.sql")
             ))
             .bind(include_archived)
             .bind(visible.viewer)
             .bind(visible.max_age_seconds)
+            .bind(class_source)
+            .bind(class_path)
+            .bind(class_ref)
+            .bind(class_id)
+            .bind(property)
+            .bind(value)
             .bind(&filter.source)
             .bind(&filter.path)
             .bind(&filter.reference)

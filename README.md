@@ -37,7 +37,7 @@ The ledger appends a head only when it differs from the nearest stored earlier o
 
 Every read names its viewer in the `X-Viewer-Id` header and is rejected with `400` without it. `GET /v1/viewer/access` reports whether the viewer may sign in. See the [viewer access contract](why/contracts/read/viewer-access.md), which also defines the repositories a viewer can see: repository-based reads cover only those.
 
-`GET /v1/repositories/monitoring-history` serves the changes of a repository's monitoring mode, newest first and paged; see the [contract](why/contracts/read/monitoring-history.md). The reports under `/v1/reports/` count compliance per day, list violations and exemptions, rank rule failures and report hook friction and hook coverage over a period of up to 400 days for one repository, policy or Rule Set or for a selection of the visible repositories (all of them, one owner's, the viewer's own with push access), and state what applied to a repository at a date; see the [compliance over time contract](why/contracts/read/compliance-report.md). `GET /v1/repositories/overview` serves repository status, monitoring settings, the collector heartbeat and the latest check, release and deployment in one read. See the [repository overview contract](why/contracts/read/repository-overview.md).
+`GET /v1/repositories/monitoring-history` serves the changes of a repository's monitoring mode, newest first and paged; see the [contract](why/contracts/read/monitoring-history.md). The reports under `/v1/reports/` count compliance per day, list violations and exemptions, rank rule failures and report hook friction and hook coverage over a period of up to 400 days for one repository, policy or Rule Set or for a selection of the visible repositories (all of them, one owner's, the viewer's own with push access, the members of a class of a policy, those with a custom property value), and state what applied to a repository at a date; see the [compliance over time contract](why/contracts/read/compliance-report.md). `GET /v1/repositories/overview` serves repository status, monitoring settings, the collector heartbeat and the latest check, release and deployment in one read, optionally only for the repositories of a policy assignment, a class of a policy or a custom property value. See the [repository overview contract](why/contracts/read/repository-overview.md).
 
 Only administrators of a repository can set or clear its monitoring, which the cockpit does through the ledger's [internal monitoring endpoints](why/contracts/ingest/repository-monitoring.md).
 
@@ -174,7 +174,8 @@ as its entries, and the factor of the p95 to the budget of its request. A run
 fails when a read returns no entries, apart from the overview filtered by one
 outcome, whose entries depend on the fixture. The budgets are 100 ms for
 ingest, 500 ms for the repository overview, 5 s for the reports, for now 15 s
-for the compliance, violation and exemption reports with `all=true`, and 250 ms
+for the compliance, violation and exemption reports with `all=true` or of a
+custom property value across all owners, and 250 ms
 for every other read. A factor above 1 is over budget. It replays the three reads
 over budget with the highest medians, or with `--explain` every measured read, and prints PostgreSQL's plans with actual execution statistics and
 buffer usage via `auto_explain`. It then times the writes that keep policy

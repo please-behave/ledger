@@ -70,6 +70,7 @@ files:
   - src/backfill.rs
   - src/policy_bindings.rs
   - src/policy_evaluation.rs
+  - src/policy_members.sql
   - src/policy_scope.sql
   - src/policy_evaluation.sql
   - src/policy_evaluation_detail.sql

@@ -36,8 +36,8 @@ with AND, over the repositories the viewer can see:
 | All | `all` | exactly `true` | Every visible repository. Only alone. |
 | Organization | `platform`, `host`, `owner`, all three | as on [binding writes](../ingest/policy-bindings.md) | The repositories of the owner. |
 | Mine | `mine` | exactly `true` | The repositories whose fresh stored access lists the viewer with the permission `push`, `maintain` or `admin`, the rule of `viewer_permission` on the [repository overview](repository-overview.md). A repository marked gone is not the viewer's. |
-| Class | reserved | | |
-| Custom property | reserved | | |
+| Class | `class_source`, `class_path`, `class_ref`, `class_id`, all four | `class_source`, `class_path` and `class_ref` as in a [policy registration](../ingest/policy-registration.md); `class_id` as a class ID of the policy document, 1 to 128 characters of `A-Z`, `a-z`, `0-9`, `_` and `-` | The members of the class as the [repository policy read](repository-policy.md) decides them, in the repositories of every owner that binds the policy now, at the highest registered version of the policy. An `all` or attribute class leaves out forks, a list class includes them; archived repositories belong to no class, and repositories with unknown property values match no attribute class. A class the highest version does not declare, or a policy no owner binds, selects nothing. |
+| Custom property | `property`, `value`, both | each 1 to 75 characters without a NUL character, the bounds of a property name and text in a [platform sync](../ingest/platform-sync.md) | The repositories whose stored property values are known and whose property `property` is `value` or, for a list of values, contains it, compared exactly, as for attribute classes. Forks and archived repositories are included; repositories with unknown values match nothing. |
 
 So the organization filter alone selects the repositories of one owner,
 `mine=true` alone the viewer's repositories of every owner, and both together
@@ -45,15 +45,19 @@ the viewer's repositories of one owner. A selection counts every Rule Set
 required of its repositories; only the policy and Rule Set scopes restrict the
 counted Rule Sets.
 
-A selection follows today's state: the viewer's visibility, the inventory and,
-for `mine`, the stored access as they are now. A history for a selection counts
+A selection follows today's state: the viewer's visibility, the inventory, for
+`mine` the stored access, for a class the bindings and the highest policy
+versions, and for a class or custom property the stored property values as
+they are now; the property history is not consulted. A history for a selection counts
 the repositories that belong to it today, also for past days.
 
 Besides a missing, repeated, unknown or invalid parameter, these return `400`:
 no scope parameter at all; a single-object group together with any other scope
 parameter; `all` together with any other scope parameter; `all` or `mine` with
-a value other than `true`; and an organization filter without all three of its
-parameters.
+a value other than `true`; an organization filter without all three of its
+parameters, a class filter without all four, and a property filter without
+both; a class or property value outside its format; and a class or property
+filter together with `all` or a single-object group.
 
 The period runs from the day `from` to the day `to`, both included, as calendar
 dates `YYYY-MM-DD` in UTC (why:DEC-0027). `to` is not before `from` and not

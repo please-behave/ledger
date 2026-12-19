@@ -77,6 +77,8 @@ pub async fn cases(
             ("outcome", "met"),
         ],
     ));
+    reads.push(uri("/v1/repositories/overview", class_filter(&source)));
+    reads.push(uri("/v1/repositories/overview", TIER));
     let first = uri("/v1/policy-bindings", binding_query);
     let page: Value = serde_json::from_slice(&get(router, &first).await?)?;
     if let Some(before) = page["next_before"].as_str() {
@@ -125,9 +127,11 @@ pub async fn cases(
 /// The reports over the longest period, which ends a month after the year of history that the
 /// benchmark seeds before the fixture's epoch, of the owner of the bound policy, of that policy and
 /// of a Rule Set, the reports that read state intervals also over the last 30 days of that period,
-/// every report also of all visible repositories and of the viewer's own, and the point in time
-/// today of a repository with required Rule Sets. The compliance, violation and exemption reports
-/// of all visible repositories are measured against the interim budget of ledger:REQ-0063.
+/// every report also of all visible repositories and of the viewer's own, the compliance and rule
+/// effectiveness reports of the class `class-00` of the bound policy and of the gold tier, and the
+/// point in time today of a repository with required Rule Sets. The compliance, violation and
+/// exemption reports of all visible repositories and of the gold tier, which spans every owner, are
+/// measured against the interim budget of ledger:REQ-0063.
 fn report_reads<'a>(
     owner: &[(&'static str, &'a str); 3],
     policy: &[(&str, &'a str); 3],
@@ -188,6 +192,18 @@ fn report_reads<'a>(
             ));
         }
     }
+    let class = class_filter(policy[0].1);
+    for report in ["compliance", "rule-effectiveness"] {
+        for selection in [&class[..], &TIER[..]] {
+            reads.push(uri(
+                &format!("/v1/reports/{report}"),
+                selection
+                    .iter()
+                    .copied()
+                    .chain([("from", first.as_str()), ("to", last.as_str())]),
+            ));
+        }
+    }
     reads.push(uri(
         "/v1/reports/rule-effectiveness",
         owner.iter().copied().chain([
@@ -211,6 +227,19 @@ fn report_reads<'a>(
         [("repository", repository), ("date", today.as_str())],
     ));
     reads
+}
+
+/// The gold tier of the dataset's custom property `tier`, which a third of all repositories have.
+const TIER: [(&str, &str); 2] = [("property", "tier"), ("value", "gold")];
+
+/// The class `class-00` of the bound policy, the repositories of its owner with the gold tier.
+fn class_filter(source: &str) -> [(&'static str, &str); 4] {
+    [
+        ("class_source", source),
+        ("class_path", "."),
+        ("class_ref", "refs/heads/main"),
+        ("class_id", "class-00"),
+    ]
 }
 
 /// The read of the highest registered version of the policy that `history`, the registration

@@ -1,11 +1,13 @@
--- Requires the CTE `visible` (column `repository`) and the viewer ($1, $2) it reads. $3 is the
--- kind of the scope: `repository`, `policy`, `rule_set` or `selection`. $4 to $6 are its identity:
--- the repository; the policy's source, path and ref; the Rule Set's source, path and ID; for a
--- selection the platform, host and owner of its organization filter, or null without one. $9 is
--- the `mine` filter of a selection. $7 and $8 are the first and the last day of the period.
--- `scoped` holds the visible repositories of the scope and `scoped_sets` the Rule Sets that a
--- policy or Rule Set scope counts. The custom plan of each request folds the case on its kind and
--- the filters, so that only the branch of that kind and the filters in use run.
+-- Requires the CTEs `visible` and `filtered` (column `repository`) and the viewer ($1, $2) that
+-- `visible` reads. $3 is the kind of the scope: `repository`, `policy`, `rule_set` or `selection`.
+-- $4 to $6 are its identity: the repository; the policy's source, path and ref; the Rule Set's
+-- source, path and ID; for a selection the platform, host and owner of its organization filter,
+-- or null without one. $9 is the `mine` filter of a selection; `filtered` holds the visible
+-- repositories that its class ($10 to $13) and property ($14, $15) filters select. $7 and $8 are
+-- the first and the last day of the period. `scoped` holds the visible repositories of the scope
+-- and `scoped_sets` the Rule Sets that a policy or Rule Set scope counts. The custom plan of each
+-- request folds the case on its kind and the filters, so that only the branch of that kind and the
+-- filters in use run.
 period as (
     select $7::date::timestamp at time zone 'utc' as starts,
            ($8::date + 1)::timestamp at time zone 'utc' as ends
@@ -44,6 +46,8 @@ period as (
           when 'selection' then
               ($4::text is null or (i.platform, i.host, i.owner) = ($4, $5, $6))
               and (not $9::boolean or i.repository in (select repository from pushable))
+              and ($10::text is null and $14::text is null
+                   or i.repository in (select repository from filtered))
           when 'repository' then i.repository = $4
           when 'policy' then (i.platform, i.host, i.owner) in (
               select platform, host, owner from bound_owners)

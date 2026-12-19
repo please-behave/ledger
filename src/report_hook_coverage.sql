@@ -3,7 +3,7 @@
 -- counted per UTC day of the first check (`kind` 'day'), per repository and per repository,
 -- sender and agent of the check attestation that first reported the commit. The repositories and
 -- senders are ranked from the lowest share of covered commits, then by most commits, with their
--- number; only the first `$10` of each are returned.
+-- number; only the first `$16` of each are returned.
 checked as materialized (
     select c.repository, (c.first_check_at at time zone 'utc')::date as day, first.sender,
            first.agent,
@@ -46,5 +46,5 @@ checked as materialized (
 )
 select kind, day, repository, sender, agent, commits, covered, total
 from ranked
-where kind = 'day' or rank <= $10
+where kind = 'day' or rank <= $16
 order by kind, rank

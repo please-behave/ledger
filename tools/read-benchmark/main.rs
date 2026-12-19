@@ -87,13 +87,16 @@ struct Args {
 const OVERVIEW_BUDGET: Duration = Duration::from_millis(500);
 const REPORT_BUDGET: Duration = Duration::from_secs(5);
 /// The interim budget of ledger:REQ-0063 for the compliance, violation and exemption reports of
-/// every visible repository, which read the intervals of every series of the fleet, until the
-/// ledger keeps daily counts for them.
+/// every visible repository and of the gold tier of every owner, which read the intervals of tens
+/// of thousands of series across the fleet, until the ledger keeps daily counts for them.
 const FLEET_INTERVAL_REPORT_BUDGET: Duration = Duration::from_secs(15);
-const FLEET_INTERVAL_REPORTS: [&str; 3] = [
+const FLEET_INTERVAL_REPORTS: [&str; 6] = [
     "/v1/reports/compliance?all=true&",
     "/v1/reports/violations?all=true&",
     "/v1/reports/exemptions?all=true&",
+    "/v1/reports/compliance?property=tier&value=gold&",
+    "/v1/reports/violations?property=tier&value=gold&",
+    "/v1/reports/exemptions?property=tier&value=gold&",
 ];
 const READ_BUDGET: Duration = Duration::from_millis(250);
 

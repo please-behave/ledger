@@ -1,3 +1,4 @@
+use crate::repository_selection::{SelectionFilters, repository_selection_sql};
 use crate::viewer_access::{Visibility, visible_repositories_sql};
 use chrono::NaiveDate;
 use serde::Serialize;
@@ -5,11 +6,13 @@ use serde_json::{Value, json};
 use sqlx::{FromRow, PgPool, Row, postgres::PgArguments, query::Query, types::Json};
 use std::collections::BTreeMap;
 
-// Each report over a period is the CTE `visible` of the viewer followed by `report_scope.sql`,
+// Each report over a period is the CTE `visible` of the viewer, the CTE `filtered` of the visible
+// repositories that the class and property filters of a selection select, `report_scope.sql`,
 // which selects the visible repositories of the scope, for the reports over state intervals and
 // monitoring events `report_series.sql`, which reads the part of their series that the period
 // needs, and the statement of the report. The parameters are the viewer ($1, $2), the scope ($3
-// to $6 and $9), the first and last day ($7, $8) and from $10 on those of the report.
+// to $6, $9 and the filters $10 to $15), the first and last day ($7, $8) and from $16 on those of
+// the report.
 
 /// The longest period of a report, in days.
 pub(crate) const MAX_PERIOD_DAYS: i64 = 400;
@@ -32,6 +35,7 @@ pub(crate) enum Scope {
     Selection {
         organization: Option<Organization>,
         mine: bool,
+        filters: SelectionFilters,
     },
 }
 
@@ -78,6 +82,13 @@ impl Scope {
     fn mine(&self) -> bool {
         matches!(self, Self::Selection { mine: true, .. })
     }
+
+    fn filters(&self) -> [Option<&str>; 6] {
+        match self {
+            Self::Selection { filters, .. } => filters.parameters(),
+            _ => [None; 6],
+        }
+    }
 }
 
 /// A period of whole UTC days, from the first to the last one.
@@ -91,6 +102,10 @@ macro_rules! report_statement {
         concat!(
             "with visible as (",
             visible_repositories_sql!("$1", "$2"),
+            "), filtered as (
+                 select repository from visible
+                 where $3 = 'selection' and ",
+            repository_selection_sql!("repository", "$10", "$11", "$12", "$13", "$14", "$15"),
             "), ",
             include_str!("report_scope.sql"),
             $(", ", include_str!($part)),+
@@ -105,7 +120,8 @@ fn bind_report<'q>(
     period: &Period,
 ) -> Query<'q, sqlx::Postgres, PgArguments> {
     let [first, second, third] = scope.parts();
-    sqlx::query(statement)
+    let filters = scope.filters();
+    let query = sqlx::query(statement)
         .bind(visible.viewer)
         .bind(visible.max_age_seconds)
         .bind(scope.kind())
@@ -114,7 +130,8 @@ fn bind_report<'q>(
         .bind(third)
         .bind(period.first)
         .bind(period.last)
-        .bind(scope.mine())
+        .bind(scope.mine());
+    filters.into_iter().fold(query, Query::bind)
 }
 
 #[derive(FromRow)]
