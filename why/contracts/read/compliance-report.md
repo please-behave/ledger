@@ -121,6 +121,13 @@ platform, host and owner, with the owner's `repositories`. Each day counts:
   no longer required counts nowhere.
 - `monitoring`: the repositories whose monitoring mode was `lenient` or
   `ignored`.
+- `states`: for a scope that is a set of repositories, the repositories with
+  history by their state at the end of the day under REQ-0144: `in_order`,
+  `to_fix`, `not_checked` and `exempt`. The four sum to the repositories with
+  history; those without history count in no state. The state is derived when
+  the report is read and never stored. `states` is absent for policy and
+  Rule Set scopes, where only some Rule Sets count. The field is optional in
+  the schema, so adding it keeps the compatibility version.
 
 | Status | Meaning |
 | --- | --- |

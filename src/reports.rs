@@ -177,6 +177,14 @@ struct Monitoring {
     ignored: i64,
 }
 
+#[derive(Clone, Default, Serialize)]
+struct States {
+    in_order: i64,
+    to_fix: i64,
+    not_checked: i64,
+    exempt: i64,
+}
+
 #[derive(Clone, Serialize)]
 struct Day {
     date: NaiveDate,
@@ -185,10 +193,13 @@ struct Day {
     verdicts: Verdicts,
     outcomes: Outcomes,
     monitoring: Monitoring,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    states: Option<States>,
 }
 
 impl Day {
-    fn new(date: NaiveDate) -> Self {
+    /// A day without counts, with the states of the repositories when `states`.
+    fn new(date: NaiveDate, states: bool) -> Self {
         Self {
             date,
             without_history: 0,
@@ -196,10 +207,12 @@ impl Day {
             verdicts: Verdicts::default(),
             outcomes: Outcomes::default(),
             monitoring: Monitoring::default(),
+            states: states.then(States::default),
         }
     }
 
-    /// Adds the count of one series: a recorded status, a Rule Set outcome or a monitoring mode.
+    /// Adds the count of one series: a recorded status, a Rule Set outcome, a monitoring mode or a
+    /// state of the repositories.
     fn add(&mut self, dimension: &str, outcome: &str, count: i64) {
         match dimension {
             "status" => {
@@ -231,6 +244,17 @@ impl Day {
                     _ => return,
                 };
                 *outcome += count;
+            }
+            "state" => {
+                if let Some(states) = &mut self.states {
+                    match outcome {
+                        "in_order" => states.in_order += count,
+                        "to_fix" => states.to_fix += count,
+                        "not_checked" => states.not_checked += count,
+                        "exempt" => states.exempt += count,
+                        _ => {}
+                    }
+                }
             }
             _ => match outcome {
                 "lenient" => self.monitoring.lenient += count,
@@ -265,6 +289,12 @@ impl Day {
         r.waived += o.waived;
         self.monitoring.lenient += other.monitoring.lenient;
         self.monitoring.ignored += other.monitoring.ignored;
+        if let (Some(states), Some(other)) = (&mut self.states, &other.states) {
+            states.in_order += other.in_order;
+            states.to_fix += other.to_fix;
+            states.not_checked += other.not_checked;
+            states.exempt += other.exempt;
+        }
         self.without_history += other.without_history;
     }
 }
@@ -307,15 +337,16 @@ pub(crate) async fn compliance(
         .iter_days()
         .take_while(|day| *day <= period.last)
         .collect();
+    let states = matches!(scope, Scope::Repository(_) | Scope::Selection { .. });
     let owners = match kept_until(pool, scope).await? {
         Some(closed) => kept_counts(pool, scope, period, visible, &dates, closed).await?,
-        None => interval_counts(pool, scope, period, visible, &dates).await?,
+        None => interval_counts(pool, scope, period, visible, &dates, states).await?,
     };
     let recorded = recorded_by_owner(pool, scope, period, History::StateIntervals, visible).await?;
     let mut total = Compliance {
         repositories: 0,
         recorded_since: recorded.values().min().copied(),
-        days: dates.iter().copied().map(Day::new).collect(),
+        days: days(&dates, states),
         owners: Vec::new(),
     };
     for ((platform, host, owner), (repositories, mut days)) in owners {
@@ -353,6 +384,11 @@ async fn kept_until(pool: &PgPool, scope: &Scope) -> Result<Option<NaiveDate>, s
     .await
 }
 
+/// A day without counts for each date, with the states of the repositories when `states`.
+fn days(dates: &[NaiveDate], states: bool) -> Vec<Day> {
+    dates.iter().map(|date| Day::new(*date, states)).collect()
+}
+
 /// The repositories of each owner and its counts on each day.
 type OwnerDays = BTreeMap<OwnerKey, (i64, Vec<Day>)>;
 
@@ -385,7 +421,7 @@ async fn kept_counts(
         );
         if keys.last() != Some(&key) {
             keys.push(key);
-            counts.push((0, dates.iter().copied().map(Day::new).collect()));
+            counts.push((0, days(dates, true)));
         }
         if let Some(owner) = counts.last_mut() {
             owner.0 += 1;
@@ -456,6 +492,10 @@ struct KeptCounts {
     error: i64,
     lenient: i64,
     ignored: i64,
+    in_order: i64,
+    to_fix: i64,
+    not_checked: i64,
+    exempt: i64,
     met: i64,
     failing: i64,
     outdated: i64,
@@ -490,6 +530,12 @@ impl KeptCounts {
             no_evidence: self.no_evidence,
             waived: self.waived,
         };
+        day.states = Some(States {
+            in_order: self.in_order,
+            to_fix: self.to_fix,
+            not_checked: self.not_checked,
+            exempt: self.exempt,
+        });
     }
 }
 
@@ -501,9 +547,14 @@ async fn interval_counts(
     period: &Period,
     visible: Visibility,
     dates: &[NaiveDate],
+    states: bool,
 ) -> Result<OwnerDays, sqlx::Error> {
     let rows = bind_report(
-        report_statement!("report_series.sql", "report_compliance.sql"),
+        report_statement!(
+            "report_series.sql",
+            "repository_day_codes.sql",
+            "report_compliance.sql"
+        ),
         visible,
         scope,
         period,
@@ -532,7 +583,7 @@ async fn interval_counts(
     Ok(owners
         .into_iter()
         .map(|(owner, (repositories, series))| {
-            let mut days: Vec<Day> = dates.iter().copied().map(Day::new).collect();
+            let mut days = days(dates, states);
             for ((dimension, outcome), changes) in &series {
                 let mut count = 0;
                 for (day, change) in days.iter_mut().zip(changes) {

@@ -1016,6 +1016,169 @@ async fn the_compliance_report_follows_todays_changes_and_keeps_other_scopes() {
     }
 }
 
+/// One repository of `acme` per branch of the mapping of REQ-0144, with its status, whether its
+/// Rule Set is failing, its monitoring mode and the state it is in from three days ago on.
+type Branch = (
+    &'static str,
+    Option<&'static str>,
+    bool,
+    Option<&'static str>,
+    Option<&'static str>,
+);
+
+const BRANCHES: [Branch; 10] = [
+    (
+        "ignored",
+        Some("current:FAIL"),
+        true,
+        Some("ignored"),
+        Some("exempt"),
+    ),
+    (
+        "lenient-unmet",
+        Some("current:PASS"),
+        true,
+        Some("lenient"),
+        Some("to_fix"),
+    ),
+    (
+        "lenient-failed",
+        Some("current:FAIL"),
+        false,
+        Some("lenient"),
+        Some("to_fix"),
+    ),
+    (
+        "lenient-overdue",
+        Some("overdue:PASS"),
+        false,
+        Some("lenient"),
+        Some("exempt"),
+    ),
+    (
+        "overdue-failed",
+        Some("overdue:FAIL"),
+        false,
+        None,
+        Some("to_fix"),
+    ),
+    (
+        "overdue",
+        Some("overdue:PASS"),
+        false,
+        None,
+        Some("not_checked"),
+    ),
+    (
+        "fresh",
+        Some("never_integrated"),
+        false,
+        None,
+        Some("not_checked"),
+    ),
+    (
+        "pending-passed",
+        Some("pending:PASS"),
+        false,
+        None,
+        Some("in_order"),
+    ),
+    ("plain", Some("current:PASS"), false, None, Some("in_order")),
+    ("none", None, false, Some("lenient"), None),
+];
+
+// @verifies REQ-0144: each day of a repository set counts the repositories with history by their state in the order of the mapping, equal from the kept rows and from the intervals, summing to the repositories with history, and policy and Rule Set scopes carry no states.
+#[tokio::test]
+async fn the_compliance_report_counts_the_four_repository_states() {
+    let mut world = World::start().await;
+    let names: Vec<(&str, &[i64], Value)> = BRANCHES
+        .iter()
+        .map(|(name, ..)| (*name, &[VIEWER][..], json!({})))
+        .collect();
+    world.sync("acme", &names).await;
+    assert!(!world.backfill().await, "the kept state waits for a close");
+    for (name, status, failing, mode, _) in BRANCHES {
+        let repository = format!("acme/{name}");
+        if let Some(status) = status {
+            world.status(&repository, status, at(-3, 10)).await;
+        }
+        let outcome = if failing { "failing" } else { "met" };
+        world
+            .outcome(&repository, "base", outcome, at(-3, 10))
+            .await;
+        if let Some(mode) = mode {
+            world.monitoring(&repository, Some(mode), at(-3, 10)).await;
+        }
+    }
+    world.close(Utc::now()).await;
+    assert!(world.backfill().await);
+
+    let count = |state: &str| {
+        BRANCHES
+            .iter()
+            .filter(|branch| branch.4 == Some(state))
+            .count()
+    };
+    for query in [
+        format!("{ACME}&{}", period(-4, 0)),
+        format!(
+            "repository=github.com/acme/lenient-overdue&{}",
+            period(-4, 0)
+        ),
+    ] {
+        let (kept, intervals) = world.kept_and_intervals("compliance", &query).await;
+        assert_eq!(kept, intervals, "{query}");
+        let days = kept["days"].as_array().expect("days");
+        assert_eq!(
+            days[0]["states"],
+            json!({ "in_order": 0, "to_fix": 0, "not_checked": 0, "exempt": 0 })
+        );
+        for day in &days[1..] {
+            let states = &day["states"];
+            let sum: i64 = ["in_order", "to_fix", "not_checked", "exempt"]
+                .iter()
+                .map(|state| states[state].as_i64().expect("a count"))
+                .sum();
+            let statuses: i64 = day["statuses"]
+                .as_object()
+                .expect("statuses")
+                .values()
+                .map(|count| count.as_i64().expect("a count"))
+                .sum();
+            assert_eq!(sum, statuses, "{query}: {day}");
+        }
+        assert_eq!(kept["owners"][0]["days"], kept["days"], "{query}");
+    }
+    let (report, _) = world
+        .kept_and_intervals("compliance", &format!("{ACME}&{}", period(-2, -2)))
+        .await;
+    let day = &report["days"][0];
+    assert_eq!(
+        day["states"],
+        json!({
+            "in_order": count("in_order"),
+            "to_fix": count("to_fix"),
+            "not_checked": count("not_checked"),
+            "exempt": count("exempt"),
+        })
+    );
+    assert_eq!(day["without_history"], 1, "none counts in no state");
+
+    for scope in [
+        format!("policy_source={POLICY}&policy_path=.&policy_ref={REF}"),
+        format!("rule_set_source={SETS}&rule_set_path=sets&rule_set_id=base"),
+    ] {
+        let report = world
+            .report("compliance", &format!("{scope}&{}", period(-2, 0)))
+            .await;
+        assert!(report["days"][0].get("states").is_none(), "{scope}");
+        assert!(
+            report["owners"][0]["days"][0].get("states").is_none(),
+            "{scope}"
+        );
+    }
+}
+
 // @verifies REQ-0130: the reports of the state intervals state the day of the earliest interval that has begun over the visible repositories in scope, also before the period, and per owner for the compliance report.
 #[tokio::test]
 async fn the_interval_reports_state_the_first_recorded_day() {
@@ -1551,10 +1714,13 @@ async fn report_rows(
         .fetch_one(&world.pool)
         .await
         .expect("the report statement runs");
+    // The states of the repositories derive from the series compared here; their own tests
+    // compare them with the kept end-of-day rows.
     let mut rows: Vec<String> = rows
         .as_array()
         .expect("rows")
         .iter()
+        .filter(|row| row["dimension"] != "state")
         .map(Value::to_string)
         .collect();
     rows.sort();
@@ -1639,9 +1805,10 @@ async fn the_interval_reports_read_only_the_series_a_period_needs() {
         .await;
 
     let series = include_str!("../src/report_series.sql").to_owned() + ", ";
+    let with_codes = series.clone() + include_str!("../src/repository_day_codes.sql") + ", ";
     let reports = [
         (
-            rows_statement(&series, include_str!("../src/report_compliance.sql")),
+            rows_statement(&with_codes, include_str!("../src/report_compliance.sql")),
             rows_statement("", include_str!("support/unbounded_report_compliance.sql")),
             "",
         ),

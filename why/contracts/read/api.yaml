@@ -303,6 +303,7 @@ contracts:
       - REQ-0117
       - REQ-0130
       - REQ-0131
+      - REQ-0144
   - id: CON-0043
     name: Violation Duration Report
     document: violation-report.md

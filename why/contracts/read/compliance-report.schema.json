@@ -84,6 +84,17 @@
             "lenient": { "$ref": "#/$defs/count" },
             "ignored": { "$ref": "#/$defs/count" }
           }
+        },
+        "states": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["in_order", "to_fix", "not_checked", "exempt"],
+          "properties": {
+            "in_order": { "$ref": "#/$defs/count" },
+            "to_fix": { "$ref": "#/$defs/count" },
+            "not_checked": { "$ref": "#/$defs/count" },
+            "exempt": { "$ref": "#/$defs/count" }
+          }
         }
       }
     }

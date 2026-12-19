@@ -1,36 +1,72 @@
 -- Requires `repository_day_codes.sql` and the CTE `states` of end-of-day codes per repository and
 -- day. Per index $2 of the owner of each repository $1 and day, the number of repositories with
--- each status, verdict and monitoring mode, and the sums of the Rule Set outcomes. Counting the codes
--- per owner and day keeps the aggregation small enough to hash. `offset 0` keeps the owners of the
--- repositories a subquery: inlined, the planner sorts the end-of-day rows for a merge join, which
--- takes about twice as long for every visible repository.
+-- each status, verdict, monitoring mode and state, and the sums of the Rule Set outcomes. The rows
+-- are grouped by owner, day and one key of their codes, which `keyed` computes alike for the
+-- states, so that the planner hashes the few groups instead of sorting the rows, and only the
+-- groups are named.
+-- `offset 0` keeps the owners of the repositories a subquery: inlined, the planner sorts the
+-- end-of-day rows for a merge join, which takes about twice as long for every visible repository.
 owners as (
     select repository, owner from unnest($1::text[], $2::integer[]) as u (repository, owner) offset 0
+), keyed as (
+    select ((state * 4 + coalesce(verdict, -1) + 5) * 3 + coalesce(monitoring, -1) + 1) * 2
+           + unmet::integer as key, name
+    from repository_states
+), grouped as (
+    select o.owner, s.day,
+           ((coalesce(s.state, -1) * 4 + coalesce(s.verdict, -1) + 5) * 3
+            + coalesce(s.monitoring, -1) + 1) * 2
+           + (s.failing + s.outdated + s.missing > 0)::integer as key,
+           min(s.state) as state, min(s.verdict) as verdict, min(s.monitoring) as monitoring,
+           count(*) as repositories, sum(s.met) as met, sum(s.failing) as failing,
+           sum(s.outdated) as outdated, sum(s.missing) as missing,
+           sum(s.no_evidence) as no_evidence, sum(s.waived) as waived
+    from states as s
+    join owners as o on o.repository = s.repository
+    group by 1, 2, 3
 )
-select o.owner, s.day,
-       count(*) filter (where s.state = (select code from state_codes where name = 'never_integrated'))
-           as never_integrated,
-       count(*) filter (where s.state = (select code from state_codes where name = 'unknown'))
-           as unknown,
-       count(*) filter (where s.state = (select code from state_codes where name = 'current'))
-           as current,
-       count(*) filter (where s.state = (select code from state_codes where name = 'pending'))
-           as pending,
-       count(*) filter (where s.state = (select code from state_codes where name = 'overdue'))
-           as overdue,
-       count(*) filter (where s.verdict = (select code from verdict_codes where name = 'PASS'))
-           as pass,
-       count(*) filter (where s.verdict = (select code from verdict_codes where name = 'FAIL'))
-           as fail,
-       count(*) filter (where s.verdict = (select code from verdict_codes where name = 'ERROR'))
-           as error,
-       count(*) filter (where s.monitoring = (select code from mode_codes where name = 'lenient'))
-           as lenient,
-       count(*) filter (where s.monitoring = (select code from mode_codes where name = 'ignored'))
-           as ignored,
-       sum(s.met)::bigint as met, sum(s.failing)::bigint as failing,
-       sum(s.outdated)::bigint as outdated, sum(s.missing)::bigint as missing,
-       sum(s.no_evidence)::bigint as no_evidence, sum(s.waived)::bigint as waived
-from states as s
-join owners as o on o.repository = s.repository
-group by o.owner, s.day
+select g.owner, g.day,
+       coalesce(sum(g.repositories) filter (
+           where g.state = (select code from state_codes where name = 'never_integrated')
+       ), 0)::bigint as never_integrated,
+       coalesce(sum(g.repositories) filter (
+           where g.state = (select code from state_codes where name = 'unknown')
+       ), 0)::bigint as unknown,
+       coalesce(sum(g.repositories) filter (
+           where g.state = (select code from state_codes where name = 'current')
+       ), 0)::bigint as current,
+       coalesce(sum(g.repositories) filter (
+           where g.state = (select code from state_codes where name = 'pending')
+       ), 0)::bigint as pending,
+       coalesce(sum(g.repositories) filter (
+           where g.state = (select code from state_codes where name = 'overdue')
+       ), 0)::bigint as overdue,
+       coalesce(sum(g.repositories) filter (
+           where g.verdict = (select code from verdict_codes where name = 'PASS')
+       ), 0)::bigint as pass,
+       coalesce(sum(g.repositories) filter (
+           where g.verdict = (select code from verdict_codes where name = 'FAIL')
+       ), 0)::bigint as fail,
+       coalesce(sum(g.repositories) filter (
+           where g.verdict = (select code from verdict_codes where name = 'ERROR')
+       ), 0)::bigint as error,
+       coalesce(sum(g.repositories) filter (
+           where g.monitoring = (select code from mode_codes where name = 'lenient')
+       ), 0)::bigint as lenient,
+       coalesce(sum(g.repositories) filter (
+           where g.monitoring = (select code from mode_codes where name = 'ignored')
+       ), 0)::bigint as ignored,
+       coalesce(sum(g.repositories) filter (where k.name = 'in_order'), 0)::bigint
+           as in_order,
+       coalesce(sum(g.repositories) filter (where k.name = 'to_fix'), 0)::bigint
+           as to_fix,
+       coalesce(sum(g.repositories) filter (where k.name = 'not_checked'), 0)::bigint
+           as not_checked,
+       coalesce(sum(g.repositories) filter (where k.name = 'exempt'), 0)::bigint
+           as exempt,
+       sum(g.met)::bigint as met, sum(g.failing)::bigint as failing,
+       sum(g.outdated)::bigint as outdated, sum(g.missing)::bigint as missing,
+       sum(g.no_evidence)::bigint as no_evidence, sum(g.waived)::bigint as waived
+from grouped as g
+left join keyed as k on k.key = g.key
+group by g.owner, g.day

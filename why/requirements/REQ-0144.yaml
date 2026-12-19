@@ -1,0 +1,27 @@
+id: REQ-0144
+name: Count the Four Repository States per Day
+area: platform
+description: >-
+  For a scope that is a set of repositories, each day of
+  `GET /v1/reports/compliance`, in total and per owner, must count the
+  repositories with history by their state at the end of the day, checked in
+  this order: monitoring `ignored` is Exempt; any required Rule Set
+  `failing`, `outdated` or `missing` is To fix; a verdict `fail` or `error`
+  is To fix whatever the monitoring mode; a status `never_integrated` or
+  `unknown` is Not checked; `overdue` is Not checked, or Exempt while
+  monitoring is `lenient`; any other is In order, and `pending` keeps the
+  verdict it records. A repository without a status by the end of the day has
+  no state and counts only as without history. The state is derived when the
+  report is read, from the kept end-of-day state for closed days and from the
+  intervals otherwise, with equal counts, and never stored. Policy and Rule
+  Set scopes carry no states.
+rationale: >-
+  The cockpit follows the trend of the states it shows each repository in,
+  which it cannot derive without every repository's state on every day. The
+  order is the one in which the cockpit derives the current state from the
+  repository overview, so that the last day of a history agrees with the
+  overview, and deriving on read lets the mapping change
+  without rewriting kept rows.
+decisions:
+  - DEC-0013
+  - why:DEC-0048
