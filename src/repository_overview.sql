@@ -13,6 +13,7 @@ repositories as (
            head.branch as head_branch, head.commit as head_commit,
            head.committed_at as head_committed_at, head.observed_at as head_observed_at,
            policy.outcome as policy_outcome, policy.reasons as policy_reasons,
+           policy.unmet_since as policy_unmet_since,
            policy_next.applies_from as policy_next_date, policy_next.outcome as policy_next_outcome,
            policy_next.reasons as policy_next_reasons,
            gap.first_uncovered_at, coalesce(gap.observed_heads_since_evidence, 0) as observed_heads_since_evidence,
@@ -77,7 +78,7 @@ repositories as (
         where (platform, host, owner, name) = (r.platform, r.host, r.owner, r.name)
     ) head on true
     left join (
-        select newest.repository, newest.outcome, newest.reasons
+        select newest.repository, newest.outcome, newest.reasons, newest.unmet_since
         from repository_policy_summaries newest
         where newest.applies_from <= (statement_timestamp() at time zone 'utc')::date
           and not exists (

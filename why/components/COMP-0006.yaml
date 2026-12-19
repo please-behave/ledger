@@ -53,7 +53,6 @@ files:
   - src/viewer_access.rs
   - why/contracts/ingest/platform-sync.schema.json
   - why/contracts/ingest/repository-monitoring.schema.json
-  - migrations/20261226000001_add_policy_summary_unmet_since.sql
 depends_on:
   - COMP-0001
   - COMP-0003

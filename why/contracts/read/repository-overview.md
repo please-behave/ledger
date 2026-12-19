@@ -138,6 +138,20 @@ evaluation the summary shares. The summary is the newest kept row that applies a
 of the read, so that a stage takes force and a waiver expires at its date without a recomputation. The field is optional in the schema, so adding
 it keeps the compatibility version.
 
+`policy` may include `unmet_since`, the time since which the Rule Sets in
+`reasons` that are `failing`, `missing` or `outdated` are unmet: the earliest
+of their starts, where the start of a Rule Set is its `since` in the
+[repository policy read](repository-policy.md), the newest state interval of
+the Rule Set that has begun, when it records that outcome. The date is kept
+with the summary row: for a row that takes force later, the start of a Rule
+Set is the interval begun at the start of its date in UTC. It is `null` when
+no reason has one of these outcomes, for `met` or only `waived` and
+`no_evidence` reasons, when one of these reasons has no such interval, so
+that the age is unknown rather than too small, and for a row kept before the
+field existed until the backfill of the ledger has recomputed it.
+`policy_next` carries no such field. The field is optional in the schema, so adding it keeps the
+compatibility version.
+
 Each entry may also include `policy_next`, the next change of the summary:
 the kept row with the earliest date after the date of the read, with its
 `date` and the `outcome` and `reasons` of the summary from that date on, as

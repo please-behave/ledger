@@ -8,7 +8,8 @@ mod support {
 }
 
 use chrono::{DateTime, SubsecRound, TimeDelta, Utc};
-use ledger::http;
+use ledger::config::OverviewConfig;
+use ledger::{backfill, http};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::net::SocketAddr;
@@ -231,10 +232,14 @@ impl World {
         body
     }
 
-    /// The `policy` summary of every entry of the overview, after the kept requirements and the
-    /// timeline are recomputed from the seeded state.
+    /// The `policy` summary of every entry of the overview without its `unmet_since`, after the
+    /// kept requirements and the timeline are recomputed from the seeded state.
     async fn summaries(&self, viewer: &'static str) -> Vec<(String, Value)> {
-        self.policy_fields("policy", viewer).await
+        self.policy_fields("policy", viewer)
+            .await
+            .into_iter()
+            .map(|(repository, policy)| (repository, undated(policy)))
+            .collect()
     }
 
     /// One policy field of every entry of the overview, after the kept requirements and the
@@ -286,6 +291,15 @@ impl World {
             .await;
         body["sets"].as_array().expect("sets").clone()
     }
+}
+
+/// A `policy` summary without its `unmet_since`, which carries the time the test recorded the
+/// outcomes and is verified on its own.
+fn undated(mut policy: Value) -> Value {
+    if let Some(summary) = policy.as_object_mut() {
+        assert!(summary.remove("unmet_since").is_some(), "{policy}");
+    }
+    policy
 }
 
 fn path_of(uri: &str) -> &str {
@@ -736,7 +750,7 @@ async fn the_overview_summarizes_the_worst_outcome_in_force_from_the_kept_timeli
         .find(|entry| entry["repository"] == "github.com/acme/partial")
         .expect("partial");
     assert_eq!(
-        partial["policy"],
+        undated(partial["policy"].clone()),
         json!({ "outcome": "missing", "reasons": [
             reason("extra", "missing"), reason("later", "missing")
         ] })
@@ -1632,6 +1646,162 @@ fn midnight(offset: i64) -> DateTime<Utc> {
         .and_hms_opt(0, 0, 0)
         .expect("midnight")
         .and_utc()
+}
+
+// @verifies REQ-0113, REQ-0112: `unmet_since` is kept with each summary row as the earliest start among the failing, missing or outdated Rule Sets, equal to the `since` of the repository policy read, ignores waived ones, and is null for `met` and for only waived reasons; a later row is dated by its forecast start.
+#[tokio::test]
+async fn the_overview_dates_since_when_the_policy_is_unmet() {
+    let (mut world, _database) = World::start().await;
+    for name in ["app", "fine", "excused"] {
+        world.repository("acme", name, false, false).await;
+    }
+    world
+        .waiving_policy(
+            POLICY,
+            "1.0",
+            json!([
+                assignment("first", &["everyone"], &[(day(-1), "1.0")]),
+                assignment("second", &["everyone"], &[(day(-1), "2.0")]),
+                assignment("third", &["everyone"], &[(day(-1), "1.0")]),
+                assignment("later", &["everyone"], &[(day(2), "2.0")]),
+            ]),
+            everyone(),
+            json!([
+                waiver("app", "third", "Replaced next quarter.", &day(10)),
+                waiver("excused", "first", "Replaced next quarter.", &day(10)),
+            ]),
+        )
+        .await;
+    world.bind("acme", POLICY, "bound").await;
+    world
+        .check(
+            "github.com/acme/app",
+            &[
+                ("first", "1.0", true, false),
+                ("second", "1.0", true, true),
+                ("third", "1.0", true, false),
+                ("later", "2.0", true, true),
+            ],
+        )
+        .await;
+    world
+        .check(
+            "github.com/acme/fine",
+            &[
+                ("first", "1.0", true, true),
+                ("second", "2.0", true, true),
+                ("third", "1.0", true, true),
+                ("later", "1.0", true, true),
+            ],
+        )
+        .await;
+    world
+        .check(
+            "github.com/acme/excused",
+            &[
+                ("first", "1.0", true, false),
+                ("second", "2.0", true, true),
+                ("third", "1.0", true, true),
+                ("later", "2.0", true, true),
+            ],
+        )
+        .await;
+    world.keep().await;
+    for (set, days) in [("first", -5), ("second", -3), ("third", -10)] {
+        sqlx::query(
+            "update repository_state_intervals set valid_from = $1
+             where dimension = 'rule_set' and rule_set_id = $2 and forecast = false",
+        )
+        .bind(midnight(days))
+        .bind(set)
+        .execute(&world.pool)
+        .await
+        .expect("date the outcomes");
+    }
+    world.keep().await;
+
+    let unmet_since = |entry: &Value| {
+        let policy = &entry["policy"];
+        assert!(policy.get("unmet_since").is_some(), "{entry}");
+        policy["unmet_since"].as_str().map(|since| {
+            DateTime::parse_from_rfc3339(since)
+                .expect("an RFC 3339 time")
+                .to_utc()
+        })
+    };
+    let app = world.overview_entry("acme/app").await;
+    assert_eq!(app["policy"]["outcome"], "outdated");
+    assert_eq!(
+        unmet_since(&app),
+        Some(midnight(-5)),
+        "first, not the waived third"
+    );
+    assert!(app["policy_next"].get("unmet_since").is_none(), "{app}");
+    let detail = world.detail("acme/app", "1").await;
+    let first = detail
+        .iter()
+        .find(|set| set["set"]["id"] == "first")
+        .expect("the first Rule Set");
+    assert_eq!(since(first), unmet_since(&app));
+    let fine = world.overview_entry("acme/fine").await;
+    assert_eq!(fine["policy"]["outcome"], "met");
+    assert_eq!(unmet_since(&fine), None);
+    let excused = world.overview_entry("acme/excused").await;
+    assert_eq!(excused["policy"]["outcome"], "waived");
+    assert_eq!(unmet_since(&excused), None);
+
+    let (outcome, dated): (String, Option<DateTime<Utc>>) = sqlx::query_as(
+        "select outcome, unmet_since from repository_policy_summaries
+         where repository = 'github.com/acme/fine' and applies_from = $1::date",
+    )
+    .bind(day(2))
+    .fetch_one(&world.pool)
+    .await
+    .expect("the row that takes force later");
+    assert_eq!((outcome, dated), ("outdated".to_owned(), Some(midnight(2))));
+}
+
+// @verifies REQ-0113, REQ-0126: a summary row kept before the date existed reads `unmet_since` as null until the backfill recomputes it.
+#[tokio::test]
+async fn a_summary_kept_before_the_date_reads_null_until_the_backfill() {
+    let (mut world, _database) = World::start().await;
+    world.repository("acme", "app", false, false).await;
+    world
+        .policy(
+            POLICY,
+            "1.0",
+            json!([assignment("first", &["everyone"], &[(day(-1), "1.0")])]),
+            everyone(),
+        )
+        .await;
+    world.bind("acme", POLICY, "bound").await;
+    world
+        .check("github.com/acme/app", &[("first", "1.0", true, false)])
+        .await;
+    world.keep().await;
+    sqlx::query("update repository_policy_summaries set unmet_since = null")
+        .execute(&world.pool)
+        .await
+        .expect("forget the dates as before the field");
+
+    let before = world.overview_entry("acme/app").await;
+    backfill::run_pending(&world.pool, &OverviewConfig::default())
+        .await
+        .expect("backfill");
+    let after = world.overview_entry("acme/app").await;
+
+    assert_eq!(before["policy"]["outcome"], "failing");
+    assert_eq!(before["policy"]["unmet_since"], Value::Null);
+    let detail = world.detail("acme/app", "1").await;
+    assert_eq!(
+        after["policy"]["unmet_since"].as_str().map(|since| {
+            DateTime::parse_from_rfc3339(since)
+                .expect("an RFC 3339 time")
+                .to_utc()
+        }),
+        since(&detail[0])
+    );
+    assert!(since(&detail[0]).is_some());
 }
 
 // @verifies REQ-0121, REQ-0059: the status history starts with a first interval, appends one only on a change of state or verdict, and dates the status in the overview.

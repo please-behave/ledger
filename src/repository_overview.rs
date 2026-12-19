@@ -130,6 +130,7 @@ struct ObservedHead {
 struct PolicySummary {
     outcome: String,
     reasons: Vec<PolicyReason>,
+    unmet_since: Option<DateTime<Utc>>,
 }
 
 #[derive(Serialize)]
@@ -187,6 +188,7 @@ struct RepositoryFacts {
     head_observed_at: Option<DateTime<Utc>>,
     policy_outcome: Option<String>,
     policy_reasons: Option<Json<Vec<PolicyReason>>>,
+    policy_unmet_since: Option<DateTime<Utc>>,
     policy_next_date: Option<NaiveDate>,
     policy_next_outcome: Option<String>,
     policy_next_reasons: Option<Json<Vec<PolicyReason>>>,
@@ -278,7 +280,11 @@ impl RepositoryFacts {
             policy: self
                 .policy_outcome
                 .zip(self.policy_reasons)
-                .map(|(outcome, Json(reasons))| PolicySummary { outcome, reasons }),
+                .map(|(outcome, Json(reasons))| PolicySummary {
+                    outcome,
+                    reasons,
+                    unmet_since: self.policy_unmet_since,
+                }),
             policy_next: self
                 .policy_next_date
                 .zip(self.policy_next_outcome)

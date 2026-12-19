@@ -114,7 +114,8 @@
       "required": ["outcome", "reasons"],
       "properties": {
         "outcome": { "$ref": "#/$defs/policy_outcome" },
-        "reasons": { "$ref": "#/$defs/policy_reasons" }
+        "reasons": { "$ref": "#/$defs/policy_reasons" },
+        "unmet_since": { "$ref": "#/$defs/optional_timestamp" }
       }
     },
     "policy_next": {

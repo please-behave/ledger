@@ -184,6 +184,7 @@ files:
   - migrations/20261224000000_index_state_intervals_covering_status.sql
   - migrations/20261225000000_index_state_intervals_covering_rule_sets.sql
   - migrations/20261226000000_create_repository_days.sql
+  - migrations/20261226000001_add_policy_summary_unmet_since.sql
 depends_on:
   - COMP-0001
   - COMP-0003

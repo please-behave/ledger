@@ -8,11 +8,11 @@ use sqlx::{FromRow, PgConnection, postgres::PgArguments, query::Query};
 // policies that expires last. Which stage is in force is decided at read time from the stage dates.
 // The statement is the `repositories` CTE of the selected repositories followed by
 // `policy_members.sql` and that file, so that no second implementation of the scope exists.
-// The summary timeline of `policy_timeline.sql` is replaced by further statements from the stages
-// just written, with the outcome of `policy_outcome.sql`.
-// The state intervals of the same repositories follow: the forecasts from now on are deleted, and
-// each dimension appends a row only where its outcome differs from the interval before it, at now
-// for the present and as a forecast at each later date that changes it alone. Intervals that have
+// The state intervals of the same repositories follow from the stages just written, with the
+// outcome of `policy_outcome.sql`: the forecasts from now on are deleted, and each dimension
+// appends a row only where its outcome differs from the interval before it, at now for the present
+// and as a forecast at each later date that changes it alone. The summary timeline of
+// `policy_timeline.sql` is then replaced, dated by the Rule Set intervals. Intervals that have
 // begun are never changed.
 
 /// The repositories whose kept requirements a change recomputes.
@@ -162,7 +162,11 @@ macro_rules! delete_summaries_statement {
 }
 
 // The summary of each date from which a repository's requirements change, from the outcome of
-// `policy_outcome.sql`: the worst outcome in the order below and the Rule Sets that are not met.
+// `policy_outcome.sql`: the worst outcome in the order below, the Rule Sets that are not met and
+// since when the failing, missing or outdated ones are unmet. It runs after the Rule Set intervals
+// are recorded, so that each unmet Rule Set is dated by the newest of its intervals that has begun
+// at the row's start, now for today's row and the start of its day in UTC for a later one, when that
+// interval records its outcome. Without such an interval for one of them the date is unknown.
 macro_rules! summarize_statement {
     ($predicate:expr) => {
         concat!(
@@ -172,21 +176,46 @@ macro_rules! summarize_statement {
             include_str!("policy_timeline.sql"),
             ", ",
             include_str!("policy_outcome.sql"),
-            "
-             insert into repository_policy_summaries (repository, applies_from, outcome, reasons)
-             select e.repository, e.applies_from, (array_agg(e.outcome order by o.rank))[1],
+            ", dated as (
+                 select e.*, o.rank, started.valid_from as started
+                 from evaluated as e
+                 join (values ('no_evidence', 1), ('missing', 2), ('outdated', 3), ('failing', 4),
+                              ('waived', 5), ('met', 6))
+                      as o(outcome, rank) on o.outcome = e.outcome
+                 left join lateral (
+                     select newest.valid_from
+                     from (
+                         select i.valid_from, i.outcome
+                         from repository_state_intervals as i
+                         where i.repository = e.repository
+                           and i.dimension = 'rule_set'
+                           and coalesce(i.rule_set_source, '') = e.rule_set_source
+                           and coalesce(i.rule_set_path, '') = e.rule_set_path
+                           and coalesce(i.rule_set_id, '') = e.rule_set_id
+                           and i.valid_from <= case
+                               when e.applies_from > (select day from today)
+                               then e.applies_from::timestamp at time zone 'utc' else now() end
+                         order by i.valid_from desc, i.id desc
+                         limit 1
+                     ) as newest
+                     where newest.outcome = e.outcome
+                 ) as started on e.outcome in ('failing', 'missing', 'outdated')
+             )
+             insert into repository_policy_summaries
+                 (repository, applies_from, outcome, reasons, unmet_since)
+             select e.repository, e.applies_from, (array_agg(e.outcome order by e.rank))[1],
                     coalesce(jsonb_agg(jsonb_build_object(
                         'set', jsonb_build_object('source', e.rule_set_source,
                                                   'path', e.rule_set_path, 'id', e.rule_set_id),
                         'outcome', e.outcome
                     ) || case when e.outcome = 'waived' then jsonb_build_object(
                         'reason', e.waiver_reason, 'expires', e.waiver_expires::text) else '{}' end
-                    order by o.rank, e.rule_set_source, e.rule_set_path, e.rule_set_id)
-                    filter (where e.outcome <> 'met'), '[]'::jsonb)
-             from evaluated as e
-             join (values ('no_evidence', 1), ('missing', 2), ('outdated', 3), ('failing', 4),
-                          ('waived', 5), ('met', 6))
-                  as o(outcome, rank) on o.outcome = e.outcome
+                    order by e.rank, e.rule_set_source, e.rule_set_path, e.rule_set_id)
+                    filter (where e.outcome <> 'met'), '[]'::jsonb),
+                    case when bool_and(e.started is not null)
+                              filter (where e.outcome in ('failing', 'missing', 'outdated'))
+                         then min(e.started) end
+             from dated as e
              group by e.repository, e.applies_from"
         )
     };
@@ -253,10 +282,10 @@ macro_rules! statements {
                 lock_statement!($predicate),
                 delete_statement!($predicate),
                 keep_statement!($predicate),
-                delete_summaries_statement!($predicate),
-                summarize_statement!($predicate),
                 delete_forecasts_statement!($predicate),
                 record_rule_sets_statement!($predicate),
+                delete_summaries_statement!($predicate),
+                summarize_statement!($predicate),
             ],
             status_facts: status_facts_statement!($predicate),
         }

@@ -19,14 +19,16 @@ enum Backfill {
     CommitSummaries,
     VerifiedRuleSetCompleteness,
     RepositoryDays,
+    PolicySummaryDates,
 }
 
 /// Every backfill, in the order in which the ledger runs them.
-const BACKFILLS: [Backfill; 4] = [
+const BACKFILLS: [Backfill; 5] = [
     Backfill::RuleResultAggregates,
     Backfill::CommitSummaries,
     Backfill::VerifiedRuleSetCompleteness,
     Backfill::RepositoryDays,
+    Backfill::PolicySummaryDates,
 ];
 
 /// The repositories after `after` with an attestation or a push record, in order.
@@ -36,6 +38,11 @@ const REPOSITORIES_WITH_FACTS: &str = "
     select repository from pushes where repository > $1
     order by 1 limit $2";
 
+/// The repositories after `after` with a kept policy summary, in order.
+const REPOSITORIES_WITH_SUMMARIES: &str = "
+    select distinct repository from repository_policy_summaries where repository > $1
+    order by 1 limit $2";
+
 impl Backfill {
     fn name(self) -> &'static str {
         match self {
@@ -43,6 +50,7 @@ impl Backfill {
             Self::CommitSummaries => "commit-summaries",
             Self::VerifiedRuleSetCompleteness => "verified-rule-set-completeness",
             Self::RepositoryDays => "repository-days",
+            Self::PolicySummaryDates => "policy-summary-dates",
         }
     }
 
@@ -50,6 +58,7 @@ impl Backfill {
     fn repositories(self) -> &'static str {
         match self {
             Self::RepositoryDays => repository_days::REPOSITORIES_WITH_HISTORY,
+            Self::PolicySummaryDates => REPOSITORIES_WITH_SUMMARIES,
             _ => REPOSITORIES_WITH_FACTS,
         }
     }
@@ -82,6 +91,14 @@ impl Backfill {
                 .await
             }
             Self::RepositoryDays => repository_days::backfill(connection, repositories).await,
+            Self::PolicySummaryDates => {
+                policy_requirements::keep(
+                    connection,
+                    &policy_requirements::Selection::Repositories(repositories),
+                    config,
+                )
+                .await
+            }
         }
     }
 }

@@ -28,7 +28,10 @@ description: >-
   why:DEC-0051 follow it; outcome history already recorded is not
   rewritten. A backfill writes the end-of-day state of REQ-0143 of every
   repository with a state interval or a monitoring event for its closed days
-  before the first close, once a close has run. A backfill changes no schema, and an aggregate
+  before the first close, once a close has run. A backfill recomputes the
+  kept policy state of every repository with a kept summary once, so that
+  rows kept before the summary dated its unmet Rule Sets get the date. A
+  backfill changes no schema, and an aggregate
   added later registers its backfill the same way.
 rationale: >-
   The aggregates then cover the history stored before the release that

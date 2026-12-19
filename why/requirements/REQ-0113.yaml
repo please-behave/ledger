@@ -3,7 +3,10 @@ name: Summarize the Policy State of Each Repository in the Overview
 area: policies
 description: >-
   Each entry of the repository overview must carry a `policy` summary of the
-  repository: the worst outcome in force and the Rule Sets that are not met.
+  repository: the worst outcome in force, the Rule Sets that are not met and
+  since when its Rule Sets that are failing, missing or outdated are unmet, the
+  earliest start of their recorded outcome intervals as the row keeps it, or
+  none when one has no interval or the row was kept before the date was.
   The summary must be the row of the kept timeline of REQ-0112 that applies
   at the time of the read, as REQ-0108 evaluates it. The worst outcome is the
   first of `no_evidence`, `missing`, `outdated`, `failing`, `waived` and
