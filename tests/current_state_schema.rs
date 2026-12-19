@@ -163,6 +163,11 @@ async fn the_new_indexes_are_valid_after_migrating() {
             "attestation_results_attestation_rule_identity_idx",
             "(attestation_id, rule_source, rule_path, rule_local_id)",
         ),
+        (
+            "repository_state_intervals_rule_set_idx",
+            "valid_from DESC, id DESC) INCLUDE (rule_set_source, rule_set_path, rule_set_id, outcome) \
+             WHERE (dimension = 'rule_set'::text)",
+        ),
     ] {
         let (valid, definition): (bool, String) = sqlx::query_as(
             "select indisvalid, pg_get_indexdef(indexrelid) from pg_index \

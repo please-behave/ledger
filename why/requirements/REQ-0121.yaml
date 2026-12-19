@@ -12,7 +12,11 @@ description: >-
   of a Rule Set is the one REQ-0108 evaluates, or `not_required` once no stage
   in force requires a Rule Set that had an outcome. An interval that has begun
   must never be changed or deleted, and the history starts at the first write
-  after it was introduced, without a reconstruction of the time before.
+  after it was introduced, without a reconstruction of the time before. The
+  Rule Set intervals must be kept in an index that holds their outcome, so
+  that the reads of the history find a repository's Rule Sets and the
+  intervals of each without reading the table; a read must answer the same
+  without that index.
 rationale: >-
   Reports and the reads can tell since when a repository or a required Rule
   Set holds its state without storing a value per day, while the current
