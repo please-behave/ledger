@@ -1,7 +1,7 @@
 -- Requires the CTEs of `report_scope.sql`. Each rule version and execution point that ran in the
 -- repositories in scope within the period with its runs, failures (FAIL or ERROR results), errors
 -- (ERROR results) and the last day with a failure, ranked within those that failed and those that
--- never failed, with the number of each, and only the first `$9` of each rank are returned. `$10`
+-- never failed, with the number of each, and only the first `$10` of each rank are returned. `$11`
 -- ranks by errors instead of failures and then lists as failed only those with an error; those
 -- with failures but no error are left out then.
 ran as (
@@ -17,7 +17,7 @@ ran as (
 ), classed as (
     select ran.*,
            case when failures = 0 then 'never_failed'
-                when not $10::boolean or errors > 0 then 'failed'
+                when not $11::boolean or errors > 0 then 'failed'
            end as class
     from ran
 ), ranked as (
@@ -25,7 +25,7 @@ ran as (
            count(*) over (partition by class) as total,
            row_number() over (
                partition by class
-               order by case when $10::boolean then errors else 0 end desc, failures desc, runs desc,
+               order by case when $11::boolean then errors else 0 end desc, failures desc, runs desc,
                         rule_source collate "C", rule_path collate "C",
                         rule_local_id collate "C", rule_version collate "C",
                         execution_point collate "C") as rank
@@ -35,5 +35,5 @@ ran as (
 select rule_source, rule_path, rule_local_id, rule_version, execution_point, runs, failures, errors,
        last_failure, failed, total
 from ranked
-where rank <= $9
+where rank <= $10
 order by failed desc, rank

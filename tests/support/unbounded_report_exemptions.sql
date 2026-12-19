@@ -26,7 +26,7 @@ history as (
     join repository_state_intervals as i on i.repository = s.repository
     where i.dimension = 'rule_set'
       and i.valid_from <= now()
-      and ($3 in ('owner', 'repository')
+      and ($3 in ('selection', 'repository')
            or (i.rule_set_source, i.rule_set_path, i.rule_set_id) in (select * from scoped_sets))
 ), waivers as (
     select distinct on (i.id) i.id, w.reason, w.expires, p.source, p.path, p.ref, p.version,

@@ -125,7 +125,9 @@ pub async fn cases(
 /// The reports over the longest period, which ends a month after the year of history that the
 /// benchmark seeds before the fixture's epoch, of the owner of the bound policy, of that policy and
 /// of a Rule Set, the reports that read state intervals also over the last 30 days of that period,
-/// and the point in time today of a repository with required Rule Sets.
+/// every report also of all visible repositories and of the viewer's own, and the point in time
+/// today of a repository with required Rule Sets. The compliance, violation and exemption reports
+/// of all visible repositories are measured against the interim budget of ledger:REQ-0063.
 fn report_reads<'a>(
     owner: &[(&'static str, &'a str); 3],
     policy: &[(&str, &'a str); 3],
@@ -168,6 +170,21 @@ fn report_reads<'a>(
                     .iter()
                     .copied()
                     .chain([("from", recent.as_str()), ("to", last.as_str())]),
+            ));
+        }
+    }
+    for report in [
+        "rule-effectiveness",
+        "compliance",
+        "violations",
+        "exemptions",
+        "hook-friction",
+        "hook-coverage",
+    ] {
+        for selection in [("all", "true"), ("mine", "true")] {
+            reads.push(uri(
+                &format!("/v1/reports/{report}"),
+                [selection, ("from", first.as_str()), ("to", last.as_str())],
             ));
         }
     }

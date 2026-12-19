@@ -1,9 +1,11 @@
--- Requires the CTE `visible` (column `repository`). $3 is the kind of the scope (`owner`,
--- `repository`, `policy` or `rule_set`), $4 to $6 its identity (platform, host and owner; the
--- repository; the policy's source, path and ref; the Rule Set's source, path and ID), $7 and $8 the
--- first and the last day of the period. `scoped` holds the visible repositories of the scope and
--- `scoped_sets` the Rule Sets that a policy or Rule Set scope counts. The custom plan of each
--- request folds the case on its kind, so that only the branch of that kind runs.
+-- Requires the CTE `visible` (column `repository`) and the viewer ($1, $2) it reads. $3 is the
+-- kind of the scope: `repository`, `policy`, `rule_set` or `selection`. $4 to $6 are its identity:
+-- the repository; the policy's source, path and ref; the Rule Set's source, path and ID; for a
+-- selection the platform, host and owner of its organization filter, or null without one. $9 is
+-- the `mine` filter of a selection. $7 and $8 are the first and the last day of the period.
+-- `scoped` holds the visible repositories of the scope and `scoped_sets` the Rule Sets that a
+-- policy or Rule Set scope counts. The custom plan of each request folds the case on its kind and
+-- the filters, so that only the branch of that kind and the filters in use run.
 period as (
     select $7::date::timestamp at time zone 'utc' as starts,
            ($8::date + 1)::timestamp at time zone 'utc' as ends
@@ -22,12 +24,26 @@ period as (
     where $3 = 'policy' and (source, path, ref) = ($4, $5, $6)
     union
     select $4, $5, $6 where $3 = 'rule_set'
+), pushable as (
+    -- The repositories whose fresh stored access lists the viewer with push access or more, the
+    -- rule of `viewer_permission` on the repository overview.
+    select inventory.repository
+    from repository_access_users as person
+    join repository_access as access using (platform, host, owner, name)
+    join repository_inventory as inventory using (platform, host, owner, name)
+    where $3 = 'selection' and $9::boolean
+      and person.user_id = $1
+      and access.read_at >= now() - make_interval(secs => $2)
+      and person.permission in ('push', 'maintain', 'admin')
+      and inventory.gone_at is null
 ), scoped as materialized (
     select i.platform, i.host, i.owner, i.repository
     from repository_inventory as i
     where i.repository in (select repository from visible)
       and case $3
-          when 'owner' then (i.platform, i.host, i.owner) = ($4, $5, $6)
+          when 'selection' then
+              ($4::text is null or (i.platform, i.host, i.owner) = ($4, $5, $6))
+              and (not $9::boolean or i.repository in (select repository from pushable))
           when 'repository' then i.repository = $4
           when 'policy' then (i.platform, i.host, i.owner) in (
               select platform, host, owner from bound_owners)

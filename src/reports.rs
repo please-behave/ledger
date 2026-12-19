@@ -8,18 +8,14 @@ use std::collections::BTreeMap;
 // Each report over a period is the CTE `visible` of the viewer followed by `report_scope.sql`,
 // which selects the visible repositories of the scope, for the reports over state intervals and
 // monitoring events `report_series.sql`, which reads the part of their series that the period
-// needs, and the statement of the report. The parameters are the viewer ($1, $2), the scope ($3 to $6) and the first and last day ($7, $8).
+// needs, and the statement of the report. The parameters are the viewer ($1, $2), the scope ($3
+// to $6 and $9), the first and last day ($7, $8) and from $10 on those of the report.
 
 /// The longest period of a report, in days.
 pub(crate) const MAX_PERIOD_DAYS: i64 = 400;
 
 /// The repositories a report sums over.
 pub(crate) enum Scope {
-    Owner {
-        platform: String,
-        host: String,
-        owner: String,
-    },
     Repository(String),
     Policy {
         source: String,
@@ -31,33 +27,56 @@ pub(crate) enum Scope {
         path: String,
         id: String,
     },
+    /// The visible repositories that every given filter selects; without filters, every visible
+    /// repository.
+    Selection {
+        organization: Option<Organization>,
+        mine: bool,
+    },
+}
+
+/// The repositories of one owner of a code host.
+pub(crate) struct Organization {
+    pub platform: String,
+    pub host: String,
+    pub owner: String,
 }
 
 impl Scope {
     fn kind(&self) -> &'static str {
         match self {
-            Self::Owner { .. } => "owner",
             Self::Repository(_) => "repository",
             Self::Policy { .. } => "policy",
             Self::RuleSet { .. } => "rule_set",
+            Self::Selection { .. } => "selection",
         }
     }
 
-    fn parts(&self) -> [&str; 3] {
+    fn parts(&self) -> [Option<&str>; 3] {
         match self {
-            Self::Owner {
-                platform,
-                host,
-                owner,
-            } => [platform, host, owner],
-            Self::Repository(repository) => [repository, "", ""],
+            Self::Repository(repository) => [Some(repository), Some(""), Some("")],
             Self::Policy {
                 source,
                 path,
                 reference,
-            } => [source, path, reference],
-            Self::RuleSet { source, path, id } => [source, path, id],
+            } => [Some(source), Some(path), Some(reference)],
+            Self::RuleSet { source, path, id } => [Some(source), Some(path), Some(id)],
+            Self::Selection {
+                organization: Some(organization),
+                ..
+            } => [
+                Some(&organization.platform),
+                Some(&organization.host),
+                Some(&organization.owner),
+            ],
+            Self::Selection {
+                organization: None, ..
+            } => [None; 3],
         }
+    }
+
+    fn mine(&self) -> bool {
+        matches!(self, Self::Selection { mine: true, .. })
     }
 }
 
@@ -95,6 +114,7 @@ fn bind_report<'q>(
         .bind(third)
         .bind(period.first)
         .bind(period.last)
+        .bind(scope.mine())
 }
 
 #[derive(FromRow)]

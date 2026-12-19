@@ -1218,6 +1218,8 @@ async fn monitoring_history(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ReportQuery {
+    all: Option<String>,
+    mine: Option<String>,
     platform: Option<String>,
     host: Option<String>,
     owner: Option<String>,
@@ -1280,9 +1282,10 @@ impl ReportQuery {
         }
     }
 
-    /// The scope that exactly one group of parameters names, and a period of at most 400 days
-    /// that ends no later than today in UTC. A handler takes the parameters `rank` and `outcomes`
-    /// that it supports first; any left is not valid for the report.
+    /// The scope that one single-object group of parameters or an attribute selection names, and
+    /// a period of at most 400 days that ends no later than today in UTC. A handler takes the
+    /// parameters `rank` and `outcomes` that it supports first; any left is not valid for the
+    /// report.
     fn parse_scope(self) -> Result<(Scope, Period), StatusCode> {
         if self.rank.is_some() || self.outcomes.is_some() {
             return Err(StatusCode::BAD_REQUEST);
@@ -1293,35 +1296,35 @@ impl ReportQuery {
         if !(0..reports::MAX_PERIOD_DAYS).contains(&days) {
             return Err(StatusCode::BAD_REQUEST);
         }
+        let selected = |flag: Option<String>| match flag.as_deref() {
+            None => Ok(false),
+            Some("true") => Ok(true),
+            Some(_) => Err(StatusCode::BAD_REQUEST),
+        };
+        let all = selected(self.all)?;
+        let mine = selected(self.mine)?;
         let scope = match (
             (self.platform, self.host, self.owner),
             self.repository,
             (self.policy_source, self.policy_path, self.policy_ref),
             (self.rule_set_source, self.rule_set_path, self.rule_set_id),
         ) {
+            ((None, None, None), None, (None, None, None), (None, None, None)) if all != mine => {
+                Scope::Selection {
+                    organization: None,
+                    mine,
+                }
+            }
             (
                 (Some(platform), Some(host), Some(owner)),
                 None,
                 (None, None, None),
                 (None, None, None),
-            ) => {
-                let owner = policy_bindings::Owner {
-                    platform,
-                    host: RepositoryIdentity::new(&host),
-                    name: RepositoryIdentity::new(&owner),
-                };
-                if !owner.is_valid().map_err(|error| {
-                    tracing::error!(%error, "cannot validate the report owner");
-                    StatusCode::INTERNAL_SERVER_ERROR
-                })? {
-                    return Err(StatusCode::BAD_REQUEST);
-                }
-                Scope::Owner {
-                    platform: owner.platform,
-                    host: owner.host.to_string(),
-                    owner: owner.name.to_string(),
-                }
-            }
+            ) if !all => Scope::Selection {
+                organization: Some(report_organization(platform, &host, &owner)?),
+                mine,
+            },
+            _ if all || mine => return Err(StatusCode::BAD_REQUEST),
             ((None, None, None), Some(repository), (None, None, None), (None, None, None)) => {
                 Scope::Repository(report_repository(&repository)?.to_string())
             }
@@ -1366,6 +1369,30 @@ fn report_date(value: &str) -> Result<chrono::NaiveDate, StatusCode> {
         .ok()
         .filter(|date| value.len() == 10 && *date <= chrono::Utc::now().date_naive())
         .ok_or(StatusCode::BAD_REQUEST)
+}
+
+/// The owner of an organization filter, valid as on binding writes.
+fn report_organization(
+    platform: String,
+    host: &str,
+    owner: &str,
+) -> Result<reports::Organization, StatusCode> {
+    let owner = policy_bindings::Owner {
+        platform,
+        host: RepositoryIdentity::new(host),
+        name: RepositoryIdentity::new(owner),
+    };
+    if !owner.is_valid().map_err(|error| {
+        tracing::error!(%error, "cannot validate the report owner");
+        StatusCode::INTERNAL_SERVER_ERROR
+    })? {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    Ok(reports::Organization {
+        platform: owner.platform,
+        host: owner.host.to_string(),
+        owner: owner.name.to_string(),
+    })
 }
 
 fn report_repository(repository: &str) -> Result<RepositoryIdentity, StatusCode> {

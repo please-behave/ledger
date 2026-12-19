@@ -18,15 +18,42 @@ the [point in time](point-in-time-report.md), the
 query parameter appears at most once; a missing, repeated, unknown or invalid
 one returns `400`.
 
-Except for the point in time, a report names exactly one scope with one group
-of parameters:
+Except for the point in time, a report names its repositories in one of two
+ways. The first is a single object, one of these groups alone, with no other
+scope parameter:
 
 | Scope | Parameters | Repositories in scope |
 | --- | --- | --- |
-| Owner | `platform`, `host`, `owner`, as on [binding writes](../ingest/policy-bindings.md) | The repositories of the owner. |
 | Repository | `repository`, compared ignoring case, not empty and without a NUL character | That repository. |
 | Policy | `policy_source`, `policy_path`, `policy_ref`, as in a [policy registration](../ingest/policy-registration.md) | The repositories of each owner whose binding of the policy was in force on a day of the period. Only the Rule Sets that a registered version of the policy assigns count. |
 | Rule Set | `rule_set_source`, `rule_set_path`, `rule_set_id`, as for [registered rules](rule.md) | The repositories of which the Rule Set was required at some time up to the end of the period. Only that Rule Set counts. |
+
+The second is an attribute selection: one or more of these filters, combined
+with AND, over the repositories the viewer can see:
+
+| Filter | Parameters | Values | Repositories |
+| --- | --- | --- | --- |
+| All | `all` | exactly `true` | Every visible repository. Only alone. |
+| Organization | `platform`, `host`, `owner`, all three | as on [binding writes](../ingest/policy-bindings.md) | The repositories of the owner. |
+| Mine | `mine` | exactly `true` | The repositories whose fresh stored access lists the viewer with the permission `push`, `maintain` or `admin`, the rule of `viewer_permission` on the [repository overview](repository-overview.md). A repository marked gone is not the viewer's. |
+| Class | reserved | | |
+| Custom property | reserved | | |
+
+So the organization filter alone selects the repositories of one owner,
+`mine=true` alone the viewer's repositories of every owner, and both together
+the viewer's repositories of one owner. A selection counts every Rule Set
+required of its repositories; only the policy and Rule Set scopes restrict the
+counted Rule Sets.
+
+A selection follows today's state: the viewer's visibility, the inventory and,
+for `mine`, the stored access as they are now. A history for a selection counts
+the repositories that belong to it today, also for past days.
+
+Besides a missing, repeated, unknown or invalid parameter, these return `400`:
+no scope parameter at all; a single-object group together with any other scope
+parameter; `all` together with any other scope parameter; `all` or `mine` with
+a value other than `true`; and an organization filter without all three of its
+parameters.
 
 The period runs from the day `from` to the day `to`, both included, as calendar
 dates `YYYY-MM-DD` in UTC (why:DEC-0027). `to` is not before `from` and not

@@ -86,12 +86,26 @@ struct Args {
 
 const OVERVIEW_BUDGET: Duration = Duration::from_millis(500);
 const REPORT_BUDGET: Duration = Duration::from_secs(5);
+/// The interim budget of ledger:REQ-0063 for the compliance, violation and exemption reports of
+/// every visible repository, which read the intervals of every series of the fleet, until the
+/// ledger keeps daily counts for them.
+const FLEET_INTERVAL_REPORT_BUDGET: Duration = Duration::from_secs(15);
+const FLEET_INTERVAL_REPORTS: [&str; 3] = [
+    "/v1/reports/compliance?all=true&",
+    "/v1/reports/violations?all=true&",
+    "/v1/reports/exemptions?all=true&",
+];
 const READ_BUDGET: Duration = Duration::from_millis(250);
 
 /// The budget of ledger:REQ-0063 for a read: the repository overview and the reports have their own.
 fn read_budget(uri: &str) -> Duration {
     if uri.starts_with("/v1/repositories/overview") {
         OVERVIEW_BUDGET
+    } else if FLEET_INTERVAL_REPORTS
+        .iter()
+        .any(|report| uri.starts_with(report))
+    {
+        FLEET_INTERVAL_REPORT_BUDGET
     } else if uri.starts_with("/v1/reports/") {
         REPORT_BUDGET
     } else {

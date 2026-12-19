@@ -37,7 +37,7 @@ The ledger appends a head only when it differs from the nearest stored earlier o
 
 Every read names its viewer in the `X-Viewer-Id` header and is rejected with `400` without it. `GET /v1/viewer/access` reports whether the viewer may sign in. See the [viewer access contract](why/contracts/read/viewer-access.md), which also defines the repositories a viewer can see: repository-based reads cover only those.
 
-`GET /v1/repositories/monitoring-history` serves the changes of a repository's monitoring mode, newest first and paged; see the [contract](why/contracts/read/monitoring-history.md). The reports under `/v1/reports/` count compliance per day, list violations and exemptions, rank rule failures and report hook friction and hook coverage over a period of up to 400 days, and state what applied to a repository at a date; see the [compliance over time contract](why/contracts/read/compliance-report.md). `GET /v1/repositories/overview` serves repository status, monitoring settings, the collector heartbeat and the latest check, release and deployment in one read. See the [repository overview contract](why/contracts/read/repository-overview.md).
+`GET /v1/repositories/monitoring-history` serves the changes of a repository's monitoring mode, newest first and paged; see the [contract](why/contracts/read/monitoring-history.md). The reports under `/v1/reports/` count compliance per day, list violations and exemptions, rank rule failures and report hook friction and hook coverage over a period of up to 400 days for one repository, policy or Rule Set or for a selection of the visible repositories (all of them, one owner's, the viewer's own with push access), and state what applied to a repository at a date; see the [compliance over time contract](why/contracts/read/compliance-report.md). `GET /v1/repositories/overview` serves repository status, monitoring settings, the collector heartbeat and the latest check, release and deployment in one read. See the [repository overview contract](why/contracts/read/repository-overview.md).
 
 Only administrators of a repository can set or clear its monitoring, which the cockpit does through the ledger's [internal monitoring endpoints](why/contracts/ingest/repository-monitoring.md).
 
@@ -161,7 +161,8 @@ three commits of two runs per push, with the last push of a repository taking
 the remaining runs, and move `refs/heads/main` from one push to the next. The
 reads include the commit detail and the push records of the newest pushed
 commit of the busy repository. Every repository lists viewer 1, who issues the timed
-reads and is an administrator of every owner; the remaining access rows belong
+reads, has push access to every tenth repository and is an administrator of
+every owner; the remaining access rows belong
 to the other viewers and to further collaborators. The benchmark extends the
 overview's heartbeat freshness window to cover the fixture's fixed timeline.
 
@@ -172,8 +173,9 @@ nearest-rank p95 in milliseconds, the number of array elements in the response
 as its entries, and the factor of the p95 to the budget of its request. A run
 fails when a read returns no entries, apart from the overview filtered by one
 outcome, whose entries depend on the fixture. The budgets are 100 ms for
-ingest, 500 ms for the repository overview, 5 s for the reports and 250 ms for
-every other read. A factor above 1 is over budget. It replays the three reads
+ingest, 500 ms for the repository overview, 5 s for the reports, for now 15 s
+for the compliance, violation and exemption reports with `all=true`, and 250 ms
+for every other read. A factor above 1 is over budget. It replays the three reads
 over budget with the highest medians, or with `--explain` every measured read, and prints PostgreSQL's plans with actual execution statistics and
 buffer usage via `auto_explain`. It then times the writes that keep policy
 state, the ingest of a check attestation with a passing result for each member

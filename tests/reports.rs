@@ -429,6 +429,211 @@ async fn the_compliance_report_of_a_rule_set_counts_it_per_owner() {
     assert_eq!(series(&single["days"], "outcomes", "failing"), [1]);
 }
 
+/// A repository of a sync with the viewers listed on it and their permissions, and whether its
+/// access was read too long ago to count; a stale repository is public, so that the viewer still
+/// sees it.
+struct Listed<'a> {
+    name: &'a str,
+    viewers: &'a [(i64, &'a str)],
+    stale: bool,
+}
+
+async fn sync_listed(world: &World, owner: &str, repositories: &[Listed<'_>]) {
+    let completed_at = sync_now();
+    let entries: Vec<Value> = repositories
+        .iter()
+        .map(|listed| {
+            let users: Vec<Value> = listed
+                .viewers
+                .iter()
+                .map(|(viewer, permission)| user(*viewer, permission, *permission == "admin"))
+                .collect();
+            let read_at = if listed.stale {
+                completed_at - TimeDelta::days(3)
+            } else {
+                completed_at
+            };
+            let mut entry = inventory_entry(listed.name, false, &access("all", read_at, &users));
+            entry["public"] = json!(listed.stale);
+            entry
+        })
+        .collect();
+    post_sync(
+        world.address,
+        &format!("{owner}/*"),
+        completed_at,
+        &entries,
+        &[],
+    )
+    .await;
+}
+
+/// Repositories of two owners with every permission of the viewer, one with stale access, one the
+/// viewer does not see and one of an owner the viewer sees nothing of. Each began its history ten
+/// days ago, and the Rule Set of `acme/a`, `other/c` and `secret/x` is failing.
+async fn selection_world() -> World {
+    let world = World::start().await;
+    let listed = |name, viewers, stale| Listed {
+        name,
+        viewers,
+        stale,
+    };
+    sync_listed(
+        &world,
+        "acme",
+        &[
+            listed("a", &[(VIEWER, "push")], false),
+            listed("b", &[(VIEWER, "pull")], false),
+            listed("s", &[(VIEWER, "push")], true),
+            listed("hidden", &[(STRANGER, "push")], false),
+        ],
+    )
+    .await;
+    sync_listed(
+        &world,
+        "other",
+        &[
+            listed("c", &[(VIEWER, "maintain")], false),
+            listed("d", &[(VIEWER, "admin")], false),
+            listed("e", &[(VIEWER, "triage")], false),
+        ],
+    )
+    .await;
+    sync_listed(
+        &world,
+        "secret",
+        &[listed("x", &[(STRANGER, "admin")], false)],
+    )
+    .await;
+    for repository in [
+        "acme/a",
+        "acme/b",
+        "acme/s",
+        "acme/hidden",
+        "other/c",
+        "other/d",
+        "other/e",
+        "secret/x",
+    ] {
+        world.status(repository, "current:PASS", at(-10, 10)).await;
+        let outcome = if ["acme/a", "other/c", "secret/x"].contains(&repository) {
+            "failing"
+        } else {
+            "met"
+        };
+        world
+            .outcome(repository, "base", outcome, at(-10, 10))
+            .await;
+    }
+    world
+}
+
+/// The owners of a compliance report with the number of their repositories in scope.
+fn owner_counts(report: &Value) -> Vec<(String, i64)> {
+    report["owners"]
+        .as_array()
+        .expect("owners")
+        .iter()
+        .map(|owner| {
+            (
+                owner["owner"].as_str().expect("owner").to_owned(),
+                owner["repositories"].as_i64().expect("repositories"),
+            )
+        })
+        .collect()
+}
+
+/// The repositories of a violation report.
+fn violating(report: &Value) -> Vec<&str> {
+    let mut repositories: Vec<&str> = report["violations"]
+        .as_array()
+        .expect("violations")
+        .iter()
+        .map(|violation| violation["repository"].as_str().expect("repository"))
+        .collect();
+    repositories.sort_unstable();
+    repositories
+}
+
+// @verifies REQ-0130, REQ-0131: every visible repository of every owner is in scope of `all=true`, summed and broken down per owner, and an invisible one is not.
+#[tokio::test]
+async fn a_report_selects_every_visible_repository() {
+    let world = selection_world().await;
+    let report = world
+        .report("compliance", &format!("all=true&{}", period(-5, -1)))
+        .await;
+    assert_eq!(report["repositories"], 6);
+    assert_eq!(
+        owner_counts(&report),
+        [("acme".to_owned(), 3), ("other".to_owned(), 3)]
+    );
+    assert_eq!(series(&report["days"], "outcomes", "failing"), [2; 5]);
+    assert_eq!(series(&report["days"], "outcomes", "met"), [4; 5]);
+    assert_eq!(report["recorded_since"], json!(day(-10)));
+
+    let organization = world
+        .report("compliance", &format!("{ACME}&{}", period(-5, -1)))
+        .await;
+    assert_eq!(organization["repositories"], 3);
+    assert_eq!(owner_counts(&organization), [("acme".to_owned(), 3)]);
+    assert_eq!(series(&organization["days"], "outcomes", "failing"), [1; 5]);
+}
+
+// @verifies REQ-0130, REQ-0131: `mine=true` selects the visible repositories on which fresh stored access lists the viewer with push, maintain or admin, across owners or of one owner with the organization filter.
+#[tokio::test]
+async fn a_report_selects_the_repositories_the_viewer_can_push_to() {
+    let world = selection_world().await;
+    let mine = world
+        .report("compliance", &format!("mine=true&{}", period(-5, -1)))
+        .await;
+    assert_eq!(
+        mine["repositories"], 3,
+        "a, c and d, not b, e or the stale s"
+    );
+    assert_eq!(
+        owner_counts(&mine),
+        [("acme".to_owned(), 1), ("other".to_owned(), 2)]
+    );
+    assert_eq!(series(&mine["days"], "outcomes", "failing"), [2; 5]);
+
+    let acme = world
+        .report(
+            "compliance",
+            &format!("{ACME}&mine=true&{}", period(-5, -1)),
+        )
+        .await;
+    assert_eq!(acme["repositories"], 1);
+    assert_eq!(owner_counts(&acme), [("acme".to_owned(), 1)]);
+}
+
+// @verifies REQ-0130, REQ-0131, REQ-0132, REQ-0133, REQ-0135, REQ-0136, REQ-0137: each report over a period accepts the selection of every visible repository and of the viewer's.
+#[tokio::test]
+async fn every_report_over_a_period_takes_a_selection() {
+    let world = selection_world().await;
+    for selection in ["all=true", "mine=true"] {
+        let query = format!("{selection}&{}", period(-5, -1));
+        let repositories = if selection == "all=true" { 6 } else { 3 };
+        let violations = world.report("violations", &query).await;
+        assert_eq!(violations["repositories"], repositories);
+        assert_eq!(
+            violating(&violations),
+            ["github.com/acme/a", "github.com/other/c"]
+        );
+        for report in [
+            "exemptions",
+            "rule-effectiveness",
+            "hook-friction",
+            "hook-coverage",
+        ] {
+            assert_eq!(
+                world.report(report, &query).await["repositories"],
+                repositories,
+                "{report}?{query}"
+            );
+        }
+    }
+}
+
 // @verifies REQ-0130: the reports of the state intervals state the day of the earliest interval that has begun over the visible repositories in scope, also before the period, and per owner for the compliance report.
 #[tokio::test]
 async fn the_interval_reports_state_the_first_recorded_day() {
@@ -552,6 +757,28 @@ async fn a_report_takes_one_scope_and_a_bounded_period() {
             ),
             format!(
                 "rule_set_source={SETS}&rule_set_path=sets&{}",
+                period(-2, -1)
+            ),
+            format!("all=true&{ACME}&{}", period(-2, -1)),
+            format!("all=true&mine=true&{}", period(-2, -1)),
+            format!("all=true&repository=github.com/acme/a&{}", period(-2, -1)),
+            format!("all=false&{}", period(-2, -1)),
+            format!("all=1&{}", period(-2, -1)),
+            format!("mine=false&{}", period(-2, -1)),
+            format!("mine=TRUE&{}", period(-2, -1)),
+            format!("mine=true&mine=true&{}", period(-2, -1)),
+            format!("all=true&all=true&{}", period(-2, -1)),
+            format!(
+                "mine=true&platform=github&host=github.com&{}",
+                period(-2, -1)
+            ),
+            format!("mine=true&repository=github.com/acme/a&{}", period(-2, -1)),
+            format!(
+                "mine=true&policy_source={POLICY}&policy_path=.&policy_ref={REF}&{}",
+                period(-2, -1)
+            ),
+            format!(
+                "{ACME}&rule_set_source={SETS}&rule_set_path=sets&rule_set_id=s1&{}",
                 period(-2, -1)
             ),
         ] {
@@ -881,7 +1108,7 @@ fn rows_statement(series: &str, report: &str) -> String {
 async fn report_rows(
     world: &World,
     statement: &str,
-    scope: (&str, [&str; 3]),
+    scope: (&str, [Option<&str>; 3]),
     first: NaiveDate,
     last: NaiveDate,
     outcomes: &str,
@@ -895,6 +1122,7 @@ async fn report_rows(
         .bind(scope.1[2])
         .bind(first)
         .bind(last)
+        .bind(false)
         .bind(outcomes)
         .fetch_one(&world.pool)
         .await
@@ -1010,10 +1238,17 @@ async fn the_interval_reports_read_only_the_series_a_period_needs() {
         ),
     ];
     let scopes = [
-        ("owner", ["github", "github.com", "acme"]),
-        ("repository", ["github.com/acme/a", "", ""]),
-        ("policy", [POLICY, ".", REF]),
-        ("rule_set", [SETS, "sets", "base"]),
+        (
+            "selection",
+            [Some("github"), Some("github.com"), Some("acme")],
+        ),
+        ("selection", [None; 3]),
+        (
+            "repository",
+            [Some("github.com/acme/a"), Some(""), Some("")],
+        ),
+        ("policy", [Some(POLICY), Some("."), Some(REF)]),
+        ("rule_set", [Some(SETS), Some("sets"), Some("base")]),
     ];
     for first in -16..=1 {
         for last in first..=1 {

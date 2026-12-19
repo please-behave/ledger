@@ -47,15 +47,16 @@ insert into repository_access (platform, host, owner, name, coverage, read_at)
 select 'github', 'github.com', owner, name, 'all', now()
 from fixture_repositories;
 
--- Viewer 1 is listed on every repository. The other rows walk through a population of four times
--- the larger of the viewers and the rows per repository, so that no user repeats on a repository.
+-- Viewer 1 is listed on every repository, with push access on every tenth one. The other rows walk
+-- through a population of four times the larger of the viewers and the rows per repository, so
+-- that no user repeats on a repository.
 insert into repository_access_users
     (platform, host, owner, name, user_id, permission, administrator)
 select 'github', 'github.com', r.owner, r.name,
        case when n = 0 then 1
             else 2 + ((r.ordinal + n - 1) % (4 * greatest(f.viewers, f.access_per_repository) - 1))
        end,
-       'pull', false
+       case when n = 0 and r.ordinal % 10 = 0 then 'push' else 'pull' end, false
 from fixture_repositories r
 cross join fixture f
 cross join lateral generate_series(0, f.access_per_repository - 1) n;

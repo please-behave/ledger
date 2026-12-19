@@ -45,7 +45,7 @@ rule_sets as (
         )
         select repository, rule_set_source, rule_set_path, rule_set_id from found
     ) as found
-    where $3 in ('owner', 'repository')
+    where $3 in ('selection', 'repository')
        or (found.rule_set_source, found.rule_set_path, found.rule_set_id)
           in (select * from scoped_sets)
     union all

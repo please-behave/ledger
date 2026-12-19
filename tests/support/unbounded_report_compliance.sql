@@ -16,7 +16,7 @@ intervals as (
     where i.valid_from <= now()
       and i.valid_from < (select ends from period)
       and (i.dimension = 'status'
-           or $3 in ('owner', 'repository')
+           or $3 in ('selection', 'repository')
            or (i.rule_set_source, i.rule_set_path, i.rule_set_id) in (select * from scoped_sets))
     union all
     select s.platform, s.host, s.owner, 'monitoring', e.mode,
