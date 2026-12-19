@@ -456,7 +456,7 @@ async fn starting_the_ledger_backfills_in_the_background() {
             .fetch_one(&pool)
             .await
             .expect("count the completed backfills")
-                == 3
+                == 4
         },
     )
     .await;

@@ -9,7 +9,7 @@ mod support {
 }
 
 use ledger::config::OverviewConfig;
-use ledger::{backfill, http};
+use ledger::{backfill, http, repository_days};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::types::chrono::{DateTime, Utc};
@@ -421,6 +421,9 @@ async fn the_backfill_derives_summaries_and_versions_once() {
     .await
     .expect("forget part of the summaries");
 
+    repository_days::close_at(&pool, Utc::now())
+        .await
+        .expect("close the first day");
     let first = backfill::run_pending(&pool, &OverviewConfig::default())
         .await
         .expect("backfill");

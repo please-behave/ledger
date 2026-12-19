@@ -1,0 +1,33 @@
+id: DEC-0013
+name: Keep the End-of-Day State of Each Repository
+context: >-
+  The compliance report counts each day of a period from the state intervals
+  and the monitoring events. For every visible repository, or a class or
+  custom property selection across the fleet, it probes about 70,000 series
+  whatever the period, which takes more than 5 seconds at the scale profile
+  of REQ-0063. A day that has ended never changes: an interval that has begun
+  is never changed, only forecasts after now are deleted, monitoring events
+  are stamped when they are written, and late facts and recomputations append
+  intervals from now on.
+decision: >-
+  The ledger keeps one row per repository and closed day, derived from the
+  recorded intervals and monitoring events: the status and verdict and the
+  monitoring mode in force at the end of the day as small codes, the number
+  of Rule Sets in force with each outcome, and which of failing, waived,
+  lenient and ignored held at any moment of the day. A background close
+  writes each day 15 minutes after it ends and records the last closed day;
+  a backfill under REQ-0126 writes the days before the first close. Rows are
+  inserted once and never updated or deleted; like the rest of the current
+  state of DEC-0008, a defect is repaired by a new backfill that rebuilds
+  them from the intervals. Reads that sum repositories add the rows of the
+  repositories they may see.
+rationale: >-
+  A row per repository can be summed by any scope that is a set of
+  repositories and keeps the visibility of why:DEC-0037 exact, which a row
+  per owner would not under partial visibility. A row per Rule Set would
+  hold about seven times the rows for scopes that are already within budget.
+  A materialized view needs a full refresh, and a cache is per viewer and
+  leaves the first view slow. Closed days need no lock on ingest, since
+  nothing ingest writes changes them. The intervals and events of
+  why:DEC-0048 stay the history and the source of truth; the rows only
+  serve reads over closed days and can be rebuilt from them.

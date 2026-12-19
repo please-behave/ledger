@@ -13,7 +13,7 @@ use axum::http::StatusCode;
 use chrono::{TimeDelta, Utc};
 use clap::Parser;
 use dataset::{Dataset, Scale};
-use ledger::{backfill, config::OverviewConfig, database, http};
+use ledger::{backfill, config::OverviewConfig, database, http, repository_days};
 use sqlx::{
     AssertSqlSafe, Connection, PgConnection, PgPool,
     postgres::{PgConnectOptions, PgPoolOptions},
@@ -227,6 +227,7 @@ async fn main() -> Result<()> {
     backfill::run_pending(&pool, &OverviewConfig::default()).await?;
     kept_requirements::keep_policy_requirements(&pool).await?;
     seed_report_history(&pool).await?;
+    keep_repository_days(&pool).await?;
     analyze(&pool).await?;
     println!(
         "Seed {}: {} repositories of {} owners, {} check attestations and {} Git-hook runs \
@@ -599,13 +600,29 @@ async fn seed_report_history(pool: &PgPool) -> Result<()> {
     Ok(())
 }
 
+/// Closes the days of the report history and backfills the days before the first close, as a
+/// started ledger does, and prints how long each took.
+async fn keep_repository_days(pool: &PgPool) -> Result<()> {
+    let started = Instant::now();
+    repository_days::close_at(pool, Utc::now()).await?;
+    let closed = started.elapsed();
+    let started = Instant::now();
+    backfill::run_pending(pool, &OverviewConfig::default()).await?;
+    println!(
+        "Kept the end-of-day state: close {} ms, backfill {} ms",
+        closed.as_millis(),
+        started.elapsed().as_millis()
+    );
+    Ok(())
+}
+
 /// Analyzes the fixture's tables without touching other schemas.
 async fn analyze(pool: &PgPool) -> Result<()> {
     sqlx::raw_sql(
         "analyze attestations, attestation_results, repository_current_attestations, repository_current_releases, \
          repository_current_deployments, repository_current_heads, repository_current_evidenced_heads, repository_current_observation_gaps, \
          repository_current_rule_set_completeness, repository_policy_requirements, \
-         repository_policy_requirement_stages, repository_policy_summaries, repository_state_intervals, repository_monitoring_events, rule_result_days, rule_result_totals, rule_registrations, rule_set_registrations, \
+         repository_policy_requirement_stages, repository_policy_summaries, repository_state_intervals, repository_monitoring_events, repository_days, rule_result_days, rule_result_totals, rule_registrations, rule_set_registrations, \
          policy_registrations, policy_classes, policy_class_values, policy_assignments, \
          policy_assignment_classes, policy_assignment_stages, policy_waivers, \
          repository_policy_waivers, policy_binding_events, \

@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use ledger::{backfill, config, database, http};
+use ledger::{backfill, config, database, http, repository_days};
 use tokio::net::TcpListener;
 
 #[derive(Parser)]
@@ -61,6 +61,7 @@ async fn serve() -> Result<()> {
         .with_context(|| format!("cannot listen on {address}"))?;
     tracing::info!(%address, "the ledger is listening");
     tokio::spawn(backfill::run_in_background(pool.clone(), overview.clone()));
+    tokio::spawn(repository_days::close_in_background(pool.clone()));
     http::run_with_policy_limits(listener, pool, overview, viewer, policy)
         .await
         .context("the server failed")

@@ -6,7 +6,7 @@ description: >-
   in the background each backfill that the database does not record as
   complete, without delaying readiness or ingest. The backfills add what
   ingest has not maintained to the rule result aggregates, the commit
-  summaries and the Rule Set versions seen, a batch of repositories per
+  summaries, the Rule Set versions seen and the kept end-of-day state, a batch of repositories per
   transaction that also records where to resume, log their progress and
   record their completion. Only one instance runs a backfill at a time, a
   restart resumes after the last recorded batch, a backfill held by another
@@ -26,7 +26,9 @@ description: >-
   the policy requirements, summaries and outcome history derived from it, so
   that rows kept before only verified PASS results counted under
   why:DEC-0051 follow it; outcome history already recorded is not
-  rewritten. A backfill changes no schema, and an aggregate
+  rewritten. A backfill writes the end-of-day state of REQ-0143 of every
+  repository with a state interval or a monitoring event for its closed days
+  before the first close, once a close has run. A backfill changes no schema, and an aggregate
   added later registers its backfill the same way.
 rationale: >-
   The aggregates then cover the history stored before the release that

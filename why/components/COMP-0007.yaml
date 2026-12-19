@@ -40,7 +40,9 @@ scope:
   - >-
     Evaluates the repositories visible to a viewer against the active policy bindings of their owners from the stored classes, assignments, stages, waivers, property values and Rule Set completeness, and serves the policy read of one repository from it, with the start of the interval in force of each outcome.
   - >-
-    Adds the results of each stored attestation to the daily and total rule result aggregates of its repository in the ingest transaction, backfills the results, commit summaries and Rule Set versions ingest has not maintained and recomputes the kept Rule Set completeness once, in resumable batches of repositories under one runner, recording each completed backfill, and serves the run counts of the rule version read from the totals of the visible repositories.
+    Adds the results of each stored attestation to the daily and total rule result aggregates of its repository in the ingest transaction, backfills the results, commit summaries, Rule Set versions and end-of-day states ingest has not maintained and recomputes the kept Rule Set completeness once, in resumable batches of repositories under one runner, recording each completed backfill, and serves the run counts of the rule version read from the totals of the visible repositories.
+  - >-
+    Keeps the end-of-day state of each repository for each closed day, written once by a background close and by a backfill from the state intervals and monitoring events.
   - >-
     Records the first push and first check of each commit, recounts the runs and runs not passed per execution point that resolve to it through a push record's link under the newest-link rule at push, link and run ingest, and records the first and last time each repository's check attestations bind a Rule Set version.
   - >-
@@ -68,6 +70,8 @@ files:
   - src/rule_results.rs
   - src/commit_summaries.rs
   - src/backfill.rs
+  - src/repository_days.rs
+  - src/repository_days.sql
   - src/policy_bindings.rs
   - src/policy_evaluation.rs
   - src/policy_members.sql
@@ -208,6 +212,7 @@ requirements:
   - REQ-0124
   - REQ-0125
   - REQ-0126
+  - REQ-0143
   - REQ-0127
   - REQ-0128
   - REQ-0129

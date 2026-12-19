@@ -12,8 +12,9 @@ mod support {
 }
 
 use ledger::config::OverviewConfig;
-use ledger::{backfill, http};
+use ledger::{backfill, http, repository_days};
 use serde_json::{Value, json};
+use sqlx::types::chrono::Utc;
 use sqlx::{AssertSqlSafe, PgPool};
 use std::net::SocketAddr;
 use support::envelope::attestation_with_results;
@@ -419,6 +420,9 @@ async fn the_backfill_recomputes_completeness_kept_before_verification_counted()
         1
     );
 
+    repository_days::close_at(&pool, Utc::now())
+        .await
+        .expect("close the first day");
     let complete = backfill::run_pending(&pool, &OverviewConfig::default())
         .await
         .expect("backfill");

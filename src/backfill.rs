@@ -1,5 +1,5 @@
 use crate::config::OverviewConfig;
-use crate::{commit_summaries, database, policy_requirements, rule_results};
+use crate::{commit_summaries, database, policy_requirements, repository_days, rule_results};
 use sqlx::{Connection, PgConnection, PgPool};
 use std::time::Duration;
 
@@ -18,14 +18,23 @@ enum Backfill {
     RuleResultAggregates,
     CommitSummaries,
     VerifiedRuleSetCompleteness,
+    RepositoryDays,
 }
 
 /// Every backfill, in the order in which the ledger runs them.
-const BACKFILLS: [Backfill; 3] = [
+const BACKFILLS: [Backfill; 4] = [
     Backfill::RuleResultAggregates,
     Backfill::CommitSummaries,
     Backfill::VerifiedRuleSetCompleteness,
+    Backfill::RepositoryDays,
 ];
+
+/// The repositories after `after` with an attestation or a push record, in order.
+const REPOSITORIES_WITH_FACTS: &str = "
+    select repository from attestations where repository > $1
+    union
+    select repository from pushes where repository > $1
+    order by 1 limit $2";
 
 impl Backfill {
     fn name(self) -> &'static str {
@@ -33,6 +42,24 @@ impl Backfill {
             Self::RuleResultAggregates => "rule-result-aggregates",
             Self::CommitSummaries => "commit-summaries",
             Self::VerifiedRuleSetCompleteness => "verified-rule-set-completeness",
+            Self::RepositoryDays => "repository-days",
+        }
+    }
+
+    /// The statement that selects the next batch of the repositories the backfill covers.
+    fn repositories(self) -> &'static str {
+        match self {
+            Self::RepositoryDays => repository_days::REPOSITORIES_WITH_HISTORY,
+            _ => REPOSITORIES_WITH_FACTS,
+        }
+    }
+
+    /// Whether the backfill can start: the end-of-day state waits for the first close, which
+    /// fixes the last day it covers.
+    async fn ready(self, connection: &mut PgConnection) -> Result<bool, sqlx::Error> {
+        match self {
+            Self::RepositoryDays => Ok(repository_days::last_closed(connection).await?.is_some()),
+            _ => Ok(true),
         }
     }
 
@@ -54,6 +81,7 @@ impl Backfill {
                 )
                 .await
             }
+            Self::RepositoryDays => repository_days::backfill(connection, repositories).await,
         }
     }
 }
@@ -113,19 +141,17 @@ async fn run(
         Some((resume_after, false)) => resume_after,
         None => String::new(),
     };
+    if !backfill.ready(&mut connection).await? {
+        return Ok(false);
+    }
     tracing::info!(backfill = name, resume_after = %after, "the backfill starts");
     let mut covered = 0;
     loop {
-        let repositories: Vec<String> = sqlx::query_scalar(
-            "select repository from attestations where repository > $1
-             union
-             select repository from pushes where repository > $1
-             order by 1 limit $2",
-        )
-        .bind(&after)
-        .bind(BACKFILL_REPOSITORIES)
-        .fetch_all(&mut *connection)
-        .await?;
+        let repositories: Vec<String> = sqlx::query_scalar(backfill.repositories())
+            .bind(&after)
+            .bind(BACKFILL_REPOSITORIES)
+            .fetch_all(&mut *connection)
+            .await?;
         let Some(last) = repositories.last().cloned() else {
             sqlx::query(
                 "insert into backfills (name, resume_after, completed_at) values ($1, $2, now())

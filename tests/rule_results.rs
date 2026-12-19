@@ -9,8 +9,9 @@ mod support {
     pub mod registered_rules;
 }
 
+use chrono::Utc;
 use ledger::config::OverviewConfig;
-use ledger::{backfill, database, http};
+use ledger::{backfill, database, http, repository_days};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::net::SocketAddr;
@@ -343,6 +344,9 @@ async fn the_backfill_counts_each_result_once() {
         envelope(REPOSITORY, &["ci"], &[result("PASS", "1.0", Some(60))]),
     )
     .await;
+    repository_days::close_at(&pool, Utc::now())
+        .await
+        .expect("close the days");
 
     let first = backfill::run_pending(&pool, &OverviewConfig::default())
         .await

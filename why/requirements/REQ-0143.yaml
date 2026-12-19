@@ -1,0 +1,27 @@
+id: REQ-0143
+name: Keep the End-of-Day State of Each Repository
+area: operations
+description: >-
+  The ledger must keep, for every repository with a state interval or a
+  monitoring event and every day from the first day its history covers to
+  the last closed day, one row with the status and verdict of the status
+  interval in force at the end of the day, the newest one begun before the
+  next midnight UTC, the mode of the newest monitoring event by then, the
+  number of Rule Sets whose interval in force at the end of the day has each
+  outcome but `not_required`, and whether `failing`, `waived`, `lenient` or
+  `ignored` held at any moment of the day, also in an interval replaced
+  within the day. A forecast counts once its time has come. After start, a
+  single instance at a time closes in the background every day that ended at
+  least 15 minutes ago and is later than the last closed day, the newest
+  such day only when no day is closed yet, records the last closed day, logs
+  it and retries after a failure. The backfill of REQ-0126 writes the days
+  before the first close. Rows are only inserted, a row written before is
+  kept, and no close or ingest updates or deletes one.
+rationale: >-
+  Reports over a period then sum a kept row per repository and closed day
+  instead of probing every series of the fleet, and since a closed day never
+  changes, the rows need neither an ingest lock nor a recomputation.
+decisions:
+  - DEC-0013
+  - DEC-0008
+  - why:DEC-0048

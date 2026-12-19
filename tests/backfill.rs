@@ -5,8 +5,9 @@ mod support {
     pub mod postgres;
 }
 
+use chrono::Utc;
 use ledger::config::OverviewConfig;
-use ledger::{backfill, http};
+use ledger::{backfill, http, repository_days};
 use serde_json::json;
 use sqlx::PgPool;
 use std::net::SocketAddr;
@@ -60,6 +61,9 @@ async fn stored_before_the_aggregates(pool: &PgPool) -> Aggregates {
     ingest(address, SECOND).await;
     let ingested = aggregates(pool).await;
     forget(pool, "").await;
+    repository_days::close_at(pool, Utc::now())
+        .await
+        .expect("close the days");
     ingested
 }
 
@@ -96,9 +100,12 @@ async fn aggregates(pool: &PgPool) -> Aggregates {
     (totals, summaries)
 }
 
+/// The recorded backfills over the stored facts. The end-of-day state covers the repositories with
+/// a history instead, which `tests/repository_days.rs` covers.
 async fn recorded(pool: &PgPool) -> Recorded {
     sqlx::query_as(
-        "select name, resume_after, completed_at is not null from backfills order by name",
+        "select name, resume_after, completed_at is not null from backfills
+         where name <> 'repository-days' order by name",
     )
     .fetch_all(pool)
     .await
