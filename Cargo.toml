@@ -26,7 +26,7 @@ name = "read-benchmark"
 path = "tools/read-benchmark/main.rs"
 
 [dev-dependencies]
-testcontainers = "=0.28.0"
+testcontainers = "=0.29.1"
 tower = { version = "=0.5.3", features = ["util"] }
 
 [lints.rust]
