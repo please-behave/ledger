@@ -100,6 +100,13 @@ recorded interval that has begun by then. A forecast whose time has come counts
 as history; one that has not is ignored. A state that held only within a day
 counts on no day.
 
+For a scope that is a set of repositories (all, organization, `mine`, class,
+custom property and repository), the ledger counts the days up to its last
+closed day from the end-of-day state it keeps of each repository, and each
+later day from that state and the intervals begun since, once the kept state
+covers the whole history; until then, and for policy and Rule Set scopes, it
+counts from the intervals. Both give the same counts.
+
 `days` holds one entry per day of the period in order, with the sums over the
 scope, and `owners` the same per owner of a repository in scope, ordered by
 platform, host and owner, with the owner's `repositories`. Each day counts:

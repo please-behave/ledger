@@ -8,7 +8,8 @@ mod support {
 }
 
 use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
-use ledger::http;
+use ledger::config::OverviewConfig;
+use ledger::{backfill, http, repository_days};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::net::SocketAddr;
@@ -851,6 +852,167 @@ async fn every_report_over_a_period_takes_a_class_or_property() {
                 "{report}?{query}"
             );
         }
+    }
+}
+
+impl World {
+    /// The report read from the kept end-of-day state and the same report read from the state
+    /// intervals, as while the backfill of the kept state is not complete.
+    async fn kept_and_intervals(&self, report: &str, query: &str) -> (Value, Value) {
+        let kept = self.report(report, query).await;
+        self.complete_day_backfill(false).await;
+        let intervals = self.report(report, query).await;
+        self.complete_day_backfill(true).await;
+        (kept, intervals)
+    }
+
+    async fn complete_day_backfill(&self, complete: bool) {
+        sqlx::query(
+            "update backfills set completed_at = case when $1 then now() end
+             where name = 'repository-days'",
+        )
+        .bind(complete)
+        .execute(&self.pool)
+        .await
+        .expect("record the backfill of the kept state");
+    }
+
+    async fn close(&self, now: DateTime<Utc>) {
+        assert!(
+            repository_days::close_at(&self.pool, now)
+                .await
+                .expect("close the days")
+        );
+    }
+
+    async fn backfill(&self) -> bool {
+        backfill::run_pending(&self.pool, &OverviewConfig::default())
+            .await
+            .expect("backfill")
+    }
+}
+
+/// The class world with changes within a day, forecasts, Rule Sets no longer required, monitoring
+/// changes and a repository without a status, whose backfills except the kept end-of-day state ran.
+async fn day_world() -> World {
+    let world = class_world().await;
+    assert!(!world.backfill().await, "the kept state waits for a close");
+    world.status("acme/a", "current:PASS", at(-12, 10)).await;
+    world.status("acme/a", "current:FAIL", at(-5, 9)).await;
+    world.status("acme/a", "current:PASS", at(-5, 15)).await;
+    world
+        .interval("acme/a", None, "overdue:FAIL", at(-2, 0), true)
+        .await;
+    world.status("acme/b", "never_integrated", at(-8, 8)).await;
+    world.status("other/g", "pending:ERROR", at(-6, 3)).await;
+    world.outcome("acme/a", "extra", "met", at(-12, 10)).await;
+    world.outcome("acme/a", "extra", "waived", at(-3, 10)).await;
+    world
+        .outcome("acme/a", "extra", "not_required", at(-1, 5))
+        .await;
+    world
+        .interval("other/g", Some("base"), "outdated", at(-4, 0), true)
+        .await;
+    world.monitoring("acme/a", Some("lenient"), at(-9, 6)).await;
+    world.monitoring("acme/a", None, at(-2, 6)).await;
+    world
+        .monitoring("other/g", Some("ignored"), at(-7, 1))
+        .await;
+    world
+}
+
+const DAY_QUERIES: [&str; 5] = [
+    "all=true",
+    "platform=github&host=github.com&owner=acme",
+    "mine=true",
+    "class_source=github.com/governance/policies&class_path=.&class_ref=refs/heads/main&class_id=everyone",
+    "property=tier&value=gold",
+];
+
+const DAY_PERIODS: [(i64, i64); 5] = [(-15, 0), (-6, -2), (-3, 0), (-1, -1), (0, 0)];
+
+/// Every query of a repository set over every period reads the same from the kept state as from
+/// the intervals.
+async fn assert_kept_equals_intervals(world: &World, when: &str) {
+    for query in DAY_QUERIES {
+        for (first, last) in DAY_PERIODS {
+            let query = format!("{query}&{}", period(first, last));
+            let (kept, intervals) = world.kept_and_intervals("compliance", &query).await;
+            assert_eq!(kept, intervals, "{when}: {query}");
+        }
+    }
+}
+
+// @verifies REQ-0131: for every scope that is a set of repositories, the report from the kept end-of-day state equals the report from the intervals, before and after the backfill completes and across the close of a day, and reads the kept rows once the backfill is complete.
+#[tokio::test]
+async fn the_compliance_report_reads_the_kept_days_as_the_intervals_count_them() {
+    let world = day_world().await;
+    world.close(Utc::now() - TimeDelta::days(3)).await;
+    let before = world
+        .report("compliance", &format!("{ACME}&{}", period(-15, 0)))
+        .await;
+    assert!(world.backfill().await);
+    assert_eq!(
+        world
+            .report("compliance", &format!("{ACME}&{}", period(-15, 0)))
+            .await,
+        before,
+        "the backfill changes no count"
+    );
+
+    assert_kept_equals_intervals(&world, "four days closed before today").await;
+    world.close(Utc::now()).await;
+    assert_kept_equals_intervals(&world, "every day before today closed").await;
+
+    sqlx::query("delete from repository_days where repository = 'github.com/acme/a'")
+        .execute(&world.pool)
+        .await
+        .expect("forget the kept days of one repository");
+    let query = format!("{ACME}&{}", period(-6, -2));
+    let (kept, intervals) = world.kept_and_intervals("compliance", &query).await;
+    assert_ne!(kept, intervals, "the report reads the kept rows");
+}
+
+// @verifies REQ-0131: today's counts follow a change of the status, a Rule Set and the monitoring mode made today, and policy and Rule Set scopes read the intervals.
+#[tokio::test]
+async fn the_compliance_report_follows_todays_changes_and_keeps_other_scopes() {
+    let world = day_world().await;
+    world.close(Utc::now()).await;
+    assert!(world.backfill().await);
+    let query = format!("all=true&{}", period(-1, 0));
+    let unchanged = world.report("compliance", &query).await;
+    let now = Utc::now() + TimeDelta::milliseconds(10);
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    world.status("acme/b", "current:PASS", now).await;
+    world.outcome("other/g", "base", "failing", now).await;
+    world.monitoring("other/h", Some("lenient"), now).await;
+    world.monitoring("other/g", None, now).await;
+
+    let (kept, intervals) = world.kept_and_intervals("compliance", &query).await;
+    assert_eq!(kept, intervals);
+    let (before, after) = (&unchanged["days"][1], &kept["days"][1]);
+    assert_eq!(
+        after["statuses"]["current"],
+        before["statuses"]["current"].as_i64().expect("a count") + 1
+    );
+    assert_eq!(
+        after["outcomes"]["failing"],
+        before["outcomes"]["failing"].as_i64().expect("a count") + 1
+    );
+    assert_eq!(after["monitoring"]["lenient"], 1);
+    assert_eq!(after["monitoring"]["ignored"], 0);
+    assert_eq!(
+        kept["days"][0], unchanged["days"][0],
+        "yesterday stays closed"
+    );
+
+    for scope in [
+        format!("policy_source={POLICY}&policy_path=.&policy_ref={REF}"),
+        format!("rule_set_source={SETS}&rule_set_path=sets&rule_set_id=base"),
+    ] {
+        let query = format!("{scope}&{}", period(-15, 0));
+        let (kept, intervals) = world.kept_and_intervals("compliance", &query).await;
+        assert_eq!(kept, intervals, "{query}");
     }
 }
 

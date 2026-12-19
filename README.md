@@ -174,8 +174,8 @@ as its entries, and the factor of the p95 to the budget of its request. A run
 fails when a read returns no entries, apart from the overview filtered by one
 outcome, whose entries depend on the fixture. The budgets are 100 ms for
 ingest, 500 ms for the repository overview, 5 s for the reports, for now 15 s
-for the compliance, violation and exemption reports with `all=true` or of a
-custom property value across all owners, and 250 ms
+for the violation and exemption reports with `all=true` or of a custom property
+value across all owners, and 250 ms
 for every other read. A factor above 1 is over budget. It replays the three reads
 over budget with the highest medians, or with `--explain` every measured read, and prints PostgreSQL's plans with actual execution statistics and
 buffer usage via `auto_explain`. It then times the writes that keep policy

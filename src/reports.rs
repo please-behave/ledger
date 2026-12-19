@@ -294,13 +294,214 @@ pub(crate) struct Compliance {
 }
 
 /// The counts of each day of the period over the visible repositories of the scope, in total and
-/// per owner.
+/// per owner: for a scope that is a set of repositories from the kept end-of-day state once its
+/// backfill is complete, otherwise from the state intervals and monitoring events.
 pub(crate) async fn compliance(
     pool: &PgPool,
     scope: &Scope,
     period: &Period,
     visible: Visibility,
 ) -> Result<Compliance, sqlx::Error> {
+    let dates: Vec<NaiveDate> = period
+        .first
+        .iter_days()
+        .take_while(|day| *day <= period.last)
+        .collect();
+    let owners = match kept_until(pool, scope).await? {
+        Some(closed) => kept_counts(pool, scope, period, visible, &dates, closed).await?,
+        None => interval_counts(pool, scope, period, visible, &dates).await?,
+    };
+    let recorded = recorded_by_owner(pool, scope, period, History::StateIntervals, visible).await?;
+    let mut total = Compliance {
+        repositories: 0,
+        recorded_since: recorded.values().min().copied(),
+        days: dates.iter().copied().map(Day::new).collect(),
+        owners: Vec::new(),
+    };
+    for ((platform, host, owner), (repositories, mut days)) in owners {
+        for (day, sum) in days.iter_mut().zip(&mut total.days) {
+            day.without_history = repositories - day.with_history();
+            sum.accumulate(day);
+        }
+        total.repositories += repositories;
+        total.owners.push(OwnerCompliance {
+            recorded_since: recorded
+                .get(&(platform.clone(), host.clone(), owner.clone()))
+                .copied(),
+            platform,
+            host,
+            owner,
+            repositories,
+            days,
+        });
+    }
+    Ok(total)
+}
+
+/// The last closed day of the kept end-of-day state, when a scope that is a set of repositories can
+/// read it: once its backfill has completed.
+async fn kept_until(pool: &PgPool, scope: &Scope) -> Result<Option<NaiveDate>, sqlx::Error> {
+    if !matches!(scope, Scope::Repository(_) | Scope::Selection { .. }) {
+        return Ok(None);
+    }
+    sqlx::query_scalar(
+        "select c.last_day from repository_days_closed as c
+         where exists (select 1 from backfills
+                       where name = 'repository-days' and completed_at is not null)",
+    )
+    .fetch_optional(pool)
+    .await
+}
+
+/// The repositories of each owner and its counts on each day.
+type OwnerDays = BTreeMap<OwnerKey, (i64, Vec<Day>)>;
+
+/// The counts from the kept end-of-day state: the repositories in scope are resolved first and
+/// passed to the statement over the rows as an array.
+async fn kept_counts(
+    pool: &PgPool,
+    scope: &Scope,
+    period: &Period,
+    visible: Visibility,
+    dates: &[NaiveDate],
+    closed: NaiveDate,
+) -> Result<OwnerDays, sqlx::Error> {
+    let scoped = bind_report(
+        report_statement!("report_scoped.sql"),
+        visible,
+        scope,
+        period,
+    )
+    .fetch_all(pool)
+    .await?;
+    let mut keys: Vec<OwnerKey> = Vec::new();
+    let mut counts: Vec<(i64, Vec<Day>)> = Vec::new();
+    let (mut repositories, mut indexes) = (Vec::new(), Vec::new());
+    for row in &scoped {
+        let key: OwnerKey = (
+            row.try_get("platform")?,
+            row.try_get("host")?,
+            row.try_get("owner")?,
+        );
+        if keys.last() != Some(&key) {
+            keys.push(key);
+            counts.push((0, dates.iter().copied().map(Day::new).collect()));
+        }
+        if let Some(owner) = counts.last_mut() {
+            owner.0 += 1;
+        }
+        repositories.push(row.try_get::<String, _>("repository")?);
+        indexes.push(i32::try_from(keys.len() - 1).unwrap_or(i32::MAX));
+    }
+    let mut statements = vec![KEPT_DAYS];
+    if period.last > closed {
+        statements.push(OPEN_DAYS);
+    }
+    for statement in statements {
+        let rows = sqlx::query(statement)
+            .bind(&repositories)
+            .bind(&indexes)
+            .bind(period.first)
+            .bind(period.last)
+            .bind(closed)
+            .fetch_all(pool)
+            .await?;
+        for row in &rows {
+            let row = KeptCounts::from_row(row)?;
+            let index = usize::try_from((row.day - period.first).num_days()).unwrap_or_default();
+            if let Some(day) = usize::try_from(row.owner)
+                .ok()
+                .and_then(|owner| counts.get_mut(owner))
+                .and_then(|(_, days)| days.get_mut(index))
+            {
+                row.count(day);
+            }
+        }
+    }
+    Ok(keys.into_iter().zip(counts).collect())
+}
+
+/// The days up to the last closed day, read from the kept rows.
+const KEPT_DAYS: &str = concat!(
+    "with ",
+    include_str!("repository_day_codes.sql"),
+    ", ",
+    include_str!("report_compliance_kept.sql"),
+    ", ",
+    include_str!("report_compliance_counted.sql")
+);
+
+/// The days after the last closed day, from its rows and the series changed since.
+const OPEN_DAYS: &str = concat!(
+    "with ",
+    include_str!("repository_day_codes.sql"),
+    ", ",
+    include_str!("report_compliance_open.sql"),
+    ", ",
+    include_str!("report_compliance_counted.sql")
+);
+
+/// The counts of one owner on one day from the end-of-day states of its repositories.
+#[derive(FromRow)]
+struct KeptCounts {
+    owner: i32,
+    day: NaiveDate,
+    never_integrated: i64,
+    unknown: i64,
+    current: i64,
+    pending: i64,
+    overdue: i64,
+    pass: i64,
+    fail: i64,
+    error: i64,
+    lenient: i64,
+    ignored: i64,
+    met: i64,
+    failing: i64,
+    outdated: i64,
+    missing: i64,
+    no_evidence: i64,
+    waived: i64,
+}
+
+impl KeptCounts {
+    fn count(self, day: &mut Day) {
+        day.statuses = Statuses {
+            never_integrated: self.never_integrated,
+            unknown: self.unknown,
+            current: self.current,
+            pending: self.pending,
+            overdue: self.overdue,
+        };
+        day.verdicts = Verdicts {
+            pass: self.pass,
+            fail: self.fail,
+            error: self.error,
+        };
+        day.monitoring = Monitoring {
+            lenient: self.lenient,
+            ignored: self.ignored,
+        };
+        day.outcomes = Outcomes {
+            met: self.met,
+            failing: self.failing,
+            outdated: self.outdated,
+            missing: self.missing,
+            no_evidence: self.no_evidence,
+            waived: self.waived,
+        };
+    }
+}
+
+/// The counts from the state intervals and monitoring events, from the change of each series of
+/// counts on each day at which it changes.
+async fn interval_counts(
+    pool: &PgPool,
+    scope: &Scope,
+    period: &Period,
+    visible: Visibility,
+    dates: &[NaiveDate],
+) -> Result<OwnerDays, sqlx::Error> {
     let rows = bind_report(
         report_statement!("report_series.sql", "report_compliance.sql"),
         visible,
@@ -309,11 +510,6 @@ pub(crate) async fn compliance(
     )
     .fetch_all(pool)
     .await?;
-    let dates: Vec<NaiveDate> = period
-        .first
-        .iter_days()
-        .take_while(|day| *day <= period.last)
-        .collect();
     let mut owners: BTreeMap<OwnerKey, OwnerChanges> = BTreeMap::new();
     for row in &rows {
         let row = CountChange::from_row(row)?;
@@ -333,39 +529,20 @@ pub(crate) async fn compliance(
             *change += row.change;
         }
     }
-    let recorded = recorded_by_owner(pool, scope, period, History::StateIntervals, visible).await?;
-    let mut total = Compliance {
-        repositories: 0,
-        recorded_since: recorded.values().min().copied(),
-        days: dates.iter().copied().map(Day::new).collect(),
-        owners: Vec::new(),
-    };
-    for ((platform, host, owner), (repositories, series)) in owners {
-        let mut days: Vec<Day> = dates.iter().copied().map(Day::new).collect();
-        for ((dimension, outcome), changes) in &series {
-            let mut count = 0;
-            for (day, change) in days.iter_mut().zip(changes) {
-                count += change;
-                day.add(dimension, outcome, count);
+    Ok(owners
+        .into_iter()
+        .map(|(owner, (repositories, series))| {
+            let mut days: Vec<Day> = dates.iter().copied().map(Day::new).collect();
+            for ((dimension, outcome), changes) in &series {
+                let mut count = 0;
+                for (day, change) in days.iter_mut().zip(changes) {
+                    count += change;
+                    day.add(dimension, outcome, count);
+                }
             }
-        }
-        for (day, sum) in days.iter_mut().zip(&mut total.days) {
-            day.without_history = repositories - day.with_history();
-            sum.accumulate(day);
-        }
-        total.repositories += repositories;
-        total.owners.push(OwnerCompliance {
-            recorded_since: recorded
-                .get(&(platform.clone(), host.clone(), owner.clone()))
-                .copied(),
-            platform,
-            host,
-            owner,
-            repositories,
-            days,
-        });
-    }
-    Ok(total)
+            (owner, (repositories, days))
+        })
+        .collect())
 }
 
 #[derive(FromRow)]

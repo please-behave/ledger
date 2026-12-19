@@ -48,7 +48,7 @@ scope:
   - >-
     Serves the paged and filtered reads of attestations, rules, Rule Sets, releases, deployments and commit evidence.
   - >-
-    Serves the reports over a period from the state intervals, monitoring events, waivers, policy histories, rule result aggregates and commit summaries of the visible repositories of a scope, and evaluates the policies of one repository as they stood at the end of a day.
+    Serves the reports over a period from the state intervals, monitoring events, kept end-of-day states, waivers, policy histories, rule result aggregates and commit summaries of the visible repositories of a scope, and evaluates the policies of one repository as they stood at the end of a day.
   - >-
     Plans every statement of every pool connection with its actual parameter values.
 out_of_scope:
@@ -72,6 +72,11 @@ files:
   - src/backfill.rs
   - src/repository_days.rs
   - src/repository_days.sql
+  - src/repository_day_codes.sql
+  - src/report_compliance_kept.sql
+  - src/report_compliance_open.sql
+  - src/report_compliance_counted.sql
+  - src/report_scoped.sql
   - src/policy_bindings.rs
   - src/policy_evaluation.rs
   - src/policy_members.sql

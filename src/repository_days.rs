@@ -26,12 +26,17 @@ pub(crate) async fn write(
     first: Option<NaiveDate>,
     last: NaiveDate,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(include_str!("repository_days.sql"))
-        .bind(repositories)
-        .bind(first)
-        .bind(last)
-        .execute(connection)
-        .await?;
+    sqlx::query(concat!(
+        "with ",
+        include_str!("repository_day_codes.sql"),
+        ", ",
+        include_str!("repository_days.sql")
+    ))
+    .bind(repositories)
+    .bind(first)
+    .bind(last)
+    .execute(connection)
+    .await?;
     Ok(())
 }
 

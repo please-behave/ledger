@@ -129,9 +129,9 @@ pub async fn cases(
 /// of a Rule Set, the reports that read state intervals also over the last 30 days of that period,
 /// every report also of all visible repositories and of the viewer's own, the compliance and rule
 /// effectiveness reports of the class `class-00` of the bound policy and of the gold tier, and the
-/// point in time today of a repository with required Rule Sets. The compliance, violation and
-/// exemption reports of all visible repositories and of the gold tier, which spans every owner, are
-/// measured against the interim budget of ledger:REQ-0063.
+/// point in time today of a repository with required Rule Sets. The violation and exemption
+/// reports of all visible repositories and of the gold tier, which spans every owner, are measured
+/// against the interim budget of ledger:REQ-0063.
 fn report_reads<'a>(
     owner: &[(&'static str, &'a str); 3],
     policy: &[(&str, &'a str); 3],

@@ -6,8 +6,8 @@
 -- holds is the newest one begun before the next midnight UTC, as the compliance report counts it,
 -- so that an entry replaced on the day it began counts on no day; `seen` marks the outcomes and
 -- modes that held at any moment of the day. A repository has a row for each day from the first day
--- of its first entry. A row written before is kept as it is.
-with series as (
+-- of its first entry. A row written before is kept as it is. Requires `repository_day_codes.sql`.
+series as (
     select i.repository, i.dimension, i.outcome, i.valid_from,
            lead(i.valid_from) over (
                partition by i.repository, i.dimension, coalesce(i.rule_set_source, ''),
@@ -38,14 +38,9 @@ insert into repository_days
     (repository, day, state, verdict, monitoring, met, failing, outdated, missing, no_evidence,
      waived, seen)
 select repository, day,
-       max(case split_part(outcome, ':', 1)
-               when 'never_integrated' then 0 when 'unknown' then 1 when 'current' then 2
-               when 'pending' then 3 when 'overdue' then 4 end)
-           filter (where dimension = 'status' and at_end),
-       max(case split_part(outcome, ':', 2) when 'PASS' then 0 when 'FAIL' then 1 when 'ERROR' then 2 end)
-           filter (where dimension = 'status' and at_end),
-       max(case outcome when 'lenient' then 0 when 'ignored' then 1 end)
-           filter (where dimension = 'monitoring' and at_end),
+       max(sc.code) filter (where dimension = 'status' and at_end),
+       max(vc.code) filter (where dimension = 'status' and at_end),
+       max(mc.code) filter (where dimension = 'monitoring' and at_end),
        count(*) filter (where dimension = 'rule_set' and at_end and outcome = 'met'),
        count(*) filter (where dimension = 'rule_set' and at_end and outcome = 'failing'),
        count(*) filter (where dimension = 'rule_set' and at_end and outcome = 'outdated'),
@@ -59,5 +54,10 @@ select repository, day,
                   when dimension = 'monitoring' and outcome = 'ignored' then 8
                   else 0 end)
 from held
+left join state_codes as sc
+  on dimension = 'status' and sc.name = split_part(outcome, ':', 1)
+left join verdict_codes as vc
+  on dimension = 'status' and vc.name = split_part(outcome, ':', 2)
+left join mode_codes as mc on dimension = 'monitoring' and mc.name = outcome
 group by repository, day
 on conflict (repository, day) do nothing

@@ -8,7 +8,10 @@ description: >-
   Rule Sets by outcome, each as recorded at the end of the day, in total and per
   owner.
 rationale: >-
-  Whether compliance improves can be followed day by day without a value
-  stored per day.
+  Whether compliance improves can be followed day by day, from the kept
+  end-of-day state for closed days (DEC-0013) and the intervals for the
+  rest, so that a report over every visible repository stays within the
+  budget of REQ-0063.
 decisions:
   - why:DEC-0048
+  - DEC-0013
