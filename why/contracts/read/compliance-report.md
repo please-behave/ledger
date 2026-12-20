@@ -152,7 +152,15 @@ platform, host and owner, with the owner's `repositories`. Each day counts:
 - `states`: for a scope that is a set of repositories, the repositories with
   history by their state at the end of the day under REQ-0144: `in_order`,
   `to_fix`, `not_checked` and `exempt`. The four sum to the repositories with
-  history; those without history count in no state. The state is derived when
+  history; those without history count in no state. `exempt` counts exactly
+  the repositories whose monitoring was `ignored` at the end of the day. A
+  leniently monitored repository counts in the state it would have without the
+  mode, except that an overdue head makes it `in_order` (why:DEC-0032);
+  `monitoring` still counts `lenient` and `ignored` apart. Earlier releases
+  counted a leniently monitored repository with an overdue head as `exempt`;
+  the mapping changed without a change of the shape, so it keeps the
+  compatibility version, and closed days read with the new mapping because
+  the state is never stored. The state is derived when
   the report is read and never stored. `states` is absent for policy and
   Rule Set scopes, where only some Rule Sets count. The field is optional in
   the schema, so adding it keeps the compatibility version.

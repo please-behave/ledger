@@ -18,7 +18,7 @@ state_codes (name, code) as (
                when m.code = 1 then 'exempt'
                when u.unmet or v.code in (1, 2) then 'to_fix'
                when s.code in (0, 1) then 'not_checked'
-               when s.code = 4 and m.code = 0 then 'exempt'
+               when s.code = 4 and m.code = 0 then 'in_order'
                when s.code = 4 then 'not_checked'
                else 'in_order'
            end

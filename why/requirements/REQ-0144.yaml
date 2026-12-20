@@ -8,8 +8,8 @@ description: >-
   this order: monitoring `ignored` is Exempt; any required Rule Set
   `failing`, `outdated` or `missing` is To fix; a verdict `fail` or `error`
   is To fix whatever the monitoring mode; a status `never_integrated` or
-  `unknown` is Not checked; `overdue` is Not checked, or Exempt while
-  monitoring is `lenient`; any other is In order, and `pending` keeps the
+  `unknown` is Not checked; `overdue` is In order while monitoring is `lenient` and Not
+  checked otherwise; any other is In order, and `pending` keeps the
   verdict it records. A repository without a status by the end of the day has
   no state and counts only as without history. The state is derived when the
   report is read, from the kept end-of-day state for closed days and from the
@@ -21,7 +21,10 @@ rationale: >-
   order is the one in which the cockpit derives the current state from the
   repository overview, so that the last day of a history agrees with the
   overview, and deriving on read lets the mapping change
-  without rewriting kept rows.
+  without rewriting kept rows. Only `ignored` makes a repository Exempt:
+  `lenient` keeps it on the dashboard, and a head that is overdue only for
+  lack of direct evidence is no finding (why:DEC-0032).
 decisions:
   - DEC-0013
+  - why:DEC-0032
   - why:DEC-0048

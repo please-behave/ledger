@@ -1038,7 +1038,7 @@ type Branch = (
     Option<&'static str>,
 );
 
-const BRANCHES: [Branch; 10] = [
+const BRANCHES: [Branch; 11] = [
     (
         "ignored",
         Some("current:FAIL"),
@@ -1065,7 +1065,14 @@ const BRANCHES: [Branch; 10] = [
         Some("overdue:PASS"),
         false,
         Some("lenient"),
-        Some("exempt"),
+        Some("in_order"),
+    ),
+    (
+        "lenient-fresh",
+        Some("never_integrated"),
+        false,
+        Some("lenient"),
+        Some("not_checked"),
     ),
     (
         "overdue-failed",
@@ -1158,6 +1165,10 @@ async fn the_compliance_report_counts_the_four_repository_states() {
                 .map(|count| count.as_i64().expect("a count"))
                 .sum();
             assert_eq!(sum, statuses, "{query}: {day}");
+            assert_eq!(
+                states["exempt"], day["monitoring"]["ignored"],
+                "exempt counts exactly the ignored repositories: {query}: {day}"
+            );
         }
         assert_eq!(kept["owners"][0]["days"], kept["days"], "{query}");
     }
@@ -3791,8 +3802,13 @@ fn overview_state(entry: &Value) -> &'static str {
     match entry["state"].as_str().unwrap_or_default() {
         _ if monitoring == "ignored" => "exempt",
         _ if unmet || verdict == "FAIL" || verdict == "ERROR" => "to_fix",
-        "overdue" if monitoring == "lenient" => "exempt",
-        "never_integrated" | "unknown" | "overdue" => "not_checked",
+        state
+            if state == "never_integrated"
+                || state == "unknown"
+                || (state == "overdue" && monitoring != "lenient") =>
+        {
+            "not_checked"
+        }
         _ => "in_order",
     }
 }
@@ -3992,4 +4008,58 @@ async fn the_reports_leave_out_archived_repositories_by_default() {
         400,
         "the point in time report names one repository and takes no such parameter"
     );
+}
+
+// @verifies REQ-0149: a change of the head between current and overdue while monitoring is lenient is no change of state, while the same change without the mode is, and the changes still add up to the difference of the compliance counts, from the kept state as from the intervals.
+#[tokio::test]
+async fn the_state_changes_leave_out_an_overdue_head_under_lenient_monitoring() {
+    let mut world = World::start().await;
+    world
+        .sync(
+            "acme",
+            &[
+                ("lenient", &[VIEWER], json!({})),
+                ("full", &[VIEWER], json!({})),
+            ],
+        )
+        .await;
+    for repository in ["acme/lenient", "acme/full"] {
+        world.status(repository, "current:PASS", at(-10, 10)).await;
+        world.status(repository, "overdue:PASS", at(-3, 10)).await;
+    }
+    world
+        .monitoring("acme/lenient", Some("lenient"), at(-10, 10))
+        .await;
+    world.close(Utc::now()).await;
+    assert!(world.backfill().await);
+    let query = format!("{ACME}&{}", period(-6, -1));
+    let (changes, from_intervals) = world.kept_and_intervals("state-changes", &query).await;
+    assert_eq!(changes, from_intervals);
+    assert_eq!(
+        changes["entries"],
+        json!([{ "repository": "github.com/acme/full", "from": "in_order", "to": "not_checked" }]),
+        "the leniently monitored repository stays in order"
+    );
+    let compliance = world.report("compliance", &query).await;
+    let days = compliance["days"].as_array().expect("days");
+    let (first, last) = (&days[0], days.last().expect("the last day"));
+    assert_eq!(last["states"]["in_order"], 1);
+    assert_eq!(last["states"]["exempt"], 0);
+    for state in STATES {
+        let gained: i64 = changes["transitions"]
+            .as_array()
+            .expect("transitions")
+            .iter()
+            .map(|t| {
+                let count = t["repositories"].as_i64().expect("a count");
+                i64::from(t["to"].as_str() == state) * count
+                    - i64::from(t["from"].as_str() == state) * count
+            })
+            .sum();
+        assert_eq!(
+            gained,
+            state_count(last, state) - state_count(first, state),
+            "{state:?}"
+        );
+    }
 }

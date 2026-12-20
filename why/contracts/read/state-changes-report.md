@@ -24,7 +24,9 @@ The state of a repository on a day is the one that the
 `null` where the repository had no state then, which the compliance report
 counts as `without_history`. It is read from the kept end-of-day state or from
 the intervals, as the compliance report reads it, so the changes listed here
-add up to the difference of its counts between the two days.
+add up to the difference of its counts between the two days. A change of the
+head between current, pending and overdue while monitoring is `lenient` is no
+state change.
 
 `repositories` is the number of visible repositories in scope. `total` is the
 number of those whose state at the end of `to` differs from their state at the
