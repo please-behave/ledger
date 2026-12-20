@@ -797,8 +797,13 @@ async fn a_report_selects_a_class_or_a_custom_property() {
     );
     assert_eq!(
         count("property=tier&value=gold".to_owned()).await,
+        4,
+        "a, the fork, g's list and the unbound l, without the archived old"
+    );
+    assert_eq!(
+        count("property=tier&value=gold&include_archived=true".to_owned()).await,
         5,
-        "a, the fork, the archived old, g's list and the unbound l"
+        "and the archived old"
     );
     assert_eq!(count("property=tier&value=Gold".to_owned()).await, 1);
     assert_eq!(count("property=team&value=gold".to_owned()).await, 0);
@@ -833,6 +838,11 @@ async fn every_report_over_a_period_takes_a_class_or_property() {
         ),
         (
             "property=tier&value=gold".to_owned(),
+            4,
+            vec!["github.com/acme/a"],
+        ),
+        (
+            "property=tier&value=gold&include_archived=true".to_owned(),
             5,
             vec!["github.com/acme/a"],
         ),
@@ -1712,6 +1722,7 @@ async fn report_rows(
         .bind(None::<&str>)
         .bind(None::<&str>)
         .bind(None::<&str>)
+        .bind(true)
         .bind(outcomes)
         .fetch_one(&world.pool)
         .await
@@ -3742,5 +3753,243 @@ async fn the_violation_report_lists_every_unmet_outcome_within_one_organization(
             )
             .await,
         400
+    );
+}
+
+/// A sync of acme completed at `completed_at`, listing each repository with the viewer's
+/// permission and whether it is archived; a repository it omits is marked gone.
+async fn sync_acme(
+    world: &World,
+    completed_at: DateTime<Utc>,
+    repositories: &[(&str, &str, bool)],
+) {
+    let entries: Vec<Value> = repositories
+        .iter()
+        .map(|(name, permission, archived)| {
+            inventory_entry(
+                name,
+                *archived,
+                &access("all", completed_at, &[user(VIEWER, permission, false)]),
+            )
+        })
+        .collect();
+    let mut body = sync_body("acme/*", completed_at, &entries, &[]);
+    body["owner_administrators"] =
+        json!({ "coverage": "known", "read_at": completed_at, "users": [ADMINISTRATOR] });
+    let (status, receipt) = post_sync_body(world.address, &body).await;
+    assert_eq!(status, 204, "{receipt}");
+}
+
+/// The state of an entry of the repository overview, derived in the order of REQ-0144.
+fn overview_state(entry: &Value) -> &'static str {
+    let unmet = ["failing", "outdated", "missing"]
+        .contains(&entry["policy"]["outcome"].as_str().unwrap_or_default());
+    let verdict = entry["latest_check"]["overall"]
+        .as_str()
+        .unwrap_or_default();
+    let monitoring = entry["monitoring"].as_str().unwrap_or_default();
+    match entry["state"].as_str().unwrap_or_default() {
+        _ if monitoring == "ignored" => "exempt",
+        _ if unmet || verdict == "FAIL" || verdict == "ERROR" => "to_fix",
+        "overdue" if monitoring == "lenient" => "exempt",
+        "never_integrated" | "unknown" | "overdue" => "not_checked",
+        _ => "in_order",
+    }
+}
+
+/// The number of repositories per state, from the overview entries that `keep` selects.
+fn overview_states(overview: &Value, keep: impl Fn(&Value) -> bool) -> Value {
+    let mut states = json!({ "in_order": 0, "to_fix": 0, "not_checked": 0, "exempt": 0 });
+    for entry in overview["repositories"]
+        .as_array()
+        .expect("repositories")
+        .iter()
+        .filter(|entry| keep(entry))
+    {
+        let state = overview_state(entry);
+        states[state] = json!(states[state].as_i64().expect("a count") + 1);
+    }
+    states
+}
+
+/// Acme with the viewer's repositories `a` and `b`, `c` that the viewer only reads, the archived
+/// `old` and `gone`, which the second sync omits, with a check of `a`, `old` and `gone`, and the
+/// kept state backfilled.
+async fn archived_world() -> World {
+    let world = World::start().await;
+    let first = sync_now() - TimeDelta::hours(2);
+    sync_acme(
+        &world,
+        first,
+        &[
+            ("a", "push", false),
+            ("b", "push", false),
+            ("c", "pull", false),
+            ("old", "push", true),
+            ("gone", "push", false),
+        ],
+    )
+    .await;
+    for repository in ["a", "old", "gone"] {
+        world.attest(repository, "check", &[]).await;
+    }
+    sync_acme(
+        &world,
+        first + TimeDelta::hours(1),
+        &[
+            ("a", "push", false),
+            ("b", "push", false),
+            ("c", "pull", false),
+            ("old", "push", true),
+        ],
+    )
+    .await;
+    let gone: bool = sqlx::query_scalar(
+        "select gone_at is not null from repository_inventory where name = 'gone'",
+    )
+    .fetch_one(&world.pool)
+    .await
+    .expect("read the inventory");
+    assert!(gone, "the second sync marks the omitted repository gone");
+    rebuild_current_state(&world.pool)
+        .await
+        .expect("rebuild the current state");
+    world.close(Utc::now()).await;
+    assert!(world.backfill().await);
+
+    world
+}
+
+// @verifies REQ-0130: without `include_archived` and with it, the states the compliance report counts on its last day equal those of the repository overview's entries for every visible repository, one organization, the viewer's own and both, from the kept rows and from the intervals, with an archived repository that has a recorded state and a repository marked gone, which counts on both sides while it is visible and is not the viewer's own.
+#[tokio::test]
+async fn the_compliance_report_counts_the_states_of_the_overview() {
+    let world = archived_world().await;
+    let mine = |entry: &Value| {
+        ["push", "maintain", "admin"]
+            .contains(&entry["viewer_permission"].as_str().unwrap_or_default())
+    };
+    for include_archived in [false, true] {
+        let (status, overview) = world
+            .read_as(
+                VIEWER,
+                format!("/v1/repositories/overview?include_archived={include_archived}"),
+            )
+            .await;
+        assert_eq!(status, 200);
+        let listed: Vec<&str> = overview["repositories"]
+            .as_array()
+            .expect("repositories")
+            .iter()
+            .map(|entry| entry["repository"].as_str().expect("repository"))
+            .collect();
+        assert!(
+            listed.contains(&"github.com/acme/gone"),
+            "the overview lists the gone repository"
+        );
+        assert_eq!(listed.contains(&"github.com/acme/old"), include_archived);
+        for (scope, own) in [
+            ("all=true", false),
+            (ACME, false),
+            ("mine=true", true),
+            (&format!("{ACME}&mine=true"), true),
+        ] {
+            let query = format!(
+                "{scope}&{}&include_archived={include_archived}",
+                period(-1, 0)
+            );
+            let (kept, intervals) = world.kept_and_intervals("compliance", &query).await;
+            assert_eq!(kept, intervals, "{query}");
+            let last = kept["days"]
+                .as_array()
+                .expect("days")
+                .last()
+                .expect("today");
+            assert_eq!(
+                last["states"],
+                overview_states(&overview, |entry| !own || mine(entry)),
+                "{query}"
+            );
+            assert_eq!(last["without_history"], 0, "{query}");
+        }
+    }
+}
+
+// @verifies REQ-0130: every report over a scope leaves out the repositories archived today unless `include_archived=true`, which counts them as before, also the versions of a Rule Set, and a malformed value or the parameter on the point in time report is refused.
+#[tokio::test]
+async fn the_reports_leave_out_archived_repositories_by_default() {
+    let world = archived_world().await;
+    let named = |report: &Value| report.to_string().contains("acme/old");
+    let without = format!("{ACME}&{}", period(-1, 0));
+    let with = format!("{without}&include_archived=true");
+    for report in [
+        "compliance",
+        "violations",
+        "exemptions",
+        "rule-effectiveness",
+        "hook-friction",
+        "hook-coverage",
+        "releases",
+        "state-changes",
+    ] {
+        let default = world.report(report, &without).await;
+        assert!(!named(&default), "{report}: {default}");
+        assert_eq!(
+            world
+                .report(report, &format!("{without}&include_archived=false"))
+                .await,
+            default,
+            "{report}"
+        );
+        let included = world.report(report, &with).await;
+        if let Some(repositories) = default["repositories"].as_i64() {
+            assert_eq!(included["repositories"], repositories + 1, "{report}");
+        }
+    }
+    assert!(
+        named(&world.report("state-changes", &with).await),
+        "the archived repository got its state today"
+    );
+    world.seen("acme/old", "base", "1.0", -1, 0).await;
+    let versions = |extra: &str| {
+        format!(
+            "rule_set_source={SETS}&rule_set_path=sets&rule_set_id=base&{}{extra}",
+            period(-1, 0)
+        )
+    };
+    assert_eq!(
+        world.report("rule-set-versions", &versions("")).await["versions"],
+        json!([])
+    );
+    assert_eq!(
+        version_counts(
+            &world
+                .report("rule-set-versions", &versions("&include_archived=true"))
+                .await
+        ),
+        [(
+            "1.0".to_owned(),
+            day(-1).to_string(),
+            day(0).to_string(),
+            vec![1, 1]
+        )]
+    );
+    assert_eq!(
+        world
+            .status_of("compliance", &format!("{without}&include_archived=yes"))
+            .await,
+        400
+    );
+    assert_eq!(
+        world
+            .status_of(
+                "point-in-time",
+                &format!(
+                    "repository=github.com/acme/old&date={}&include_archived=true",
+                    day(0)
+                )
+            )
+            .await,
+        400,
+        "the point in time report names one repository and takes no such parameter"
     );
 }

@@ -9,6 +9,10 @@ other scope, a missing part of the Rule Set or a parameter of another report
 returns `400`. The [response schema](rule-set-versions-report.schema.json)
 defines the shape and [api.yaml](api.yaml) the compatibility version.
 
+Repositories archived today count only with `include_archived=true`, and a
+repository marked gone counts as on the repository overview
+([archived and gone repositories](compliance-report.md#archived-and-gone-repositories)).
+
 The read uses what the ledger keeps for each check attestation it stores
 ([REQ-0129](../../requirements/REQ-0129.yaml)): per repository and version the
 first and the last time a check bound that version for `check`. A repository

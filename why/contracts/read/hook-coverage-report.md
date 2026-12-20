@@ -8,6 +8,10 @@ also defines `repositories`, the visibility and the errors. The
 [response schema](hook-coverage-report.schema.json) defines the shape and
 [api.yaml](api.yaml) the compatibility version.
 
+Repositories archived today count only with `include_archived=true`, and a
+repository marked gone counts as on the repository overview
+([archived and gone repositories](compliance-report.md#archived-and-gone-repositories)).
+
 `recorded_since` is the day of the earliest first check of a commit in the
 repositories in scope
 ([recorded since](compliance-report.md#recorded-since)).

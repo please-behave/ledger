@@ -2,7 +2,7 @@
 -- the runs not passed that resolve to a commit of the repositories in scope first pushed within
 -- the period, through a link of a push record under the newest-link rule of the commit summaries
 -- (REQ-0128), per execution point, with the commits they held up and their number. Only the first
--- `$16` are returned.
+-- `$17` are returned.
 pushed as materialized (
     select c.repository, c.commit_sha
     from commit_summaries as c
@@ -50,5 +50,5 @@ pushed as materialized (
 select rule_source, rule_path, rule_local_id, rule_version, execution_point, runs_not_passed,
        commits, total
 from ranked
-where rank <= $16
+where rank <= $17
 order by rank

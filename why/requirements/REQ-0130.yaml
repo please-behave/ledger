@@ -9,12 +9,17 @@ description: >-
   calendar date to another of at most 400 days that ends no later than today,
   and must return `400` for a missing, repeated, unknown or invalid scope or
   period. It must sum only over the repositories in scope that the viewer can
-  see, state how many these are, and mark the days and intervals before the
+  see, leave out the repositories archived today, also for past days, unless
+  `include_archived=true` is given, as the repository overview does, count a
+  repository marked gone as the overview does while the viewer can see it,
+  state how many these are, and mark the days and intervals before the
   history of a repository began as without history, and must state the first
   day recorded for the history it reads over the repositories in scope.
 rationale: >-
   Reports answer questions over a period within the viewer's visibility, and a
-  bounded period keeps their cost within a budget.
+  bounded period keeps their cost within a budget. The cockpit shows a
+  report's counts next to the overview's under the same words, so both count
+  the same repositories by default.
 decisions:
   - why:DEC-0037
   - why:DEC-0048

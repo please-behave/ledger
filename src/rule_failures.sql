@@ -1,11 +1,11 @@
 -- Requires the CTEs of `report_scope.sql` for the scope of every visible repository. The
--- repositories in scope in which the rule $16 to $18, of the version $19 and at the execution
--- point $20 when given, failed within the period, with its runs, failures (FAIL or ERROR results)
+-- repositories in scope in which the rule $17 to $19, of the version $20 and at the execution
+-- point $21 when given, failed within the period, with its runs, failures (FAIL or ERROR results)
 -- and errors (ERROR results) there, the receipt time of the newest failure and the newest
 -- attestation with a FAIL result of the rule, or the newest with an ERROR result when there is no
--- FAIL. The first `$21` by failures, then the last failure, both descending, with the number of
+-- FAIL. The first `$22` by failures, then the last failure, both descending, with the number of
 -- repositories in which the rule failed and in which it ran at all, also without any. Only the
--- candidates that the days of their failures can still rank among the first `$21` read
+-- candidates that the days of their failures can still rank among the first `$22` read
 -- attestations.
 ran as (
     select d.repository, sum(d.runs)::bigint as runs,
@@ -15,9 +15,9 @@ ran as (
     from rule_result_days as d
     where d.repository in (select repository from scoped)
       and d.day between $7 and $8
-      and (d.rule_source, d.rule_path, d.rule_local_id) = ($16, $17, $18)
-      and ($19::text is null or d.rule_version = $19)
-      and ($20::text is null or d.execution_point = $20)
+      and (d.rule_source, d.rule_path, d.rule_local_id) = ($17, $18, $19)
+      and ($20::text is null or d.rule_version = $20)
+      and ($21::text is null or d.execution_point = $21)
     group by d.repository
     having sum(d.runs) > 0
 ), failed as (
@@ -35,10 +35,10 @@ ran as (
         where a.repository = f.repository
           and a.received_at >= (select starts from period)
           and a.received_at < (select ends from period)
-          and ($20::text is null or $20 = any(a.execution_points))
-          and coalesce(r.rule_source, '') = $16 and coalesce(r.rule_path, '') = $17
-          and coalesce(r.rule_local_id, r.rule_id) = $18
-          and ($19::text is null or coalesce(r.rule_version, '') = $19)
+          and ($21::text is null or $21 = any(a.execution_points))
+          and coalesce(r.rule_source, '') = $17 and coalesce(r.rule_path, '') = $18
+          and coalesce(r.rule_local_id, r.rule_id) = $19
+          and ($20::text is null or coalesce(r.rule_version, '') = $20)
           and r.status = 'FAIL'
         order by a.received_at desc, a.id desc
         limit 1
@@ -50,15 +50,15 @@ ran as (
         where a.repository = f.repository
           and a.received_at >= (select starts from period)
           and a.received_at < (select ends from period)
-          and ($20::text is null or $20 = any(a.execution_points))
-          and coalesce(r.rule_source, '') = $16 and coalesce(r.rule_path, '') = $17
-          and coalesce(r.rule_local_id, r.rule_id) = $18
-          and ($19::text is null or coalesce(r.rule_version, '') = $19)
+          and ($21::text is null or $21 = any(a.execution_points))
+          and coalesce(r.rule_source, '') = $17 and coalesce(r.rule_path, '') = $18
+          and coalesce(r.rule_local_id, r.rule_id) = $19
+          and ($20::text is null or coalesce(r.rule_version, '') = $20)
           and r.status = 'ERROR'
         order by a.received_at desc, a.id desc
         limit 1
     ) as newest_error on true
-    where f.candidate <= $21
+    where f.candidate <= $22
 ), counted as (
     select count(*) filter (where failures > 0) as total, count(*) as ran from ran
 )
@@ -73,5 +73,5 @@ left join lateral (
                as errored_attestation
     from found
     order by failures desc, greatest(failed_at, errored_at) desc nulls last, repository collate "C"
-    limit $21
+    limit $22
 ) as listed on true

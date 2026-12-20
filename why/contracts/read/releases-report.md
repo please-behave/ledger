@@ -4,6 +4,10 @@ Producer: the ledger. Consumer: the cockpit. The compatibility version is in
 [api.yaml](api.yaml). [releases-report.schema.json](releases-report.schema.json)
 defines the response.
 
+Repositories archived today count only with `include_archived=true`, and a
+repository marked gone counts as on the repository overview
+([archived and gone repositories](compliance-report.md#archived-and-gone-repositories)).
+
 `GET /v1/reports/releases` lists the releases that the ledger received within
 a period for the repositories of a scope. It takes the scope and period
 parameters of the reports, under the shared rules of

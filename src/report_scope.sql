@@ -4,7 +4,9 @@
 -- source, path and ID; for a selection the platform, host and owner of its organization filter,
 -- or null without one. $9 is the `mine` filter of a selection; `filtered` holds the visible
 -- repositories that its class ($10 to $13) and property ($14, $15) filters select. $7 and $8 are
--- the first and the last day of the period. `scoped` holds the visible repositories of the scope
+-- the first and the last day of the period. $16 is whether the repositories archived today count,
+-- as on the repository overview; without it they are left out also for past days, as visibility
+-- applies today's access to the past. `scoped` holds the visible repositories of the scope
 -- and `scoped_sets` the Rule Sets that a policy or Rule Set scope counts. The custom plan of each
 -- request folds the case on its kind and the filters, so that only the branch of that kind and the
 -- filters in use run.
@@ -42,6 +44,7 @@ period as (
     select i.platform, i.host, i.owner, i.repository
     from repository_inventory as i
     where i.repository in (select repository from visible)
+      and (not i.archived or $16::boolean)
       and case $3
           when 'selection' then
               ($4::text is null or (i.platform, i.host, i.owner) = ($4, $5, $6))

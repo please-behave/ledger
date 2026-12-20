@@ -1361,6 +1361,8 @@ struct ReportQuery {
     execution_point: Option<String>,
     rank: Option<String>,
     outcomes: Option<String>,
+    #[serde(default)]
+    include_archived: bool,
 }
 
 impl ReportQuery {
@@ -1408,7 +1410,7 @@ impl ReportQuery {
         if self.rank.is_some() || self.outcomes.is_some() {
             return Err(StatusCode::BAD_REQUEST);
         }
-        let period = report_period(&self.from, &self.to)?;
+        let period = report_period(&self.from, &self.to, self.include_archived)?;
         let selected = |flag: Option<String>| match flag.as_deref() {
             None => Ok(false),
             Some("true") => Ok(true),
@@ -1499,12 +1501,16 @@ fn valid_rule_key(
 }
 
 /// A period of at most 400 days from `from` to `to` that ends no later than today in UTC.
-fn report_period(from: &str, to: &str) -> Result<Period, StatusCode> {
+fn report_period(from: &str, to: &str, include_archived: bool) -> Result<Period, StatusCode> {
     let first = report_date(from)?;
     let last = report_date(to)?;
     let days = (last - first).num_days();
     if (0..reports::MAX_PERIOD_DAYS).contains(&days) {
-        Ok(Period { first, last })
+        Ok(Period {
+            first,
+            last,
+            include_archived,
+        })
     } else {
         Err(StatusCode::BAD_REQUEST)
     }
@@ -1759,7 +1765,9 @@ async fn rule_failures(
     ) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let period = report_period(&query.from, &query.to)?;
+    // The read of where a rule failed is not a report over a scope and keeps counting archived
+    // repositories.
+    let period = report_period(&query.from, &query.to, true)?;
     let rule = reports::RuleFilter {
         source: query.rule_source,
         path: query.rule_path,

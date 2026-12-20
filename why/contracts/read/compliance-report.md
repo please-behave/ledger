@@ -40,7 +40,7 @@ with AND, over the repositories the viewer can see:
 | Organization | `platform`, `host`, `owner`, all three | as on [binding writes](../ingest/policy-bindings.md) | The repositories of the owner. |
 | Mine | `mine` | exactly `true` | The repositories whose fresh stored access lists the viewer with the permission `push`, `maintain` or `admin`, the rule of `viewer_permission` on the [repository overview](repository-overview.md). A repository marked gone is not the viewer's. |
 | Class | `class_source`, `class_path`, `class_ref`, `class_id`, all four | `class_source`, `class_path` and `class_ref` as in a [policy registration](../ingest/policy-registration.md); `class_id` as a class ID of the policy document, 1 to 128 characters of `A-Z`, `a-z`, `0-9`, `_` and `-` | The members of the class as the [repository policy read](repository-policy.md) decides them, in the repositories of every owner that binds the policy now, at the highest registered version of the policy. An `all` or attribute class leaves out forks, a list class includes them; archived repositories belong to no class, and repositories with unknown property values match no attribute class. A class the highest version does not declare, or a policy no owner binds, selects nothing. |
-| Custom property | `property`, `value`, both | each 1 to 75 characters without a NUL character, the bounds of a property name and text in a [platform sync](../ingest/platform-sync.md) | The repositories whose stored property values are known and whose property `property` is `value` or, for a list of values, contains it, compared exactly, as for attribute classes. Forks and archived repositories are included; repositories with unknown values match nothing. |
+| Custom property | `property`, `value`, both | each 1 to 75 characters without a NUL character, the bounds of a property name and text in a [platform sync](../ingest/platform-sync.md) | The repositories whose stored property values are known and whose property `property` is `value` or, for a list of values, contains it, compared exactly, as for attribute classes. Forks are included, archived repositories as every scope includes them ([archived repositories](#archived-and-gone-repositories)); repositories with unknown values match nothing. |
 
 So the organization filter alone selects the repositories of one owner,
 `mine=true` alone the viewer's repositories of every owner, and both together
@@ -70,6 +70,31 @@ A report sums only over the repositories in scope that the viewer can see
 ([visibility](viewer-access.md#visibility)), and `repositories` states how many
 these are. A scope of which the viewer sees nothing, including an unknown one,
 returns `0` and empty results.
+
+### Archived and gone repositories
+
+Every report that selects repositories by a scope leaves out the repositories
+that are archived today, as the [repository overview](repository-overview.md)
+does, so that a count of a report and the overview's count for the same scope
+agree; the last day of this report counts the states the overview's entries
+show. The optional boolean parameter `include_archived` counts them: `true`
+returns what the report returned before archived repositories were left out,
+`false` is the default, and another value returns `400`. The point in time
+report names one repository and takes no such parameter. As with visibility,
+today's archive flag applies to every day of the period: a repository archived
+today is left out also for the days before it was archived, and one archived
+earlier and restored counts on every day. The kept end-of-day rows are kept per
+repository, so a report read from them counts only the repositories the scope
+selects with this rule. A class never selects an archived repository, also with
+`include_archived=true`, as on the overview. The parameter is optional and the
+shape of the responses stays, so it keeps the compatibility version.
+
+A repository marked gone by a [platform sync](../ingest/platform-sync.md)
+counts in a report as on the overview: while the viewer can still see it,
+that is while stored access read no longer ago than the maximum age lists
+them, it is in scope and counted like any other repository, and afterwards
+it is not. It is never the viewer's own for `mine`, as `viewer_permission` on
+the overview is `null` for it.
 
 The history of a repository begins with its first recorded interval; it is
 never reconstructed. Times before it are reported as without history.

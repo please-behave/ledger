@@ -1,5 +1,5 @@
 -- Requires the CTEs of `report_scope.sql`. The releases of the repositories of the scope received
--- within the period, newest first, at most $16 of them, each with the number of all of them.
+-- within the period, newest first, at most $17 of them, each with the number of all of them.
 listed as (
     select r.repository, r.version, r.commit_sha, r.sender, r.auth_method, r.received_at
     from release_facts as r
@@ -12,4 +12,4 @@ select repository, version, commit_sha as commit, sender, auth_method,
        count(*) over () as total
 from listed
 order by listed.received_at desc, repository desc, version desc
-limit $16
+limit $17

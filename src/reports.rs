@@ -12,8 +12,8 @@ use std::collections::BTreeMap;
 // which selects the visible repositories of the scope, for the reports over state intervals and
 // monitoring events `report_series.sql`, which reads the part of their series that the period
 // needs, and the statement of the report. The parameters are the viewer ($1, $2), the scope ($3
-// to $6, $9 and the filters $10 to $15), the first and last day ($7, $8) and from $16 on those of
-// the report.
+// to $6, $9 and the filters $10 to $15), the first and last day ($7, $8), whether repositories
+// archived today count ($16) and from $17 on those of the report.
 
 /// The longest period of a report, in days.
 pub(crate) const MAX_PERIOD_DAYS: i64 = 400;
@@ -98,10 +98,12 @@ impl Scope {
     }
 }
 
-/// A period of whole UTC days, from the first to the last one.
+/// A period of whole UTC days, from the first to the last one, and whether the repositories that
+/// are archived today count in it, as on the repository overview.
 pub(crate) struct Period {
     pub first: NaiveDate,
     pub last: NaiveDate,
+    pub include_archived: bool,
 }
 
 macro_rules! report_statement {
@@ -138,7 +140,10 @@ fn bind_report<'q>(
         .bind(period.first)
         .bind(period.last)
         .bind(scope.mine());
-    filters.into_iter().fold(query, Query::bind)
+    filters
+        .into_iter()
+        .fold(query, Query::bind)
+        .bind(period.include_archived)
 }
 
 #[derive(FromRow)]
@@ -1501,6 +1506,7 @@ pub(crate) async fn rule_set_versions(
     .bind(set.2)
     .bind(period.first)
     .bind(period.last)
+    .bind(period.include_archived)
     .fetch_one(pool)
     .await?;
     Ok(json!({
