@@ -3238,3 +3238,240 @@ async fn the_point_in_time_report_names_the_check_in_force_then() {
         .await;
     assert_eq!(unseen["check"], Value::Null);
 }
+
+impl World {
+    /// The policies of acme as of the day `offset` days from today, read by `viewer` and checked
+    /// against the schema.
+    async fn policies_as_of(&self, viewer: i64, offset: i64) -> Value {
+        let (status, body) = self
+            .read_as(
+                viewer,
+                format!("/v1/policy-bindings/as-of?{ACME}&date={}", day(offset)),
+            )
+            .await;
+        assert_eq!(status, 200, "{body}");
+        let errors: Vec<String> = validator("policies-as-of")
+            .iter_errors(&body)
+            .map(|error| error.to_string())
+            .collect();
+        assert!(errors.is_empty(), "{errors:?}: {body}");
+        body
+    }
+}
+
+/// A policy of acme bound 35 days ago, removed 15 days ago and bound again 8 days ago, replaced
+/// by a newer version 4 days ago, with a stage that starts 3 days ago and a waiver of acme/a that
+/// ends 6 days ago and one of a repository the viewer cannot see.
+async fn as_of_world() -> World {
+    let mut world = World::start().await;
+    world
+        .sync(
+            "acme",
+            &[
+                ("a", &[VIEWER], json!({ "tier": "gold" })),
+                ("hidden", &[STRANGER], json!({})),
+            ],
+        )
+        .await;
+    let waivers = json!([
+        { "repository": "github.com/acme/a", "rule_set": set("base"),
+          "reason": "Replaced next quarter.", "expires": day(-6).to_string() },
+        { "repository": "github.com/acme/hidden", "rule_set": set("base"),
+          "reason": "Archived soon.", "expires": day(20).to_string() }
+    ]);
+    world.register("1.0", policy("2.0", &waivers)).await;
+    world.bind().await;
+    world
+        .backdate("policy_registrations", "registered_at", "true", at(-40, 0))
+        .await;
+    world
+        .backdate("policy_binding_events", "occurred_at", "true", at(-35, 0))
+        .await;
+    let binding = json!({
+        "sender": "cockpit",
+        "owner": { "platform": "github", "host": "github.com", "owner": "acme" },
+        "policy": { "source": POLICY, "path": ".", "ref": REF },
+        "actor": ADMINISTRATOR.to_string(), "actor_name": "Ada"
+    });
+    world
+        .submit("/v1/policy-bindings/remove", binding.clone())
+        .await;
+    world
+        .backdate(
+            "policy_binding_events",
+            "occurred_at",
+            "event = 'unbound'",
+            at(-15, 0),
+        )
+        .await;
+    world.submit("/v1/policy-bindings", binding).await;
+    world
+        .backdate(
+            "policy_binding_events",
+            "occurred_at",
+            "id = (select max(id) from policy_binding_events)",
+            at(-8, 0),
+        )
+        .await;
+    world.register("1.1", policy("2.5", &json!([]))).await;
+    world
+        .backdate(
+            "policy_registrations",
+            "registered_at",
+            "version = '1.1'",
+            at(-4, 0),
+        )
+        .await;
+
+    world
+}
+
+// @verifies REQ-0150: the policies of an organization as of a day follow a binding that is removed and made again, a version replaced, a stage that starts and a waiver that ends between two days, none before the first binding with the day since which bindings are recorded, and waivers name only visible repositories.
+#[tokio::test]
+async fn the_policies_of_an_organization_are_read_as_of_a_day() {
+    let world = as_of_world().await;
+    let none = json!({ "bindings_recorded_since": day(-35).to_string(), "policies": [] });
+    assert_eq!(
+        world.policies_as_of(VIEWER, -36).await,
+        none,
+        "before the first binding"
+    );
+    assert_eq!(
+        world.policies_as_of(VIEWER, -12).await,
+        none,
+        "while unbound"
+    );
+
+    let stages = |base: &str, started_second: bool| {
+        json!([
+            { "date": day(-30).to_string(), "minimum_version": "1.0", "started": true },
+            { "date": day(-3).to_string(), "minimum_version": base, "started": started_second }
+        ])
+    };
+    let then = world.policies_as_of(VIEWER, -20).await;
+    let policy_then = &then["policies"][0];
+    assert_eq!(then["policies"].as_array().unwrap().len(), 1);
+    assert_eq!(policy_then["version"], "1.0");
+    assert_eq!(
+        policy_then["classes"],
+        json!([
+            { "id": "everyone", "type": "all" },
+            { "id": "gold", "type": "attribute", "name": "tier", "values": ["gold"] }
+        ])
+    );
+    assert_eq!(
+        policy_then["assignments"][0],
+        json!({
+            "position": 0, "set": set("base"), "classes": ["everyone"],
+            "required_since": day(-30).to_string(),
+            "stage": { "date": day(-30).to_string(), "minimum_version": "1.0" },
+            "stages": stages("2.0", false)
+        })
+    );
+    assert_eq!(
+        policy_then["waivers"],
+        json!([{ "repository": "github.com/acme/a", "set": set("base"),
+                 "reason": "Replaced next quarter.", "expires": day(-6).to_string(),
+                 "in_force": true }]),
+        "only the waivers of visible repositories"
+    );
+    let rebound = world.policies_as_of(VIEWER, -5).await;
+    assert_eq!(rebound["policies"][0]["version"], "1.0", "bound again");
+    assert_eq!(
+        rebound["policies"][0]["waivers"][0]["in_force"], false,
+        "the waiver ended"
+    );
+    let replaced = world.policies_as_of(VIEWER, -3).await;
+    assert_eq!(
+        replaced["policies"][0]["version"], "1.1",
+        "the newer version"
+    );
+    assert_eq!(replaced["policies"][0]["waivers"], json!([]));
+    assert_eq!(
+        replaced["policies"][0]["assignments"][0]["stage"],
+        json!({ "date": day(-3).to_string(), "minimum_version": "2.5" }),
+        "the stage that starts that day"
+    );
+    assert_eq!(
+        replaced["policies"][0]["assignments"][0]["stages"],
+        stages("2.5", true)
+    );
+}
+
+/// The policies, classes and assignments that the summary and the read as of a day share, with
+/// the next stage of each assignment as `next` takes it.
+fn policy_outline(policies: &Value, next: impl Fn(&Value) -> Value) -> Vec<Value> {
+    policies
+        .as_array()
+        .expect("policies")
+        .iter()
+        .map(|p| {
+            let classes: Vec<Value> = p["classes"]
+                .as_array()
+                .expect("classes")
+                .iter()
+                .map(|c| json!([&c["id"], &c["type"]]))
+                .collect();
+            let assignments: Vec<Value> = p["assignments"]
+                .as_array()
+                .expect("assignments")
+                .iter()
+                .map(|g| {
+                    json!([
+                        &g["position"],
+                        &g["set"],
+                        &g["classes"],
+                        &g["stage"],
+                        next(g)
+                    ])
+                })
+                .collect();
+            json!({
+                "policy": [&p["source"], &p["path"], &p["ref"], &p["version"]],
+                "classes": classes,
+                "assignments": assignments,
+            })
+        })
+        .collect()
+}
+
+// @verifies REQ-0150: as of today the read states the policies, classes, assignments, stages in force and next stages of the policy compliance summary; a viewer who sees no repository of the owner reads none, and an invalid query is rejected.
+#[tokio::test]
+async fn the_policies_as_of_today_are_those_of_the_summary() {
+    let world = as_of_world().await;
+    let today = world.policies_as_of(VIEWER, 0).await;
+    let (status, summary) = world
+        .read_as(VIEWER, format!("/v1/policy-bindings/summary?{ACME}"))
+        .await;
+    assert_eq!(status, 200);
+    let summarized = policy_outline(&summary["policies"], |g| {
+        g["next"]
+            .as_object()
+            .map_or(Value::Null, |n| json!([&n["date"], &n["minimum_version"]]))
+    });
+    let as_of = policy_outline(&today["policies"], |g| {
+        g["stages"]
+            .as_array()
+            .expect("stages")
+            .iter()
+            .find(|s| s["started"] == false)
+            .map_or(Value::Null, |s| json!([&s["date"], &s["minimum_version"]]))
+    });
+    assert_eq!(as_of, summarized, "today the policies of the summary");
+    assert_eq!(
+        world.policies_as_of(STRANGER + 10, 0).await,
+        json!({ "bindings_recorded_since": null, "policies": [] }),
+        "a viewer who sees no repository of the owner"
+    );
+    for query in [
+        format!("{ACME}&date={}", day(1)),
+        ACME.to_owned(),
+        format!("{ACME}&date={}&date={}", day(-1), day(-2)),
+        format!("platform=github&host=github.com&date={}", day(-1)),
+    ] {
+        let (status, _) = world
+            .read_as(VIEWER, format!("/v1/policy-bindings/as-of?{query}"))
+            .await;
+        assert_eq!(status, 400, "{query}");
+    }
+}

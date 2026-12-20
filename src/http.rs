@@ -4,6 +4,7 @@ use crate::config::{OverviewConfig, PolicyLimits, ViewerConfig};
 use crate::database;
 use crate::deployment_fact::{DeploymentFact, DeploymentOutcome};
 use crate::platform_facts::PlatformSync;
+use crate::policies_as_of;
 use crate::policy_bindings::{
     self, Action as BindingAction, BindingRequest, Outcome as BindingOutcome,
 };
@@ -99,6 +100,7 @@ fn router_with_policy_limits(
         .route("/v1/policy-registrations/detail", get(policy_registration))
         .route("/v1/policy-bindings", get(policy_bindings))
         .route("/v1/policy-bindings/summary", get(policy_summary))
+        .route("/v1/policy-bindings/as-of", get(policies_as_of))
         .route("/v1/reports/compliance", get(compliance_report))
         .route("/v1/reports/violations", get(violations_report))
         .route("/v1/reports/exemptions", get(exemptions_report))
@@ -694,6 +696,40 @@ async fn policy_summary(
         .await
         .map_err(|error| read_failure(&error))?;
     Ok(Json(json!({ "policies": policies })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OwnerDayQuery {
+    platform: String,
+    host: RepositoryIdentity,
+    owner: RepositoryIdentity,
+    date: String,
+}
+
+async fn policies_as_of(
+    State(pool): State<PgPool>,
+    visible: Visible,
+    Query(query): Query<OwnerDayQuery>,
+) -> Result<Json<Value>, StatusCode> {
+    let day = report_date(&query.date)?;
+    let owner = policy_bindings::Owner {
+        platform: query.platform,
+        host: query.host,
+        name: query.owner,
+    };
+    match owner.is_valid() {
+        Ok(true) => {}
+        Ok(false) => return Err(StatusCode::BAD_REQUEST),
+        Err(error) => {
+            tracing::error!(%error, "cannot validate the owner of the policies as of a day");
+            return Err(StatusCode::INTERNAL_SERVER_ERROR);
+        }
+    }
+    policies_as_of::read(&pool, &owner, day, visible.0)
+        .await
+        .map(Json)
+        .map_err(|error| read_failure(&error))
 }
 
 async fn register_targets(

@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Policies of an organization as of a day",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["bindings_recorded_since", "policies"],
+  "properties": {
+    "bindings_recorded_since": {
+      "anyOf": [{ "type": "null" }, { "$ref": "policy-summary.schema.json#/$defs/date" }]
+    },
+    "policies": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["source", "path", "ref", "version", "classes", "assignments", "waivers"],
+        "properties": {
+          "source": { "$ref": "policy-summary.schema.json#/$defs/policy/properties/source" },
+          "path": { "$ref": "policy-summary.schema.json#/$defs/policy/properties/path" },
+          "ref": { "$ref": "policy-summary.schema.json#/$defs/policy/properties/ref" },
+          "version": { "$ref": "policy-summary.schema.json#/$defs/policy/properties/version" },
+          "classes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "type"],
+              "properties": {
+                "id": { "type": "string" },
+                "type": { "enum": ["all", "attribute", "repositories"] },
+                "name": { "type": "string" },
+                "values": { "type": "array", "items": { "type": "string" } },
+                "repositories": {
+                  "type": "array",
+                  "items": { "$ref": "releases.schema.json#/$defs/summary/properties/repository" }
+                }
+              },
+              "allOf": [
+                {
+                  "if": { "properties": { "type": { "const": "attribute" } } },
+                  "then": { "required": ["name", "values"], "not": { "required": ["repositories"] } },
+                  "else": { "not": { "anyOf": [{ "required": ["name"] }, { "required": ["values"] }] } }
+                },
+                {
+                  "if": { "properties": { "type": { "const": "repositories" } } },
+                  "then": { "required": ["repositories"] },
+                  "else": { "not": { "required": ["repositories"] } }
+                }
+              ]
+            }
+          },
+          "assignments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["position", "set", "classes", "required_since", "stage", "stages"],
+              "properties": {
+                "position": { "$ref": "policy-summary.schema.json#/$defs/count" },
+                "set": { "$ref": "policy-summary.schema.json#/$defs/set" },
+                "classes": { "type": "array", "items": { "type": "string" } },
+                "required_since": { "$ref": "policy-summary.schema.json#/$defs/date" },
+                "stage": {
+                  "anyOf": [{ "type": "null" }, { "$ref": "policy-summary.schema.json#/$defs/stage" }]
+                },
+                "stages": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["date", "minimum_version", "started"],
+                    "properties": {
+                      "date": { "$ref": "policy-summary.schema.json#/$defs/date" },
+                      "minimum_version": { "type": "string" },
+                      "started": { "type": "boolean" }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "waivers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["repository", "set", "reason", "expires", "in_force"],
+              "properties": {
+                "repository": { "$ref": "releases.schema.json#/$defs/summary/properties/repository" },
+                "set": { "$ref": "policy-summary.schema.json#/$defs/set" },
+                "reason": { "type": "string", "minLength": 1, "maxLength": 1024 },
+                "expires": { "$ref": "policy-summary.schema.json#/$defs/date" },
+                "in_force": { "type": "boolean" }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

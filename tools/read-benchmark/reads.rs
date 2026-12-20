@@ -63,6 +63,15 @@ pub async fn cases(
         ("owner", bound.owner.as_str()),
     ];
     reads.push(uri("/v1/policy-bindings/summary", binding_query));
+    // The policies of the bound owner as of today and as of a day within the policy period.
+    let past = (crate::dataset::epoch().date_naive() + chrono::TimeDelta::days(34)).to_string();
+    let today = chrono::Utc::now().date_naive().to_string();
+    for date in [today.as_str(), past.as_str()] {
+        reads.push(uri(
+            "/v1/policy-bindings/as-of",
+            binding_query.into_iter().chain([("date", date)]),
+        ));
+    }
     reads.push(policy_version_read(router, &uri("/v1/policy-registrations", policy)).await?);
     let reports = report_reads(&binding_query, &policy, &set, &required);
     reads.push(rule_series_read(router, &reports[0]).await?);

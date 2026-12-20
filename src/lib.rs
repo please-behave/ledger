@@ -8,6 +8,7 @@ pub mod database;
 mod deployment_fact;
 pub mod http;
 pub mod platform_facts;
+mod policies_as_of;
 mod policy_bindings;
 mod policy_evaluation;
 pub mod policy_normalization;

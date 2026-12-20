@@ -404,3 +404,13 @@ contracts:
       - REQ-0130
       - REQ-0144
       - REQ-0149
+  - id: CON-0053
+    name: Policies of an Organization as of a Day
+    document: policies-as-of.md
+    schema: policies-as-of.schema.json
+    requirements:
+      - REQ-0063
+      - REQ-0078
+      - REQ-0080
+      - REQ-0117
+      - REQ-0150
