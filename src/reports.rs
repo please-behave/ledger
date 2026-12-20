@@ -852,7 +852,7 @@ pub(crate) async fn point_in_time(
     Ok(match state {
         Some(Json(state)) => state,
         None => json!({
-            "repositories": 0, "history": false, "status": null, "monitoring": null,
+            "repositories": 0, "history": false, "status": null, "check": null, "monitoring": null,
             "policies": [], "sets": []
         }),
     })

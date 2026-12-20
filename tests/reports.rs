@@ -5,6 +5,7 @@ mod support {
     pub mod migrated;
     pub mod platform_sync;
     pub mod postgres;
+    pub mod rebuilt_current_state;
 }
 
 use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
@@ -20,6 +21,7 @@ use support::platform_sync::{
     access, inventory_entry, post_sync, post_sync_body, sync_body, sync_now, user,
 };
 use support::postgres::{Postgres, postgres};
+use support::rebuilt_current_state::rebuild_current_state;
 use tokio::net::TcpListener;
 
 const POLICY: &str = "github.com/governance/policies";
@@ -1934,7 +1936,7 @@ async fn the_point_in_time_report_states_what_applied_then() {
     let before = world.report("point-in-time", &point(day(-38))).await;
     assert_eq!(
         before,
-        json!({ "repositories": 1, "history": false, "status": null, "monitoring": null,
+        json!({ "repositories": 1, "history": false, "status": null, "check": null, "monitoring": null,
                 "policies": [], "sets": [] }),
         "the binding was not yet in force"
     );
@@ -1958,6 +1960,7 @@ async fn the_point_in_time_report_states_what_applied_then() {
         json!({
             "repositories": 1, "history": true,
             "status": { "state": "overdue", "verdict": "FAIL", "step": 2 },
+            "check": null,
             "monitoring": { "mode": "lenient", "note": "Migrating to the new CI." },
             "policies": [{ "source": POLICY, "path": ".", "ref": REF, "version": "1.0",
                            "classes": ["everyone", "gold"] }],
@@ -1995,7 +1998,7 @@ async fn the_point_in_time_report_states_what_applied_then() {
         .await;
     assert_eq!(
         hidden,
-        json!({ "repositories": 0, "history": false, "status": null, "monitoring": null,
+        json!({ "repositories": 0, "history": false, "status": null, "check": null, "monitoring": null,
                 "policies": [], "sets": [] })
     );
     for query in [
@@ -3147,4 +3150,91 @@ async fn the_state_changes_list_those_that_became_to_fix_first() {
             "{query}"
         );
     }
+}
+
+// @verifies REQ-0134: the point-in-time report names the check attestation in force at the end of the day: none before the first check, the older check on a day before a newer one arrived, and today the latest check of the repository overview; a repository the viewer cannot see names none.
+#[tokio::test]
+async fn the_point_in_time_report_names_the_check_in_force_then() {
+    let mut world = World::start().await;
+    world
+        .sync(
+            "acme",
+            &[
+                ("a", &[VIEWER], json!({})),
+                ("hidden", &[STRANGER], json!({})),
+            ],
+        )
+        .await;
+    let older = world.attest("a", "check", &[]).await;
+    world.attest("a", "pre-commit", &[]).await;
+    let hidden = world.attest("hidden", "check", &[]).await;
+    let newer = world.attest("a", "check", &[]).await;
+    for (id, time) in [
+        (&older, at(-5, 10)),
+        (&hidden, at(-5, 10)),
+        (&newer, at(-2, 10)),
+    ] {
+        sqlx::query("update attestations set received_at = $2 where id = $1::uuid")
+            .bind(id)
+            .bind(time)
+            .execute(&world.pool)
+            .await
+            .expect("backdate the check");
+    }
+    sqlx::query("update attestations set received_at = $1 where execution_points = '{pre-commit}'")
+        .bind(at(-1, 10))
+        .execute(&world.pool)
+        .await
+        .expect("backdate the hook run");
+    let check = |report: &Value| report["check"]["id"].clone();
+    let on = |offset: i64| format!("repository=github.com/acme/a&date={}", day(offset));
+    assert_eq!(
+        world.report("point-in-time", &on(-6)).await["check"],
+        Value::Null
+    );
+    let then = world.report("point-in-time", &on(-3)).await;
+    assert_eq!(
+        check(&then),
+        json!(older),
+        "a newer check had not arrived yet"
+    );
+    assert_eq!(then["check"]["commit"], sha('9'));
+    assert_eq!(
+        then["check"]["received_at"],
+        format!("{}T10:00:00.000000Z", day(-5))
+    );
+    rebuild_current_state(&world.pool)
+        .await
+        .expect("rebuild the current state");
+    let overview = world
+        .read_as(VIEWER, "/v1/repositories/overview".to_owned())
+        .await
+        .1;
+    let latest = overview["repositories"]
+        .as_array()
+        .expect("repositories")
+        .iter()
+        .find(|r| r["repository"] == "github.com/acme/a")
+        .expect("the repository")["latest_check"]
+        .clone();
+    let today = world.report("point-in-time", &on(0)).await;
+    let time = |check: &Value| {
+        DateTime::parse_from_rfc3339(check["received_at"].as_str().expect("a time"))
+            .expect("a timestamp")
+    };
+    assert_eq!(time(&today["check"]), time(&latest));
+    for field in ["id", "commit", "overall"] {
+        assert_eq!(
+            today["check"][field], latest[field],
+            "today the latest check of the overview"
+        );
+    }
+    assert_eq!(check(&today), json!(newer));
+    let unseen = world
+        .report(
+            "point-in-time",
+            &format!("repository=github.com/acme/hidden&date={}", day(0)),
+        )
+        .await;
+    assert_eq!(unseen["check"], Value::Null);
 }

@@ -31,6 +31,18 @@ of the check it records and the overdue `step`, or `null` without history.
 `monitoring` is the monitoring mode and note set then, or `null` under full
 monitoring.
 
+`check` names the check attestation in force at the end of the day, with its
+`id`, `commit`, `overall` verdict and `received_at`, or `null` when no check had
+been recorded by then. In force is the attestation that the `latest_check` of
+the [repository overview](repository-overview.md) would have selected then: the
+newest attestation with a commit whose execution points contain `check`, by
+receipt time and then identifier, across all commits, received before the end
+of the day. Attestations are appended and never changed, so this is exact for
+every past day; nothing of it depends on what the platform reported then, such
+as the head of the default branch. For today it is the current `latest_check`.
+The field is optional in the schema, so adding it keeps the compatibility
+version.
+
 | Status | Meaning |
 | --- | --- |
 | `200` | The report. |

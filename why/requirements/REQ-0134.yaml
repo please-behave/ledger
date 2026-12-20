@@ -7,7 +7,11 @@ description: >-
   highest version registered by then, the classes the repository belonged to
   then, the Rule Sets they required with the strictest minimum version and
   waiver in force, and the recorded outcome of each, the recorded status and the
-  monitoring mode then. Any other repository, including an unknown one, must
+  monitoring mode then, and the check attestation in force at the end of the
+  day: the newest attestation with a commit containing `check` received before
+  then, by receipt time and then identifier, across all commits, which is the
+  rule by which the repository overview selects the latest check now and is
+  exact for the past because attestations are only appended, or none. Any other repository, including an unknown one, must
   return a report without repositories.
 rationale: >-
   What applied to a repository at a past date can be told without

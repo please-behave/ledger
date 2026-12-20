@@ -73,6 +73,16 @@ pub async fn cases(
         let pushed = [("repository", repository.as_str()), ("commit", *commit)];
         reads.push(uri("/v1/commits/detail", pushed));
         reads.push(uri("/v1/commits/pushes", pushed));
+        // The point in time of the repository with the longest history, which names the check in
+        // force then among its many Git-hook runs, today and on a past day.
+        let past = (crate::dataset::epoch().date_naive() + chrono::TimeDelta::days(34)).to_string();
+        let today = chrono::Utc::now().date_naive().to_string();
+        for date in [today.as_str(), past.as_str()] {
+            reads.push(uri(
+                "/v1/reports/point-in-time",
+                [("repository", repository.as_str()), ("date", date)],
+            ));
+        }
     }
     reads.push(uri(
         "/v1/repositories/overview",

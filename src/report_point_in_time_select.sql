@@ -20,6 +20,18 @@ recorded as (
       and e.occurred_at < (select at from day_end)
     order by e.occurred_at desc, e.id desc
     limit 1
+), checked as (
+    -- The check in force at the end of the day: the newest attestation containing `check` by
+    -- receipt time and then identifier, across all commits, as the latest check of the repository
+    -- overview selects it now.
+    select a.id, a.commit_sha, a.overall, a.received_at
+    from attestations as a
+    where a.repository = (select repository from repositories)
+      and a.execution_points @> array['check']
+      and a.commit_sha is not null
+      and a.received_at < (select at from day_end)
+    order by a.received_at desc, a.id desc
+    limit 1
 )
 select jsonb_build_object(
     'repositories', 1,
@@ -31,6 +43,12 @@ select jsonb_build_object(
             'step', step)
         from recorded
         where dimension = 'status'),
+    'check', (
+        select jsonb_build_object(
+            'id', id::text, 'commit', commit_sha, 'overall', overall,
+            'received_at',
+            to_char(received_at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))
+        from checked),
     'monitoring', (
         select jsonb_build_object('mode', mode, 'note', note)
         from monitored

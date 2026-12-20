@@ -22,6 +22,13 @@
         }
       ]
     },
+    "check": {
+      "description": "The check attestation in force at the end of the day, null when none had been recorded by then. Optional, so that adding it keeps the compatibility version.",
+      "anyOf": [
+        { "$ref": "repository-overview.schema.json#/$defs/check" },
+        { "type": "null" }
+      ]
+    },
     "monitoring": {
       "anyOf": [
         { "type": "null" },
