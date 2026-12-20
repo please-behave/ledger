@@ -5,9 +5,11 @@ description: >-
   `GET /v1/reports/violations` must list, per visible repository in scope and
   required Rule Set, the recorded intervals in which the Rule Set was failing
   that intersect the period, with their start and their end or none while the
-  violation is open, with the outcome that followed each interval, and for one
-  repository on request the intervals of every outcome, and must mark an
-  interval that began with the history of its repository.
+  violation is open, with the outcome that followed each interval, for one
+  repository on request the intervals of every outcome, and for one
+  repository, one organization or a class within one organization on request
+  the intervals of every outcome that leaves the Rule Set unmet, and must mark
+  an interval that began with the history of its repository.
 rationale: >-
   Since when a required Rule Set fails, and for how long it failed within the
   period, is the question of the violation duration report.

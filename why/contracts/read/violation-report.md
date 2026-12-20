@@ -23,7 +23,8 @@ with the history of its repository, so that the violation may have begun
 before. Only intervals that have begun count; a forecast that has not begun
 ends nothing.
 
-The optional parameter `outcomes` is `failing`, the default, or `all`. With
+The optional parameter `outcomes` is `failing`, the default, `unmet` or `all`.
+With
 `all`, `violations` holds the intervals of every outcome that intersect the
 period, under the same rules for `start`, `end`, `history_start`, order and
 intervals that have begun, except those with the outcome `not_required`.
@@ -34,8 +35,27 @@ the parameter it is always `failing`. `next_outcome` also may be
 `not_required`, the state once no stage in force requires the Rule Set: an
 `end` followed by `not_required` means that the Rule Set stopped being
 required, not that it was met. `all` is accepted only with the repository
-scope; with another scope, another value or a repeated parameter the report
-returns `400`. The fields `outcome` and `next_outcome` and the parameter are
-optional, so adding them keeps the compatibility version.
+scope.
+
+With `unmet`, `violations` holds the intervals of every outcome that leaves a
+required Rule Set unmet, `no_evidence`, `missing`, `outdated` and `failing`,
+under the same rules; `met` is left out, and `waived` belongs to the
+[exemptions report](exemption-report.md). For one repository these are exactly
+the intervals of `all` without those of `met` and `waived`. `unmet` is accepted
+for the scopes bounded by one organization: the repository scope and a
+selection that names an organization with `platform`, `host` and `owner`,
+alone or together with a class or a property. A class alone selects the
+members in every owner that binds its policy, so a class of one organization
+is named together with the organization. Every other scope, every visible
+repository, the viewer's own repositories or a class or property without an
+organization, a policy and a Rule Set, returns `400`: across the fleet the
+intervals of every unmet outcome over a long period number in the hundreds of
+thousands and do not fit the budgets of
+[REQ-0063](../../requirements/REQ-0063.yaml), and the report has no entry
+limit.
+
+With another value or a repeated parameter the report returns `400`. The fields
+`outcome` and `next_outcome` and the parameter are optional, so adding them
+keeps the compatibility version.
 
 The read changes no stored data.

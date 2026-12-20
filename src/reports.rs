@@ -620,11 +620,22 @@ struct ViolationRow {
 /// The visible repositories of the scope and the failing intervals of their counted Rule Sets
 /// that intersect the period, or the intervals of every outcome but `not_required` when
 /// `every_outcome`, each with the outcome that followed it.
+/// The outcomes whose intervals the violation duration report lists.
+#[derive(Clone, Copy)]
+pub(crate) enum ViolationOutcomes {
+    Failing,
+    /// Every outcome that leaves a required Rule Set unmet: no evidence, missing, outdated and
+    /// failing.
+    Unmet,
+    /// Every outcome but `not_required`.
+    All,
+}
+
 pub(crate) async fn violations(
     pool: &PgPool,
     scope: &Scope,
     period: &Period,
-    every_outcome: bool,
+    outcomes: ViolationOutcomes,
     visible: Visibility,
 ) -> Result<Value, sqlx::Error> {
     let rows = bind_report(
@@ -633,7 +644,11 @@ pub(crate) async fn violations(
         scope,
         period,
     )
-    .bind(if every_outcome { "all" } else { "failing" })
+    .bind(match outcomes {
+        ViolationOutcomes::Failing => "failing",
+        ViolationOutcomes::Unmet => "unmet",
+        ViolationOutcomes::All => "all",
+    })
     .fetch_all(pool)
     .await?;
     let violations = rows

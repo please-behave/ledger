@@ -160,7 +160,8 @@ pub async fn cases(
 /// of a Rule Set, the reports that read state intervals also over the last 30 days of that period,
 /// every report also of all visible repositories and of the viewer's own, the compliance and rule
 /// effectiveness reports of the class `class-00` of the bound policy and of the gold tier, and the
-/// point in time today of a repository with required Rule Sets, the versions of the Rule Set that
+/// point in time today of a repository with required Rule Sets, the intervals of every unmet
+/// outcome of the owner and of its class over the whole period, the versions of the Rule Set that
 /// every check binds over the whole period, the state changes of all visible
 /// repositories over the whole period and over the last 30 days of the seeded history, and the
 /// releases of all visible
@@ -256,6 +257,18 @@ fn report_reads<'a>(
             ("outcomes", "all"),
         ],
     ));
+    // The intervals of every unmet outcome of the owner and of its class over the whole period.
+    let class_of_owner: Vec<(&str, &str)> = owner.iter().chain(class.iter()).copied().collect();
+    for selection in [&owner[..], &class_of_owner[..]] {
+        reads.push(uri(
+            "/v1/reports/violations",
+            selection.iter().copied().chain([
+                ("from", first.as_str()),
+                ("to", last.as_str()),
+                ("outcomes", "unmet"),
+            ]),
+        ));
+    }
     // The versions of the Rule Set that every seeded check binds, over the whole period.
     reads.push(uri(
         "/v1/reports/rule-set-versions",

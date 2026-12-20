@@ -3631,3 +3631,116 @@ async fn the_rule_set_versions_count_the_repositories_that_used_each_per_day() {
         );
     }
 }
+
+/// The repositories and outcomes of the intervals that a violation report lists, in its order.
+fn listed_outcomes(report: &Value) -> Vec<(String, String)> {
+    report["violations"]
+        .as_array()
+        .expect("violations")
+        .iter()
+        .map(|entry| {
+            (
+                entry["repository"].as_str().expect("repository").to_owned(),
+                entry["outcome"].as_str().expect("outcome").to_owned(),
+            )
+        })
+        .collect()
+}
+
+// @verifies REQ-0132: with `outcomes=unmet` the violation report lists the intervals of every outcome that leaves a required Rule Set unmet for one repository, one organization and a class within one organization, exactly those of `outcomes=all` without met and waived for one repository, only of visible repositories, and refuses the value for every scope that is not bounded by one organization.
+#[tokio::test]
+async fn the_violation_report_lists_every_unmet_outcome_within_one_organization() {
+    let world = class_world().await;
+    for (offset, outcome) in [
+        (-8, "outdated"),
+        (-6, "missing"),
+        (-4, "no_evidence"),
+        (-3, "waived"),
+        (-2, "met"),
+    ] {
+        world
+            .outcome("acme/b", "base", outcome, at(offset, 10))
+            .await;
+    }
+    world
+        .outcome("acme/hidden", "base", "failing", at(-9, 10))
+        .await;
+    // The bindings of today record the state of every repository then, so the period ends before.
+    let unmet = |scope: String| format!("{scope}&{}&outcomes=unmet", period(-12, -1));
+    let owned = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+        pairs
+            .iter()
+            .map(|(repository, outcome)| {
+                (format!("github.com/{repository}"), (*outcome).to_owned())
+            })
+            .collect()
+    };
+
+    let organization = world.report("violations", &unmet(ACME.to_owned())).await;
+    assert_eq!(
+        listed_outcomes(&organization),
+        owned(&[
+            ("acme/b", "no_evidence"),
+            ("acme/b", "missing"),
+            ("acme/b", "outdated"),
+            ("acme/a", "failing"),
+        ]),
+        "every unmet outcome of acme, newest first, without met, waived, the hidden repository \
+         and the other owner"
+    );
+    let class_of_acme = world
+        .report("violations", &unmet(format!("{}&{ACME}", class("gold"))))
+        .await;
+    assert_eq!(
+        listed_outcomes(&class_of_acme),
+        owned(&[("acme/a", "failing")])
+    );
+    assert_eq!(
+        listed_outcomes(
+            &world
+                .report(
+                    "violations",
+                    &unmet(format!("{}&{ACME}", class("everyone")))
+                )
+                .await
+        ),
+        listed_outcomes(&organization)
+    );
+
+    let repository = |outcomes: &str| {
+        format!(
+            "repository=github.com/acme/b&{}&outcomes={outcomes}",
+            period(-12, -1)
+        )
+    };
+    let mut all = world.report("violations", &repository("all")).await;
+    all["violations"]
+        .as_array_mut()
+        .expect("violations")
+        .retain(|entry| entry["outcome"] != "met" && entry["outcome"] != "waived");
+    assert_eq!(world.report("violations", &repository("unmet")).await, all);
+
+    for scope in [
+        "all=true".to_owned(),
+        "mine=true".to_owned(),
+        "property=tier&value=gold".to_owned(),
+        class("gold"),
+        format!("policy_source={POLICY}&policy_path=.&policy_ref={REF}"),
+        format!("rule_set_source={SETS}&rule_set_path=sets&rule_set_id=base"),
+    ] {
+        assert_eq!(
+            world.status_of("violations", &unmet(scope.clone())).await,
+            400,
+            "{scope}"
+        );
+    }
+    assert_eq!(
+        world
+            .status_of(
+                "violations",
+                &format!("{ACME}&{}&outcomes=all", period(-12, -1))
+            )
+            .await,
+        400
+    );
+}

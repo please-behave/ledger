@@ -1659,16 +1659,30 @@ async fn violations_report(
     visible: Visible,
     Query(mut query): Query<ReportQuery>,
 ) -> Result<Json<Value>, StatusCode> {
-    let every_outcome = match query.outcomes.take().as_deref() {
-        None | Some("failing") => false,
-        Some("all") => true,
+    let outcomes = match query.outcomes.take().as_deref() {
+        None | Some("failing") => reports::ViolationOutcomes::Failing,
+        Some("unmet") => reports::ViolationOutcomes::Unmet,
+        Some("all") => reports::ViolationOutcomes::All,
         Some(_) => return Err(StatusCode::BAD_REQUEST),
     };
     let (scope, period) = query.parse()?;
-    if every_outcome && !matches!(scope, reports::Scope::Repository(_)) {
+    let within_one_organization = matches!(
+        scope,
+        reports::Scope::Repository(_)
+            | reports::Scope::Selection {
+                organization: Some(_),
+                ..
+            }
+    );
+    let allowed = match outcomes {
+        reports::ViolationOutcomes::Failing => true,
+        reports::ViolationOutcomes::Unmet => within_one_organization,
+        reports::ViolationOutcomes::All => matches!(scope, reports::Scope::Repository(_)),
+    };
+    if !allowed {
         return Err(StatusCode::BAD_REQUEST);
     }
-    reports::violations(&pool, &scope, &period, every_outcome, visible.0)
+    reports::violations(&pool, &scope, &period, outcomes, visible.0)
         .await
         .map(Json)
         .map_err(|error| read_failure(&error))
