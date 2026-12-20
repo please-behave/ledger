@@ -23,6 +23,14 @@ The gateway may include `auth_method` alongside `sender`, with the value
 envelope preserves the field when supplied. Omitting it leaves the
 authentication method unknown.
 
+The gateway may also include `ci_run_url`, the address of the CI run that
+produced the attestation. It is an absolute `https` address with a host, of 1
+to 2,048 characters without whitespace or control characters; any other value
+is refused with `400`. It belongs to the envelope, never to the `attestation`
+the client sent. The ledger stores it with the attestation, and omitting it
+leaves the address unknown. Attestations are never updated, so an attestation
+stored without an address never gains one.
+
 ## Commit, agent and context
 
 An attestation whose execution points include `check` requires a `commit`.

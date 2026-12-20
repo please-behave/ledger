@@ -31,6 +31,10 @@ values of the release and deployment reads), as stored with the
 attestation carries none: `null` means "not recorded", never "not
 authenticated".
 
+The detail also includes `ci_run_url`, the address of the CI run stored with
+the [attestation envelope](../ingest/attestation.md), or `null` when none was
+stored.
+
 History and detail also include `linked_commit` when a stored link matches the
 attestation's run ID, repository and sender label, whether it came from a
 [commit link](../ingest/commit-link.md) or a [push record](../ingest/push.md).

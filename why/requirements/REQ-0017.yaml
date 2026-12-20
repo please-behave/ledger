@@ -3,7 +3,8 @@ name: Attestation Read
 area: attestations
 description: >-
   `GET /v1/attestations/{id}` must return the attestation summary and all of
-  its results in their stored order.
+  its results in their stored order, and the stored address of the CI run as
+  `ci_run_url`, `null` when none was stored.
 rationale: >-
   The evidence behind a summary must be retrievable completely and in the
   order in which it was reported.

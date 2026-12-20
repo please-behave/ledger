@@ -23,6 +23,7 @@ contracts:
       - REQ-0066
       - REQ-0117
       - REQ-0123
+      - REQ-0146
       - REQ-0124
   - id: CON-0006
     name: Rule Registration

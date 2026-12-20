@@ -92,6 +92,13 @@
   },
   "properties": {
     "linked_commit": { "$ref": "#/$defs/linkedCommit" },
+    "ci_run_url": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "maxLength": 2048,
+      "pattern": "^https://[^/?#\\s][^\\s]*$",
+      "description": "The address of the CI run that produced the attestation, null when none was stored."
+    },
     "rule_sets": {
       "type": "array",
       "description": "Stored Rule Set bindings in reported order, or an empty array when none were stored.",

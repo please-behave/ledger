@@ -1026,3 +1026,48 @@ async fn invalid_result_durations_are_rejected_and_leave_nothing_behind() {
         assert_nothing_stored(&pool).await;
     }
 }
+
+// @verifies REQ-0146: the address of the CI run is optional, stored with the attestation, and any
+// other value than an absolute https address of at most 2,048 characters is refused.
+#[tokio::test]
+async fn ingest_stores_an_optional_ci_run_address() {
+    let postgres = postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_service(pool.clone()).await;
+    let prefix = "https://ci.example/runs/";
+    let longest = format!("{prefix}{}", "1".repeat(2048 - prefix.len()));
+    for invalid in [
+        json!(""),
+        json!("http://ci.example/runs/1"),
+        json!("https://"),
+        json!("https:///runs/1"),
+        json!("ci.example/runs/1"),
+        json!("https://ci.example/runs/1 2"),
+        json!("https://ci.example/runs/\u{0}"),
+        json!(format!("{longest}1")),
+        json!(null),
+        json!(42),
+    ] {
+        let mut body = envelope();
+        body["ci_run_url"] = invalid.clone();
+        let (status, _) = ingest(address, body.to_string()).await;
+        assert_eq!(status, 400, "{invalid}");
+        assert_nothing_stored(&pool).await;
+    }
+
+    let (status, without) = ingest(address, envelope().to_string()).await;
+    assert_eq!(status, 201);
+    let mut body = envelope();
+    body["ci_run_url"] = json!(longest);
+    let (status, with) = ingest(address, body.to_string()).await;
+    assert_eq!(status, 201);
+    let stored: Vec<(Uuid, Option<String>)> =
+        sqlx::query_as("select id, ci_run_url from attestations order by id")
+            .fetch_all(&pool)
+            .await
+            .expect("read the addresses");
+    assert_eq!(
+        stored,
+        [(id_of(&without), None), (id_of(&with), Some(longest))]
+    );
+}

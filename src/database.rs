@@ -172,8 +172,8 @@ pub async fn append_attestation(
     let mut transaction = pool.begin().await?;
     sqlx::query(
         "insert into attestations \
-         (id, sender, repository, commit_sha, execution_points, overall, schema_version, document, rule_sets, agent, run_id, context) \
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+         (id, sender, repository, commit_sha, execution_points, overall, schema_version, document, rule_sets, agent, run_id, context, ci_run_url) \
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
     )
     .bind(id)
     .bind(&envelope.sender)
@@ -187,6 +187,7 @@ pub async fn append_attestation(
     .bind(&attestation.agent)
     .bind(attestation.run_id.map(|run_id| run_id.0))
     .bind(&attestation.context)
+    .bind(&envelope.ci_run_url)
     .execute(&mut *transaction)
     .await?;
     for (position, result) in (0_i32..).zip(&attestation.results) {
@@ -2172,6 +2173,7 @@ enum UnverifiedReason {
 pub struct StoredAttestation {
     #[serde(flatten)]
     summary: Summary,
+    ci_run_url: Option<String>,
     rule_sets: Value,
     results: Vec<ResultRow>,
 }
@@ -2493,7 +2495,7 @@ pub async fn attestation(
         linked_commit_column!(),
         auth_method_column!(),
         concat!(
-            ", a.agent, a.context, (select coalesce(jsonb_agg(
+            ", a.agent, a.context, a.ci_run_url, (select coalesce(jsonb_agg(
                 case when s.description is null then binding
                      else binding || jsonb_build_object('description', s.description)
                 end order by position
@@ -2516,9 +2518,11 @@ pub async fn attestation(
     };
     let summary = Summary::from_row(&attestation)?;
     let rule_sets = attestation.try_get("rule_sets")?;
+    let ci_run_url = attestation.try_get("ci_run_url")?;
     let mut results = attestation_results(pool, &[id]).await?;
     Ok(Some(StoredAttestation {
         summary,
+        ci_run_url,
         rule_sets,
         results: results.remove(&id).unwrap_or_default(),
     }))

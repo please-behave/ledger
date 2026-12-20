@@ -1,0 +1,15 @@
+id: REQ-0146
+name: Accept and Store the Address of the CI Run
+area: attestations
+description: >-
+  The ledger must accept an optional `ci_run_url` from the gateway alongside
+  the authenticated sender of an attestation, an absolute `https` address with
+  a host of 1 to 2,048 characters without whitespace or control characters,
+  refuse any other value with `400`, and store it with the attestation. An
+  envelope without it is stored without an address, and no stored attestation
+  gains one later.
+rationale: >-
+  The cockpit can link a run to the CI run that produced it, while gateways
+  that do not send the address keep working.
+decisions:
+  - why:DEC-0008

@@ -15,6 +15,7 @@ const MAX_RESULT_ID_CHARS: usize = 512;
 const MAX_DURATION_MS: i32 = 86_400_000;
 const MAX_AGENT_CHARS: usize = 256;
 const MAX_CONTEXT_CHARS: usize = 128;
+const MAX_CI_RUN_URL_CHARS: usize = 2048;
 
 static BOUND_RULE_SETS_VALIDATOR: Contract = LazyLock::new(|| {
     let schema = parse_schema(include_str!(
@@ -29,6 +30,8 @@ pub struct Envelope {
     pub sender: String,
     #[serde(default, deserialize_with = "deserialize_present")]
     pub auth_method: Option<AuthMethod>,
+    #[serde(default, deserialize_with = "deserialize_ci_run_url")]
+    pub ci_run_url: Option<String>,
     pub attestation: Attestation,
 }
 
@@ -131,6 +134,26 @@ fn deserialize_present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
 ) -> Result<Option<T>, D::Error> {
     T::deserialize(deserializer).map(Some)
+}
+
+/// An absolute `https` address with a host, without whitespace or control characters, of at most
+/// 2,048 characters.
+fn deserialize_ci_run_url<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    let address = String::deserialize(deserializer)?;
+    let host_starts = address
+        .strip_prefix("https://")
+        .and_then(|rest| rest.chars().next())
+        .is_some_and(|first| !matches!(first, '/' | '?' | '#'));
+    let printable = !address
+        .chars()
+        .any(|character| character.is_whitespace() || character.is_control());
+    if host_starts && printable && bounded_text(&address, MAX_CI_RUN_URL_CHARS) {
+        Ok(Some(address))
+    } else {
+        Err(D::Error::custom("invalid CI run address"))
+    }
 }
 
 fn deserialize_result_id<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {

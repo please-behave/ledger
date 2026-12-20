@@ -14,6 +14,13 @@
       "enum": ["api_key", "github_oidc"],
       "description": "The method used by the gateway to authenticate the sender, when supplied."
     },
+    "ci_run_url": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2048,
+      "pattern": "^https://[^/?#\\s][^\\s]*$",
+      "description": "The absolute https address of the CI run that produced the attestation, set by the gateway, when supplied."
+    },
     "attestation": {
       "type": "object",
       "additionalProperties": false,

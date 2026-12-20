@@ -2138,7 +2138,9 @@ async fn commit_detail_returns_direct_and_linked_attestations_with_results() {
         assert_eq!(item["id"], id);
         let (status, mut detail) = read_json(address, format!("/v1/attestations/{id}")).await;
         assert_eq!(status, 200);
-        detail.as_object_mut().unwrap().remove("rule_sets");
+        let fields = detail.as_object_mut().unwrap();
+        fields.remove("rule_sets");
+        fields.remove("ci_run_url");
         assert_eq!(*item, detail);
     }
     let detail_schema = serde_json::from_str::<Value>(include_str!(
@@ -4068,5 +4070,23 @@ async fn attestation_reads_return_the_authentication_method_of_the_sender() {
         let (status, detail) = read_json(address, format!("/v1/attestations/{id}")).await;
         assert_eq!(status, 200);
         assert_eq!(detail.get("auth_method"), Some(method), "detail {id}");
+    }
+}
+
+// @verifies REQ-0017: the detail returns the stored address of the CI run, and null without one.
+#[tokio::test]
+async fn attestation_detail_returns_the_ci_run_address() {
+    let postgres = postgres().await;
+    let address = start_open_service(migrated_pool(&postgres).await).await;
+    let repository = "github.com/owner/project";
+    let run = "https://ci.example/owner/project/runs/42";
+    let mut report = envelope(repository, &["check"], COMMIT, &[]);
+    report["ci_run_url"] = json!(run);
+    let with = ingest(address, report).await;
+    let without = ingest(address, envelope(repository, &["check"], COMMIT, &[])).await;
+    for (id, expected) in [(with, json!(run)), (without, Value::Null)] {
+        let (status, detail) = read_json(address, format!("/v1/attestations/{id}")).await;
+        assert_eq!(status, 200);
+        assert_eq!(detail.get("ci_run_url"), Some(&expected), "{id}");
     }
 }
