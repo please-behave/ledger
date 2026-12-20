@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "State changes between two days",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["repositories", "total", "transitions", "entries"],
+  "properties": {
+    "repositories": { "$ref": "compliance-report.schema.json#/$defs/count" },
+    "total": { "$ref": "compliance-report.schema.json#/$defs/count" },
+    "transitions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["from", "to", "repositories"],
+        "properties": {
+          "from": { "$ref": "#/$defs/state" },
+          "to": { "$ref": "#/$defs/state" },
+          "repositories": { "type": "integer", "minimum": 1 }
+        }
+      }
+    },
+    "entries": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["repository", "from", "to"],
+        "properties": {
+          "repository": { "$ref": "releases.schema.json#/$defs/summary/properties/repository" },
+          "from": { "$ref": "#/$defs/state" },
+          "to": { "$ref": "#/$defs/state" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "state": {
+      "description": "The state at the end of the day as compliance-report.md counts it, null without one.",
+      "enum": ["in_order", "to_fix", "not_checked", "exempt", null]
+    }
+  }
+}

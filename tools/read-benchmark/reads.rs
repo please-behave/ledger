@@ -136,7 +136,9 @@ pub async fn cases(
 /// of a Rule Set, the reports that read state intervals also over the last 30 days of that period,
 /// every report also of all visible repositories and of the viewer's own, the compliance and rule
 /// effectiveness reports of the class `class-00` of the bound policy and of the gold tier, and the
-/// point in time today of a repository with required Rule Sets, and the releases of all visible
+/// point in time today of a repository with required Rule Sets, the state changes of all visible
+/// repositories over the whole period and over the last 30 days of the seeded history, and the
+/// releases of all visible
 /// repositories over the last 90 days of the period. The violation and exemption
 /// reports of all visible repositories and of the gold tier, which spans every owner, are measured
 /// against the interim budget of ledger:REQ-0063.
@@ -229,6 +231,20 @@ fn report_reads<'a>(
             ("outcomes", "all"),
         ],
     ));
+    // The seeded history changes state until a week before the epoch, so the shorter period ends
+    // there.
+    let history_end = crate::dataset::epoch().date_naive() - chrono::TimeDelta::days(5);
+    let month = (history_end - chrono::TimeDelta::days(29)).to_string();
+    let history_end = history_end.to_string();
+    for (from, to) in [
+        (first.as_str(), last.as_str()),
+        (month.as_str(), history_end.as_str()),
+    ] {
+        reads.push(uri(
+            "/v1/reports/state-changes",
+            [("all", "true"), ("from", from), ("to", to)],
+        ));
+    }
     let quarter = (last_day - chrono::TimeDelta::days(89)).to_string();
     reads.push(uri(
         "/v1/reports/releases",

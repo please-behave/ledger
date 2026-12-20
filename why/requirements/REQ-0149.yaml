@@ -1,0 +1,22 @@
+id: REQ-0149
+name: Read Which Repositories Changed State Between Two Days
+area: platform
+description: >-
+  `GET /v1/reports/state-changes` must take a report scope that is a set of
+  repositories and a period, and name the visible repositories in scope whose
+  state under REQ-0144 at the end of the last day of the period differs from
+  their state at the end of its first day, each with both states, null where
+  the repository had no state on that day. It must state the number of these
+  repositories and, over the whole scope, the number per pair of states, and
+  list at most 500 of them: those that became To fix first, then by
+  repository. The states are those the compliance report counts on the two
+  days, from the kept end-of-day state or the intervals alike, so that the
+  changes add up to the difference of its counts. Policy and Rule Set scopes
+  are rejected.
+rationale: >-
+  The Overview states how a count moved between two days, and a person who
+  answers for that change needs the repositories behind it, which the counts
+  of the compliance report cannot name.
+decisions:
+  - DEC-0013
+  - why:DEC-0048

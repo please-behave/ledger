@@ -1808,7 +1808,12 @@ async fn the_interval_reports_read_only_the_series_a_period_needs() {
     let with_codes = series.clone() + include_str!("../src/repository_day_codes.sql") + ", ";
     let reports = [
         (
-            rows_statement(&with_codes, include_str!("../src/report_compliance.sql")),
+            rows_statement(
+                &with_codes,
+                &(include_str!("../src/report_compliance.sql").to_owned()
+                    + ", "
+                    + include_str!("../src/report_compliance_select.sql")),
+            ),
             rows_statement("", include_str!("support/unbounded_report_compliance.sql")),
             "",
         ),
@@ -2994,6 +2999,150 @@ async fn the_attestation_list_rejects_a_malformed_rule_filter() {
                 .read_as(VIEWER, format!("/v1/attestations?{query}"))
                 .await
                 .0,
+            400,
+            "{query}"
+        );
+    }
+}
+
+/// The four states and null for no state, in the order of a compliance report day.
+const STATES: [Option<&str>; 5] = [
+    Some("in_order"),
+    Some("to_fix"),
+    Some("not_checked"),
+    Some("exempt"),
+    None,
+];
+
+/// The number of repositories in a state on a day of a compliance report, without history for
+/// no state.
+fn state_count(day: &Value, state: Option<&str>) -> i64 {
+    match state {
+        Some(state) => day["states"][state].as_i64().expect("a count"),
+        None => day["without_history"].as_i64().expect("a count"),
+    }
+}
+
+// @verifies REQ-0149: for every scope that is a set of repositories and every two days, the changes of state add up to the difference of the counts of the compliance report between the two days, read from the kept state as from the intervals, and a repository without a state on the first day is new.
+#[tokio::test]
+async fn the_state_changes_add_up_to_the_compliance_counts() {
+    let world = day_world().await;
+    world
+        .status("acme/hidden", "current:FAIL", at(-4, 10))
+        .await;
+    world.close(Utc::now() - TimeDelta::days(3)).await;
+    assert!(world.backfill().await);
+    for query in DAY_QUERIES {
+        for (first, last) in [(-15, 0), (-10, -6), (-6, -2), (-5, -1), (-3, 0), (0, 0)] {
+            let query = format!("{query}&{}", period(first, last));
+            let (kept, intervals) = world.kept_and_intervals("state-changes", &query).await;
+            assert_eq!(kept, intervals, "{query}");
+            let counts = world.report("compliance", &query).await;
+            let days = counts["days"].as_array().expect("days");
+            let (start, end) = (&days[0], &days[days.len() - 1]);
+            assert_eq!(kept["repositories"], counts["repositories"], "{query}");
+            for state in STATES {
+                let moved: i64 = kept["transitions"]
+                    .as_array()
+                    .expect("transitions")
+                    .iter()
+                    .map(|t| {
+                        let count = t["repositories"].as_i64().expect("a count");
+                        i64::from(t["to"].as_str() == state) * count
+                            - i64::from(t["from"].as_str() == state) * count
+                    })
+                    .sum();
+                assert_eq!(
+                    moved,
+                    state_count(end, state) - state_count(start, state),
+                    "{query}: {state:?}"
+                );
+            }
+            assert!(
+                !kept.to_string().contains("acme/hidden"),
+                "an invisible repository is never named: {kept}"
+            );
+        }
+    }
+    let changes = world
+        .report("state-changes", &format!("{ACME}&{}", period(-10, -6)))
+        .await;
+    assert_eq!(
+        changes["entries"],
+        json!([{ "repository": "github.com/acme/b", "from": null, "to": "not_checked" }]),
+        "a repository without a state on the first day is new"
+    );
+}
+
+// @verifies REQ-0149: the repositories that became to fix come first and then all by name, at most 500 with the total, and a policy or Rule Set scope is rejected.
+#[tokio::test]
+async fn the_state_changes_list_those_that_became_to_fix_first() {
+    let mut world = World::start().await;
+    let names: Vec<String> = (0..502).map(|n| format!("r{n:03}")).collect();
+    let listed: Vec<(&str, &[i64], Value)> = names
+        .iter()
+        .map(|name| (name.as_str(), &[VIEWER][..], json!({})))
+        .collect();
+    world.sync("acme", &listed).await;
+    sqlx::query(
+        "insert into repository_state_intervals (repository, dimension, outcome, valid_from)
+         select 'github.com/acme/' || name, 'status', 'current:PASS', $1
+         from unnest($3::text[]) as name
+         union all
+         select 'github.com/acme/' || name, 'status', 'current:FAIL', $2
+         from unnest($3::text[]) as name where name in ('r100', 'r500')",
+    )
+    .bind(at(-5, 10))
+    .bind(at(-3, 10))
+    .bind(&names[..501])
+    .execute(&world.pool)
+    .await
+    .expect("record the states");
+    let changes = world
+        .report("state-changes", &format!("{ACME}&{}", period(-6, -2)))
+        .await;
+    assert_eq!(changes["repositories"], 502);
+    assert_eq!(changes["total"], 501, "{}", changes["transitions"]);
+    let entries = changes["entries"].as_array().expect("entries");
+    assert_eq!(entries.len(), 500);
+    let ordered: Vec<&str> = entries
+        .iter()
+        .map(|entry| entry["repository"].as_str().expect("a repository"))
+        .collect();
+    assert_eq!(
+        &ordered[..3],
+        [
+            "github.com/acme/r100",
+            "github.com/acme/r500",
+            "github.com/acme/r000"
+        ]
+    );
+    assert_eq!(ordered[499], "github.com/acme/r498");
+    assert_eq!(
+        changes["transitions"],
+        json!([
+            { "from": null, "to": "in_order", "repositories": 499 },
+            { "from": null, "to": "to_fix", "repositories": 2 }
+        ])
+    );
+    assert!(
+        !ordered.contains(&"github.com/acme/r499"),
+        "only the first 500 are listed"
+    );
+    for query in [
+        format!(
+            "policy_source={POLICY}&policy_path=.&policy_ref={REF}&{}",
+            period(-6, 0)
+        ),
+        format!(
+            "rule_set_source={SETS}&rule_set_path=sets&rule_set_id=base&{}",
+            period(-6, 0)
+        ),
+        format!("{ACME}&from={}", day(-6)),
+        format!("{ACME}&{}", period(0, -1)),
+    ] {
+        assert_eq!(
+            world.status_of("state-changes", &query).await,
             400,
             "{query}"
         );

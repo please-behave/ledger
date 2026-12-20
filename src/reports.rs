@@ -48,6 +48,12 @@ pub(crate) struct Organization {
 }
 
 impl Scope {
+    /// Whether the scope is a set of repositories, as opposed to a policy or a Rule Set, which
+    /// count only some Rule Sets of their repositories.
+    pub(crate) fn names_repositories(&self) -> bool {
+        matches!(self, Self::Repository(_) | Self::Selection { .. })
+    }
+
     fn kind(&self) -> &'static str {
         match self {
             Self::Repository(_) => "repository",
@@ -338,7 +344,7 @@ pub(crate) async fn compliance(
         .iter_days()
         .take_while(|day| *day <= period.last)
         .collect();
-    let states = matches!(scope, Scope::Repository(_) | Scope::Selection { .. });
+    let states = scope.names_repositories();
     let owners = match kept_until(pool, scope).await? {
         Some(closed) => kept_counts(pool, scope, period, visible, &dates, closed).await?,
         None => interval_counts(pool, scope, period, visible, &dates, states).await?,
@@ -373,7 +379,7 @@ pub(crate) async fn compliance(
 /// The last closed day of the kept end-of-day state, when a scope that is a set of repositories can
 /// read it: once its backfill has completed.
 async fn kept_until(pool: &PgPool, scope: &Scope) -> Result<Option<NaiveDate>, sqlx::Error> {
-    if !matches!(scope, Scope::Repository(_) | Scope::Selection { .. }) {
+    if !scope.names_repositories() {
         return Ok(None);
     }
     sqlx::query_scalar(
@@ -554,7 +560,8 @@ async fn interval_counts(
         report_statement!(
             "report_series.sql",
             "repository_day_codes.sql",
-            "report_compliance.sql"
+            "report_compliance.sql",
+            "report_compliance_select.sql"
         ),
         visible,
         scope,
@@ -849,6 +856,140 @@ pub(crate) async fn point_in_time(
             "policies": [], "sets": []
         }),
     })
+}
+
+/// The state of each repository at the end of one day, from the kept rows up to the last closed
+/// day.
+const KEPT_STATES: &str = concat!(
+    "with ",
+    include_str!("repository_day_codes.sql"),
+    ", ",
+    include_str!("report_compliance_kept.sql"),
+    " ",
+    include_str!("report_state_changes_kept.sql")
+);
+
+/// The state of each repository at the end of one day after the last closed day.
+const OPEN_STATES: &str = concat!(
+    "with ",
+    include_str!("repository_day_codes.sql"),
+    ", ",
+    include_str!("report_compliance_open.sql"),
+    " ",
+    include_str!("report_state_changes_kept.sql")
+);
+
+/// The most repositories that the read of the state changes between two days lists.
+pub(crate) const MAX_STATE_CHANGES: usize = 500;
+
+/// The state of the repositories in scope at the end of the first and of the last day of the
+/// period, each as the compliance report counts it, null without one.
+async fn states_on_both_days(
+    pool: &PgPool,
+    scope: &Scope,
+    period: &Period,
+    visible: Visibility,
+) -> Result<Vec<(String, Option<String>, Option<String>)>, sqlx::Error> {
+    let Some(closed) = kept_until(pool, scope).await? else {
+        return bind_report(
+            report_statement!(
+                "report_series.sql",
+                "repository_day_codes.sql",
+                "report_compliance.sql",
+                "report_state_changes.sql"
+            ),
+            visible,
+            scope,
+            period,
+        )
+        .try_map(|row: sqlx::postgres::PgRow| {
+            Ok((
+                row.try_get("repository")?,
+                row.try_get("first_state")?,
+                row.try_get("last_state")?,
+            ))
+        })
+        .fetch_all(pool)
+        .await;
+    };
+    let scoped: Vec<String> = bind_report(
+        report_statement!("report_scoped.sql"),
+        visible,
+        scope,
+        period,
+    )
+    .try_map(|row: sqlx::postgres::PgRow| row.try_get("repository"))
+    .fetch_all(pool)
+    .await?;
+    let mut states = Vec::with_capacity(2);
+    for day in [period.first, period.last] {
+        let statement = if day <= closed {
+            KEPT_STATES
+        } else {
+            OPEN_STATES
+        };
+        let rows: Vec<(String, String)> = sqlx::query_as(statement)
+            .bind(&scoped)
+            .bind(None::<Vec<i32>>)
+            .bind(day)
+            .bind(day)
+            .bind(closed)
+            .fetch_all(pool)
+            .await?;
+        states.push(
+            rows.into_iter()
+                .collect::<std::collections::HashMap<_, _>>(),
+        );
+    }
+    Ok(scoped
+        .into_iter()
+        .map(|repository| {
+            let first = states[0].get(&repository).cloned();
+            let last = states[1].get(&repository).cloned();
+            (repository, first, last)
+        })
+        .collect())
+}
+
+/// The repositories in scope whose state at the end of the last day of the period differs from
+/// the one at the end of its first day, those that became to fix first and then by name, at most
+/// `MAX_STATE_CHANGES`, with their number and the number per change of state.
+pub(crate) async fn state_changes(
+    pool: &PgPool,
+    scope: &Scope,
+    period: &Period,
+    visible: Visibility,
+) -> Result<Value, sqlx::Error> {
+    let states = states_on_both_days(pool, scope, period, visible).await?;
+    let repositories = states.len();
+    let mut changed: Vec<_> = states
+        .into_iter()
+        .filter(|(_, first, last)| first != last)
+        .collect();
+    let to_fix = |state: &Option<String>| state.as_deref() == Some("to_fix");
+    // Those that became to fix sort first: their key is false.
+    changed.sort_by_key(|(repository, first, last)| {
+        (!to_fix(last) || to_fix(first), repository.clone())
+    });
+    let mut transitions: BTreeMap<(Option<String>, Option<String>), i64> = BTreeMap::new();
+    for (_, first, last) in &changed {
+        *transitions
+            .entry((first.clone(), last.clone()))
+            .or_default() += 1;
+    }
+    Ok(json!({
+        "repositories": repositories,
+        "total": changed.len(),
+        "transitions": transitions
+            .into_iter()
+            .map(|((from, to), count)| json!({ "from": from, "to": to, "repositories": count }))
+            .collect::<Vec<_>>(),
+        "entries": changed
+            .iter()
+            .take(MAX_STATE_CHANGES)
+            .map(|(repository, from, to)| json!({ "repository": repository, "from": from, "to": to }))
+            .collect::<Vec<_>>(),
+    }))
 }
 
 /// The most releases that the read of the releases of a scope lists; it states how many there are.

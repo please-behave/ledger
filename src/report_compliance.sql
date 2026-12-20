@@ -86,10 +86,3 @@ intervals as (
     join scoped as s on s.repository = d.repository
     where d.previous is not null and d.name is distinct from d.previous
 )
-select platform, host, owner, dimension, outcome, day, sum(change)::bigint as change
-from (select * from changes union all select * from state_changes) as all_changes
-group by platform, host, owner, dimension, outcome, day
-union all
-select platform, host, owner, 'repositories', '', $7::date, count(*)
-from scoped
-group by platform, host, owner

@@ -86,6 +86,7 @@ fn router_with_policy_limits(
         .route("/v1/releases/latest", get(latest_releases))
         .route("/v1/releases/detail", get(release_detail))
         .route("/v1/reports/releases", get(releases_report))
+        .route("/v1/reports/state-changes", get(state_changes_report))
         .route("/v1/deployments", get(deployments))
         .route("/v1/rules", get(rules))
         .route("/v1/rules/detail", get(rule_detail))
@@ -1583,16 +1584,28 @@ async fn compliance_report(
         .map_err(|error| read_failure(&error))
 }
 
+async fn state_changes_report(
+    State(pool): State<PgPool>,
+    visible: Visible,
+    Query(query): Query<ReportQuery>,
+) -> Result<Json<Value>, StatusCode> {
+    let (scope, period) = query.parse()?;
+    if !scope.names_repositories() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    reports::state_changes(&pool, &scope, &period, visible.0)
+        .await
+        .map(Json)
+        .map_err(|error| read_failure(&error))
+}
+
 async fn releases_report(
     State(pool): State<PgPool>,
     visible: Visible,
     Query(query): Query<ReportQuery>,
 ) -> Result<Json<Value>, StatusCode> {
     let (scope, period) = query.parse()?;
-    if matches!(
-        scope,
-        reports::Scope::Policy { .. } | reports::Scope::RuleSet { .. }
-    ) {
+    if !scope.names_repositories() {
         return Err(StatusCode::BAD_REQUEST);
     }
     reports::releases(&pool, &scope, &period, visible.0)

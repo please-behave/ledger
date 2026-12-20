@@ -92,6 +92,9 @@ files:
   - src/report_scope.sql
   - src/report_series.sql
   - src/report_compliance.sql
+  - src/report_compliance_select.sql
+  - src/report_state_changes.sql
+  - src/report_state_changes_kept.sql
   - src/report_violations.sql
   - src/report_exemptions.sql
   - src/report_releases.sql
@@ -229,6 +232,7 @@ requirements:
   - REQ-0146
   - REQ-0147
   - REQ-0148
+  - REQ-0149
   - REQ-0127
   - REQ-0128
   - REQ-0129

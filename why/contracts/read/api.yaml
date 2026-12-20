@@ -392,3 +392,15 @@ contracts:
       - REQ-0080
       - REQ-0147
       - REQ-0148
+  - id: CON-0052
+    name: State Changes Between Two Days
+    document: state-changes-report.md
+    schema: state-changes-report.schema.json
+    requirements:
+      - REQ-0063
+      - REQ-0078
+      - REQ-0080
+      - REQ-0117
+      - REQ-0130
+      - REQ-0144
+      - REQ-0149
