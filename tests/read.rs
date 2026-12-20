@@ -715,7 +715,10 @@ async fn release_reads_page_by_receipt_and_show_late_evidence() {
         .0,
         404
     );
-    assert_eq!(read_json(address, detail.into()).await, (200, fact.clone()));
+    let mut detailed = fact.clone();
+    detailed["verdict"] =
+        json!({"state": "not_knowable", "required": null, "met": null, "waived": null});
+    assert_eq!(read_json(address, detail.into()).await, (200, detailed));
     for path in [latest, history] {
         assert_eq!(
             read_json(
@@ -761,6 +764,11 @@ async fn release_reads_page_by_receipt_and_show_late_evidence() {
         commit_evidence(address, "github.com%2Fexample%2Fproject", &newest_commit).await
     );
     release["evidence"] = Value::Null;
+    assert_eq!(
+        release.as_object_mut().unwrap().remove("verdict"),
+        Some(json!({"state": "not_knowable", "required": null, "met": null, "waived": null})),
+        "no recorded state of the repository"
+    );
     assert_eq!(release, fact);
     for path in [latest, history] {
         let (status, list) = read_json(address, path.into()).await;

@@ -1,0 +1,18 @@
+id: REQ-0148
+name: Read the Releases of a Scope in a Period
+area: releases
+description: >-
+  `GET /v1/reports/releases` must list the releases that the ledger received
+  within a period for the repositories of a report scope that names a set of
+  repositories (one repository, every visible repository, an organization,
+  the viewer's own, a class or a custom property), newest first, at most 500
+  with their total, each with its repository, version, receipt time, commit,
+  sender, authentication method and verdict (REQ-0147). Only repositories the
+  viewer can see count. The period follows the shared rules of the reports; a
+  policy or Rule Set scope is rejected.
+rationale: >-
+  A person who answers for the releases of a fleet over a quarter gets them in
+  one read together with whether each was evidenced in full, instead of paging
+  through the history of every repository.
+decisions:
+  - why:DEC-0048

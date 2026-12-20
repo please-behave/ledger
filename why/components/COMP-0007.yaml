@@ -94,11 +94,13 @@ files:
   - src/report_compliance.sql
   - src/report_violations.sql
   - src/report_exemptions.sql
+  - src/report_releases.sql
   - src/report_count.sql
   - src/report_recorded_since_checks.sql
   - src/report_recorded_since_pushes.sql
   - src/report_recorded_since_rule_results.sql
   - src/report_recorded_since_state_intervals.sql
+  - src/release_verdict.sql
   - src/report_point_in_time.sql
   - src/report_point_in_time_select.sql
   - src/report_rule_effectiveness.sql
@@ -225,6 +227,8 @@ requirements:
   - REQ-0144
   - REQ-0145
   - REQ-0146
+  - REQ-0147
+  - REQ-0148
   - REQ-0127
   - REQ-0128
   - REQ-0129

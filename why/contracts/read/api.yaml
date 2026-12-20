@@ -137,6 +137,7 @@ contracts:
       - REQ-0078
       - REQ-0080
       - REQ-0117
+      - REQ-0147
   - id: CON-0018
     name: Release History
     document: releases.md
@@ -149,6 +150,7 @@ contracts:
       - REQ-0078
       - REQ-0080
       - REQ-0117
+      - REQ-0147
   - id: CON-0019
     name: Release Detail
     document: release.md
@@ -159,6 +161,7 @@ contracts:
       - REQ-0078
       - REQ-0080
       - REQ-0117
+      - REQ-0147
   - id: CON-0022
     name: Current Deployments
     document: deployments.md
@@ -379,3 +382,13 @@ contracts:
       - REQ-0078
       - REQ-0080
       - REQ-0145
+  - id: CON-0051
+    name: Releases of a Scope in a Period
+    document: releases-report.md
+    schema: releases-report.schema.json
+    requirements:
+      - REQ-0063
+      - REQ-0078
+      - REQ-0080
+      - REQ-0147
+      - REQ-0148

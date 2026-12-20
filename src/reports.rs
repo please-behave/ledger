@@ -1,3 +1,4 @@
+use crate::database;
 use crate::repository_selection::{SelectionFilters, repository_selection_sql};
 use crate::viewer_access::{Visibility, visible_repositories_sql};
 use chrono::NaiveDate;
@@ -848,6 +849,41 @@ pub(crate) async fn point_in_time(
             "policies": [], "sets": []
         }),
     })
+}
+
+/// The most releases that the read of the releases of a scope lists; it states how many there are.
+pub(crate) const MAX_RELEASES: i64 = 500;
+
+#[derive(FromRow)]
+struct ReleaseRow {
+    #[sqlx(flatten)]
+    release: database::Release,
+    total: i64,
+}
+
+/// The releases of the repositories of a scope received within a period, newest first, at most
+/// `MAX_RELEASES`, each with its verdict, and their number.
+pub(crate) async fn releases(
+    pool: &PgPool,
+    scope: &Scope,
+    period: &Period,
+    visible: Visibility,
+) -> Result<Value, sqlx::Error> {
+    let mut rows: Vec<ReleaseRow> = bind_report(
+        report_statement!("report_releases.sql"),
+        visible,
+        scope,
+        period,
+    )
+    .bind(MAX_RELEASES)
+    .try_map(|row| ReleaseRow::from_row(&row))
+    .fetch_all(pool)
+    .await?;
+    database::add_release_verdicts(pool, rows.iter_mut().map(|row| &mut row.release)).await?;
+    Ok(json!({
+        "total": rows.first().map_or(0, |row| row.total),
+        "entries": rows.iter().map(|row| &row.release).collect::<Vec<_>>(),
+    }))
 }
 
 /// The most entries of a ranked list of a report; the report states how many there are.

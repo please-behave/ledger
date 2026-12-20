@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Releases of a scope in a period",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["total", "entries"],
+  "properties": {
+    "total": { "type": "integer", "minimum": 0 },
+    "entries": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["repository", "version", "commit", "sender", "auth_method", "received_at", "verdict"],
+        "properties": {
+          "repository": { "$ref": "releases.schema.json#/$defs/summary/properties/repository" },
+          "version": { "$ref": "releases.schema.json#/$defs/summary/properties/version" },
+          "commit": { "$ref": "releases.schema.json#/$defs/summary/properties/commit" },
+          "sender": { "$ref": "releases.schema.json#/$defs/summary/properties/sender" },
+          "auth_method": { "$ref": "releases.schema.json#/$defs/summary/properties/auth_method" },
+          "received_at": { "$ref": "releases.schema.json#/$defs/summary/properties/received_at" },
+          "verdict": { "$ref": "releases.schema.json#/$defs/verdict" }
+        }
+      }
+    }
+  }
+}

@@ -15,6 +15,7 @@
         "sender": { "$ref": "../ingest/release-fact.schema.json#/properties/sender" },
         "auth_method": { "$ref": "../ingest/release-fact.schema.json#/properties/auth_method" },
         "received_at": { "$ref": "attestation.schema.json#/$defs/summary/properties/received_at" },
+        "verdict": { "$ref": "#/$defs/verdict" },
         "evidence": {
           "type": ["object", "null"],
           "additionalProperties": false,
@@ -27,6 +28,18 @@
             }
           }
         }
+      }
+    },
+    "verdict": {
+      "description": "Whether the release was evidenced in full, as releases-report.md#verdict states it. The counts are null exactly when the state is not_knowable. Only present on request.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "required", "met", "waived"],
+      "properties": {
+        "state": { "enum": ["full", "not_full", "not_knowable"] },
+        "required": { "type": ["integer", "null"], "minimum": 0 },
+        "met": { "type": ["integer", "null"], "minimum": 0 },
+        "waived": { "type": ["integer", "null"], "minimum": 0 }
       }
     },
     "filters": {

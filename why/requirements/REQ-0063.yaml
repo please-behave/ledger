@@ -29,7 +29,13 @@ description: >-
   read of where a rule failed serves one block of a page that loads apart from
   the rest; it reads the rule's daily results spread over the whole table of
   kept rule results, and an index over them per rule and day is deliberately
-  not added now. The budgets
+  not added now. The verdict of REQ-0147 on the latest releases and the release
+  history, requested for a page, has a budget of 1 second: measured exactly, a
+  page of 100 takes about 0.3 to 0.4 seconds for the latest releases and more
+  for a history that spans many days, and data kept for the verdict is
+  deliberately not added now. Without it, those reads keep the budget of 250
+  milliseconds. The read of the releases of a scope (REQ-0148) is a report
+  read. The budgets
   are thresholds that give orientation: they express the relative cost a
   request may have, and measured times depend on the machine they are taken
   on.

@@ -1,0 +1,28 @@
+id: REQ-0147
+name: State Whether a Release Was Evidenced in Full
+area: releases
+description: >-
+  The verdict of a release must count apart the Rule Sets required of its
+  repository, the waived ones among them and the non-waived ones met, as the
+  policy evaluation of the point-in-time report (REQ-0134) states them at the
+  end of the UTC day on which the ledger received the release, minimum version
+  included. A Rule Set is met when the newest check attestation of exactly the
+  release commit binds a version of it at or above the minimum and that
+  version is complete. The verdict is `full` when every required non-waived
+  Rule Set is met, a release of a repository with nothing required included,
+  and `not_full` otherwise. It is `not_knowable`, without counts, when no check
+  attestation of the commit is recorded or the repository has no recorded
+  state by the end of that day. Two limits hold: a stage that starts later on
+  the release day counts as required, and whether a version is complete is
+  judged against the Rules and Rule Sets registered when the read runs. The
+  releases of one read are evaluated together, once per repository and day.
+  The release detail always states the verdict; the latest releases and the
+  release history state it only when requested.
+rationale: >-
+  Release management needs to know whether a release met what its policies
+  required that day without comparing the commit evidence against the
+  point-in-time report by hand, and an exact evaluation over a page is
+  affordable only when the policy state of each repository and day is
+  evaluated once for all of its releases.
+decisions:
+  - why:DEC-0048

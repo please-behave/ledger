@@ -85,6 +85,7 @@ fn router_with_policy_limits(
         .route("/v1/releases", get(release_history))
         .route("/v1/releases/latest", get(latest_releases))
         .route("/v1/releases/detail", get(release_detail))
+        .route("/v1/reports/releases", get(releases_report))
         .route("/v1/deployments", get(deployments))
         .route("/v1/rules", get(rules))
         .route("/v1/rules/detail", get(rule_detail))
@@ -1109,16 +1110,18 @@ struct ReleasePage {
     limit: i64,
     before: Option<String>,
     filters: database::ReleaseFilters,
+    verdict: bool,
 }
 
 impl ReleasePage {
     fn parse(query: Option<&str>, list: database::ReleaseList) -> Option<Self> {
-        let (mut limit, mut before) = (None, None);
+        let (mut limit, mut before, mut verdict) = (None, None, None);
         let mut filters = database::ReleaseFilters::default();
         for (name, value) in form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
             match name.as_ref() {
                 "limit" if limit.is_none() => limit = Some(value.parse::<i64>().ok()?),
                 "before" if before.is_none() => before = Some(value.into_owned()),
+                "verdict" if verdict.is_none() && value == "true" => verdict = Some(true),
                 "repository"
                     if valid_filter_value(&value, filters.repositories.len())
                         && (list == database::ReleaseList::Latest
@@ -1148,6 +1151,7 @@ impl ReleasePage {
             limit: page_limit(limit).ok()?,
             before,
             filters,
+            verdict: verdict.is_some(),
         })
     }
 }
@@ -1205,8 +1209,14 @@ async fn release_list(
     {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let result =
+    let mut result =
         database::release_page(pool, list, before, page.limit, &page.filters, visible.0).await;
+    if page.verdict
+        && let Ok(Some(summaries)) = &mut result
+        && let Err(error) = database::add_summary_verdicts(pool, summaries).await
+    {
+        return Err(read_failure(&error));
+    }
     if let Err(sqlx::Error::Database(error)) = &result
         && !page.filters.evidence.is_empty()
         && error.code().as_deref() == Some("57014")
@@ -1568,6 +1578,24 @@ async fn compliance_report(
 ) -> Result<Json<reports::Compliance>, StatusCode> {
     let (scope, period) = query.parse()?;
     reports::compliance(&pool, &scope, &period, visible.0)
+        .await
+        .map(Json)
+        .map_err(|error| read_failure(&error))
+}
+
+async fn releases_report(
+    State(pool): State<PgPool>,
+    visible: Visible,
+    Query(query): Query<ReportQuery>,
+) -> Result<Json<Value>, StatusCode> {
+    let (scope, period) = query.parse()?;
+    if matches!(
+        scope,
+        reports::Scope::Policy { .. } | reports::Scope::RuleSet { .. }
+    ) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    reports::releases(&pool, &scope, &period, visible.0)
         .await
         .map(Json)
         .map_err(|error| read_failure(&error))

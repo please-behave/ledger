@@ -16,4 +16,6 @@ The response has the same release metadata as the [release history](releases.md)
 Its `evidence` field contains the full [commit evidence](commit-evidence.md)
 for the stored repository and commit, or `null` when no attestation qualifies.
 A later attestation can change the evidence on a subsequent read without
-changing the stored release. The read leaves stored data unchanged.
+changing the stored release. The `verdict` states whether the release was
+evidenced in full, as the [releases of a scope](releases-report.md#verdict)
+state it. The read leaves stored data unchanged.

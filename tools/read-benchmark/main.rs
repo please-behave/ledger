@@ -100,6 +100,8 @@ const FLEET_INTERVAL_REPORTS: [&str; 4] = [
     "/v1/reports/exemptions?property=tier&value=gold&",
 ];
 const READ_BUDGET: Duration = Duration::from_millis(250);
+/// The budget of ledger:REQ-0063 for the latest releases and the release history with the verdict.
+const RELEASE_VERDICT_BUDGET: Duration = Duration::from_secs(1);
 
 /// The budget of ledger:REQ-0063 for a read: the repository overview, the read of where a rule
 /// failed and the reports have their own.
@@ -115,6 +117,8 @@ fn read_budget(uri: &str) -> Duration {
         FLEET_INTERVAL_REPORT_BUDGET
     } else if uri.starts_with("/v1/reports/") {
         REPORT_BUDGET
+    } else if uri.starts_with("/v1/releases") && uri.contains("verdict=true") {
+        RELEASE_VERDICT_BUDGET
     } else {
         READ_BUDGET
     }
@@ -227,6 +231,7 @@ async fn main() -> Result<()> {
         refresh_read_times(&pool).await?;
     }
     let normalized = normalized_policies::normalize_policy_registrations(&pool).await?;
+    seed_policy_period_releases(&pool).await?;
     rebuilt_current_state::rebuild_current_state(&pool).await?;
     backfill::run_pending(&pool, &OverviewConfig::default()).await?;
     kept_requirements::keep_policy_requirements(&pool).await?;
@@ -601,6 +606,34 @@ async fn seed_report_history(pool: &PgPool) -> Result<()> {
     .execute(pool)
     .await
     .context("cannot seed the report history")?;
+    Ok(())
+}
+
+/// Three releases of every repository with check attestations within the 34 days after the
+/// fixture's epoch, when its policies are in force, each of the commit of one of its check
+/// attestations, so that their verdicts evaluate what was required. The archive of a seeded schema
+/// predates these releases, so they are added after every restore.
+async fn seed_policy_period_releases(pool: &PgPool) -> Result<()> {
+    sqlx::query(
+        "with checks as (
+             select repository, commit_sha,
+                    row_number() over (partition by repository order by id) - 1 as n,
+                    count(*) over (partition by repository) as commits
+             from attestations
+             where execution_points @> array['check'] and commit_sha is not null
+         )
+         insert into release_facts (repository, version, commit_sha, sender, auth_method, received_at)
+         select c.repository, 'v9.' || k || '.0', c.commit_sha, 'benchmark', 'github_oidc',
+                $1 + (1 + (abs(hashtext(c.repository)) + k * 11) % 34) * interval '1 day'
+                   + (abs(hashtext(c.repository || k)) % 1440) * interval '1 minute'
+         from generate_series(0, 2) as k
+         join checks as c on c.n = k % c.commits
+         on conflict (repository, version) do nothing",
+    )
+    .bind(dataset::epoch())
+    .execute(pool)
+    .await
+    .context("cannot seed the releases of the policy period")?;
     Ok(())
 }
 

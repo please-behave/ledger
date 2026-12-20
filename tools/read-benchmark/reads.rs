@@ -91,6 +91,8 @@ pub async fn cases(
     }
     reads.push(first);
 
+    let verdict = [("verdict", "true")];
+    let scope_verdict = [scope[0], verdict[0]];
     for (path, filter, limit, cursor) in [
         ("/v1/attestations", &[][..], 10, Cursor::Id),
         ("/v1/attestations", &[], 100, Cursor::Id),
@@ -98,6 +100,9 @@ pub async fn cases(
         ("/v1/releases/latest", &[], 10, Cursor::Release),
         ("/v1/releases/latest", &[], 100, Cursor::Release),
         ("/v1/releases", &scope, 100, Cursor::Release),
+        ("/v1/releases/latest", &verdict, 10, Cursor::Release),
+        ("/v1/releases/latest", &verdict, 100, Cursor::Release),
+        ("/v1/releases", &scope_verdict, 100, Cursor::Release),
         ("/v1/deployments", &[], 10, Cursor::Id),
         ("/v1/deployments", &[], 100, Cursor::Id),
         ("/v1/deployments", &scope, 100, Cursor::Id),
@@ -131,7 +136,8 @@ pub async fn cases(
 /// of a Rule Set, the reports that read state intervals also over the last 30 days of that period,
 /// every report also of all visible repositories and of the viewer's own, the compliance and rule
 /// effectiveness reports of the class `class-00` of the bound policy and of the gold tier, and the
-/// point in time today of a repository with required Rule Sets. The violation and exemption
+/// point in time today of a repository with required Rule Sets, and the releases of all visible
+/// repositories over the last 90 days of the period. The violation and exemption
 /// reports of all visible repositories and of the gold tier, which spans every owner, are measured
 /// against the interim budget of ledger:REQ-0063.
 fn report_reads<'a>(
@@ -140,10 +146,10 @@ fn report_reads<'a>(
     set: &[(&str, &'a str); 3],
     repository: &str,
 ) -> Vec<String> {
-    let last = crate::dataset::epoch().date_naive() + chrono::TimeDelta::days(34);
-    let first = (last - chrono::TimeDelta::days(399)).to_string();
-    let recent = (last - chrono::TimeDelta::days(29)).to_string();
-    let last = last.to_string();
+    let last_day = crate::dataset::epoch().date_naive() + chrono::TimeDelta::days(34);
+    let first = (last_day - chrono::TimeDelta::days(399)).to_string();
+    let recent = (last_day - chrono::TimeDelta::days(29)).to_string();
+    let last = last_day.to_string();
     let scopes = [
         *owner,
         renamed(policy, ["policy_source", "policy_path", "policy_ref"]),
@@ -221,6 +227,15 @@ fn report_reads<'a>(
             ("from", first.as_str()),
             ("to", last.as_str()),
             ("outcomes", "all"),
+        ],
+    ));
+    let quarter = (last_day - chrono::TimeDelta::days(89)).to_string();
+    reads.push(uri(
+        "/v1/reports/releases",
+        [
+            ("all", "true"),
+            ("from", quarter.as_str()),
+            ("to", last.as_str()),
         ],
     ));
     let today = chrono::Utc::now().date_naive().to_string();

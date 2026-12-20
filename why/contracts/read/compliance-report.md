@@ -13,8 +13,9 @@ The report reads of the ledger, this one, the
 [violation duration](violation-report.md), the [exemptions](exemption-report.md),
 the [point in time](point-in-time-report.md), the
 [rule effectiveness](rule-effectiveness-report.md), the
-[hook friction](hook-friction-report.md) and the
-[hook coverage](hook-coverage-report.md), share these rules. Every
+[hook friction](hook-friction-report.md), the
+[hook coverage](hook-coverage-report.md) and the
+[releases of a scope](releases-report.md), share these rules. Every
 query parameter appears at most once; a missing, repeated, unknown or invalid
 one returns `400`.
 

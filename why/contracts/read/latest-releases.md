@@ -11,5 +11,8 @@ The cursor may identify a release that has since been superseded. Only
 repositories the viewer can see ([visibility](viewer-access.md#visibility))
 are selected, and a cursor naming another repository is rejected as unknown.
 
+The latest releases take `verdict=true` as the
+[release history](releases.md#verdict) does.
+
 The compatibility version is in [api.yaml](api.yaml). The
 [response schema](releases.schema.json) defines the list entries and cursor.

@@ -3,7 +3,7 @@
   "title": "Release detail",
   "type": "object",
   "additionalProperties": false,
-  "required": ["repository", "version", "commit", "sender", "auth_method", "received_at", "evidence"],
+  "required": ["repository", "version", "commit", "sender", "auth_method", "received_at", "evidence", "verdict"],
   "properties": {
     "repository": { "$ref": "releases.schema.json#/$defs/summary/properties/repository" },
     "version": { "$ref": "releases.schema.json#/$defs/summary/properties/version" },
@@ -11,6 +11,7 @@
     "sender": { "$ref": "releases.schema.json#/$defs/summary/properties/sender" },
     "auth_method": { "$ref": "releases.schema.json#/$defs/summary/properties/auth_method" },
     "received_at": { "$ref": "releases.schema.json#/$defs/summary/properties/received_at" },
-    "evidence": { "$ref": "commit-evidence.schema.json#/properties/evidence" }
+    "evidence": { "$ref": "commit-evidence.schema.json#/properties/evidence" },
+    "verdict": { "$ref": "releases.schema.json#/$defs/verdict" }
   }
 }

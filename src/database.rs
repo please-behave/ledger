@@ -1834,6 +1834,102 @@ pub(crate) struct Release {
     received_at: String,
     sender: String,
     auth_method: String,
+    #[sqlx(skip)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    verdict: Option<Value>,
+}
+
+impl Release {
+    /// The UTC day of the release, from its formatted receipt time.
+    fn day(&self) -> Option<chrono::NaiveDate> {
+        chrono::NaiveDate::parse_from_str(self.received_at.get(..10)?, "%Y-%m-%d").ok()
+    }
+}
+
+// The verdict of each release `(repository, commit, day)` of $1 to $3, evaluated for all of them
+// together.
+const RELEASE_VERDICTS: &str = rule_set_compliance_query!(
+    "verdict_releases as (
+         select distinct repository, commit_sha, day
+         from unnest($1::text[], $2::text[], $3::date[]) as v(repository, commit_sha, day)
+     ), evidence_keys as (select distinct repository, commit_sha from verdict_releases), ",
+    concat!(
+        "select k.repository, k.commit_sha, a.* from evidence_keys k cross join lateral (",
+        latest_commit_check_sql!("id, rule_sets", "k.repository, k.commit_sha"),
+        ") a"
+    ),
+    "",
+    concat!(", ", include_str!("release_verdict.sql"))
+);
+
+#[derive(FromRow)]
+struct VerdictRow {
+    repository: String,
+    commit_sha: String,
+    day: chrono::NaiveDate,
+    not_knowable: bool,
+    required: i64,
+    waived: i64,
+    met: i64,
+}
+
+impl VerdictRow {
+    fn verdict(&self) -> Value {
+        let state = if self.not_knowable {
+            "not_knowable"
+        } else if self.met == self.required - self.waived {
+            "full"
+        } else {
+            "not_full"
+        };
+        let counted = |count: i64| (!self.not_knowable).then_some(count);
+        serde_json::json!({
+            "state": state,
+            "required": counted(self.required),
+            "met": counted(self.met),
+            "waived": counted(self.waived),
+        })
+    }
+}
+
+/// States the verdict of every given release, evaluating each repository and day once.
+pub(crate) async fn add_release_verdicts<'a>(
+    pool: &PgPool,
+    releases: impl IntoIterator<Item = &'a mut Release>,
+) -> Result<(), sqlx::Error> {
+    let mut releases: Vec<&mut Release> = releases.into_iter().collect();
+    let mut repositories = Vec::with_capacity(releases.len());
+    let mut commits = Vec::with_capacity(releases.len());
+    let mut days = Vec::with_capacity(releases.len());
+    for release in &releases {
+        let day = release.day().ok_or_else(|| {
+            sqlx::Error::Decode("the receipt time of a release has no day".into())
+        })?;
+        repositories.push(release.repository.clone());
+        commits.push(release.commit.clone());
+        days.push(day);
+    }
+    let verdicts: Vec<VerdictRow> = sqlx::query_as(RELEASE_VERDICTS)
+        .bind(&repositories)
+        .bind(&commits)
+        .bind(&days)
+        .fetch_all(pool)
+        .await?;
+    let verdicts: HashMap<(&str, &str, chrono::NaiveDate), Value> = verdicts
+        .iter()
+        .map(|row| {
+            (
+                (row.repository.as_str(), row.commit_sha.as_str(), row.day),
+                row.verdict(),
+            )
+        })
+        .collect();
+    for (release, day) in releases.iter_mut().zip(days) {
+        release.verdict = verdicts
+            .get(&(release.repository.as_str(), release.commit.as_str(), day))
+            .cloned();
+    }
+    Ok(())
 }
 
 #[derive(Serialize, FromRow)]
@@ -1842,6 +1938,18 @@ pub(crate) struct ReleaseSummary {
     #[sqlx(flatten)]
     release: Release,
     evidence: Option<Json<Value>>,
+}
+
+/// States the verdict of every release of a page, evaluating each repository and day once.
+pub(crate) async fn add_summary_verdicts(
+    pool: &PgPool,
+    summaries: &mut [ReleaseSummary],
+) -> Result<(), sqlx::Error> {
+    add_release_verdicts(
+        pool,
+        summaries.iter_mut().map(|summary| &mut summary.release),
+    )
+    .await
 }
 
 #[derive(Serialize)]
@@ -1873,6 +1981,8 @@ pub(crate) async fn release_detail(
     let Some(release) = release else {
         return Ok(None);
     };
+    let mut release = release;
+    add_release_verdicts(pool, [&mut release]).await?;
     let evidence = commit_evidence(pool, repository, &release.commit).await?;
     Ok(Some(ReleaseDetail { release, evidence }))
 }
