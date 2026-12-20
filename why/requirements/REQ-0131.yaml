@@ -6,12 +6,18 @@ description: >-
   visible repositories in scope by the state and verdict of their status, those
   without history, those monitored leniently or ignored, and their required
   Rule Sets by outcome, each as recorded at the end of the day, in total and per
-  owner.
+  owner. For a scope that is a set of repositories, the required Rule Sets of a
+  repository whose monitoring was `ignored` at the end of the day count in no
+  outcome on that day.
 rationale: >-
   Whether compliance improves can be followed day by day, from the kept
   end-of-day state for closed days (DEC-0013) and the intervals for the
   rest, so that a report over every visible repository stays within the
-  budget of REQ-0063.
+  budget of REQ-0063. An ignored repository is excluded from health
+  aggregation (why:DEC-0032), so its unmet requirements do not stand in the
+  requirements a dashboard counts, while the exemptions report and the reports
+  about one repository still show what the exemption covers.
 decisions:
   - why:DEC-0048
   - DEC-0013
+  - why:DEC-0032

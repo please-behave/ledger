@@ -1,6 +1,7 @@
 -- Requires `repository_day_codes.sql` and the CTE `states` of end-of-day codes per repository and
 -- day. Per index $2 of the owner of each repository $1 and day, the number of repositories with
--- each status, verdict, monitoring mode and state, and the sums of the Rule Set outcomes. The rows
+-- each status, verdict, monitoring mode and state, and the sums of the Rule Set outcomes of the
+-- repositories whose monitoring is not `ignored` at the end of the day (why:DEC-0032). The rows
 -- are grouped by owner, day and one key of their codes, which `keyed` computes alike for the
 -- states, so that the planner hashes the few groups instead of sorting the rows, and only the
 -- groups are named.
@@ -64,9 +65,16 @@ select g.owner, g.day,
            as not_checked,
        coalesce(sum(g.repositories) filter (where k.name = 'exempt'), 0)::bigint
            as exempt,
-       sum(g.met)::bigint as met, sum(g.failing)::bigint as failing,
-       sum(g.outdated)::bigint as outdated, sum(g.missing)::bigint as missing,
-       sum(g.no_evidence)::bigint as no_evidence, sum(g.waived)::bigint as waived
+       coalesce(sum(g.met) filter (where counted), 0)::bigint as met,
+       coalesce(sum(g.failing) filter (where counted), 0)::bigint as failing,
+       coalesce(sum(g.outdated) filter (where counted), 0)::bigint as outdated,
+       coalesce(sum(g.missing) filter (where counted), 0)::bigint as missing,
+       coalesce(sum(g.no_evidence) filter (where counted), 0)::bigint as no_evidence,
+       coalesce(sum(g.waived) filter (where counted), 0)::bigint as waived
 from grouped as g
+cross join lateral (
+    select g.monitoring is distinct from (select code from mode_codes where name = 'ignored')
+        as counted
+) as c
 left join keyed as k on k.key = g.key
 group by g.owner, g.day

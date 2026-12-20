@@ -85,4 +85,33 @@ intervals as (
     from derived as d
     join scoped as s on s.repository = d.repository
     where d.previous is not null and d.name is distinct from d.previous
+), ignored_overlaps as (
+    -- For a scope that is a set of repositories, the days on which a Rule Set span of a repository
+    -- and a span of its monitoring mode `ignored` overlap.
+    select r.repository, r.outcome, greatest(r.first_day, i.first_day) as first_day,
+           case
+               when r.ends is null then i.ends
+               when i.ends is null then r.ends
+               else least(r.ends, i.ends)
+           end as ends
+    from repository_spans as r
+    join repository_spans as i
+      on i.repository = r.repository and i.dimension = 'monitoring' and i.outcome = 'ignored'
+    where r.dimension = 'rule_set'
+      and (i.ends is null or i.ends > r.first_day)
+      and (r.ends is null or r.ends > i.first_day)
+), ignored_changes as (
+    -- A Rule Set of a repository counts in no outcome on the days on which the monitoring of the
+    -- repository is `ignored` (why:DEC-0032): each overlap takes the count back on its first day
+    -- and returns it on the day it ends. The monitoring spans of a repository follow each other,
+    -- so the overlaps of one Rule Set span do not overlap.
+    select s.platform, s.host, s.owner, 'rule_set' as dimension, o.outcome, o.first_day as day,
+           -1 as change
+    from ignored_overlaps as o
+    join scoped as s on s.repository = o.repository
+    union all
+    select s.platform, s.host, s.owner, 'rule_set', o.outcome, o.ends, 1
+    from ignored_overlaps as o
+    join scoped as s on s.repository = o.repository
+    where o.ends is not null and o.ends <= $8::date
 )

@@ -1739,12 +1739,12 @@ async fn report_rows(
         .await
         .expect("the report statement runs");
     // The states of the repositories derive from the series compared here; their own tests
-    // compare them with the kept end-of-day rows.
+    // compare them with the kept end-of-day rows. A change of zero counts nothing on either side.
     let mut rows: Vec<String> = rows
         .as_array()
         .expect("rows")
         .iter()
-        .filter(|row| row["dimension"] != "state")
+        .filter(|row| row["dimension"] != "state" && row["change"] != 0)
         .map(Value::to_string)
         .collect();
     rows.sort();
@@ -4060,6 +4060,98 @@ async fn the_state_changes_leave_out_an_overdue_head_under_lenient_monitoring() 
             gained,
             state_count(last, state) - state_count(first, state),
             "{state:?}"
+        );
+    }
+}
+
+/// The outcomes of the Rule Sets `failing` and `met` on each day of a compliance report.
+fn failing_and_met(days: &Value) -> Vec<(i64, i64)> {
+    days.as_array()
+        .expect("days")
+        .iter()
+        .map(|day| {
+            (
+                day["outcomes"]["failing"].as_i64().expect("a count"),
+                day["outcomes"]["met"].as_i64().expect("a count"),
+            )
+        })
+        .collect()
+}
+
+// @verifies REQ-0131: for a scope that is a set of repositories, the outcomes of a day count no Rule Set of a repository ignored at the end of that day, in total and per owner, from the kept rows and the intervals alike, while monitoring, states and statuses still count it; it counts again once it returns to full monitoring, and policy and Rule Set scopes still count it.
+#[tokio::test]
+async fn the_outcomes_leave_out_the_rule_sets_of_ignored_repositories() {
+    let mut world = World::start().await;
+    world
+        .sync(
+            "acme",
+            &[("a", &[VIEWER], json!({})), ("b", &[VIEWER], json!({}))],
+        )
+        .await;
+    world.register("1.0", policy("2.0", &json!([]))).await;
+    world.bind().await;
+    world
+        .backdate("policy_binding_events", "occurred_at", "true", at(-35, 0))
+        .await;
+    for repository in ["acme/a", "acme/b"] {
+        world.status(repository, "current:PASS", at(-10, 10)).await;
+        world.outcome(repository, "base", "met", at(-10, 10)).await;
+    }
+    world.outcome("acme/a", "base", "failing", at(-9, 10)).await;
+    world.outcome("acme/a", "extra", "met", at(-10, 10)).await;
+    world
+        .monitoring("acme/a", Some("ignored"), at(-6, 10))
+        .await;
+    world.monitoring("acme/a", None, at(-3, 10)).await;
+    world.close(Utc::now()).await;
+    assert!(world.backfill().await);
+
+    let query = format!("{ACME}&{}", period(-8, -1));
+    let (kept, intervals) = world.kept_and_intervals("compliance", &query).await;
+    assert_eq!(kept, intervals);
+    assert_eq!(
+        failing_and_met(&kept["days"]),
+        [
+            (1, 2),
+            (1, 2),
+            (0, 1),
+            (0, 1),
+            (0, 1),
+            (1, 2),
+            (1, 2),
+            (1, 2)
+        ],
+        "a counts up to the day before it is ignored and again from the day it returns"
+    );
+    assert_eq!(kept["owners"][0]["days"], kept["days"]);
+    for day in &kept["days"].as_array().expect("days")[2..5] {
+        assert_eq!(day["monitoring"]["ignored"], 1, "{day}");
+        assert_eq!(day["states"]["exempt"], 1, "{day}");
+        assert_eq!(day["statuses"]["current"], 2, "{day}");
+    }
+    let (_, without_a) = world
+        .kept_and_intervals(
+            "compliance",
+            &format!("repository=github.com/acme/b&{}", period(-8, -1)),
+        )
+        .await;
+    assert_eq!(
+        failing_and_met(&without_a["days"]),
+        vec![(0, 1); 8],
+        "b alone"
+    );
+
+    for scope in [
+        format!("policy_source={POLICY}&policy_path=.&policy_ref={REF}"),
+        format!("rule_set_source={SETS}&rule_set_path=sets&rule_set_id=base"),
+    ] {
+        let report = world
+            .report("compliance", &format!("{scope}&{}", period(-8, -1)))
+            .await;
+        assert_eq!(
+            failing_and_met(&report["days"]),
+            vec![(1, 1); 8],
+            "{scope} still counts the ignored repository"
         );
     }
 }

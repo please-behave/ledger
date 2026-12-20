@@ -146,7 +146,25 @@ platform, host and owner, with the owner's `repositories`. Each day counts:
   by that verdict (`pass`, `fail`, `error`).
 - `outcomes`: the required Rule Sets of the repositories by the outcome of the
   [repository policy read](repository-policy.md#outcomes). A Rule Set that is
-  no longer required counts nowhere.
+  no longer required counts nowhere. For a scope that is a set of
+  repositories, no Rule Set of a repository whose monitoring was `ignored` at
+  the end of the day counts, with any outcome, `met`, `waived` and
+  `no_evidence` included (why:DEC-0032), so that the outcomes sum to what was
+  required of the repositories that count; on the other days its Rule Sets
+  count, and `lenient` changes nothing here. `monitoring`, `states` (as
+  `exempt`), `statuses`, `verdicts`, `without_history` and `repositories`
+  still count the repository. Policy and Rule Set scopes count the Rule Sets
+  of their repositories whatever the monitoring mode. The rule is applied when
+  the report is read, so closed days follow it without a rewritten row; the
+  shape stays and so does the compatibility version. What an exemption covers
+  stays in the [exemptions report](exemption-report.md), the
+  [violation duration report](violation-report.md), the
+  [point in time report](point-in-time-report.md), the
+  [repository policy read](repository-policy.md), the policy summary of the
+  [repository overview](repository-overview.md) and the
+  [policy compliance summary](policy-summary.md), which do not apply this rule,
+  and the [state changes](state-changes-report.md) report states, not
+  outcomes.
 - `monitoring`: the repositories whose monitoring mode was `lenient` or
   `ignored`.
 - `states`: for a scope that is a set of repositories, the repositories with
