@@ -1,0 +1,18 @@
+id: REQ-0151
+name: Read the Versions of a Rule Set in Use over a Period
+area: platform
+description: >-
+  `GET /v1/reports/rule-set-versions` must state for one Rule Set and a period
+  of the reports the versions that visible repositories used in the period,
+  with A.B and A.B.0 as one version, each with the first and last UTC day on
+  which a visible repository used it and per UTC day of the period the number
+  of visible repositories that used it. A repository used a version on every
+  day from the day it was first seen with it to the day it was last seen with
+  it, also on days in between on which it used another version.
+rationale: >-
+  The owner of a Rule Set asks how a new version spreads and which
+  repositories still use an old one. The ledger keeps the first and last time
+  each repository was seen with each version (REQ-0129) and needs no scan of
+  the attestations to answer.
+decisions:
+  - why:DEC-0048

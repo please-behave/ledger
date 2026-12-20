@@ -1464,3 +1464,32 @@ fn merge(entry: &mut Value, fields: Value) {
         entry.extend(fields);
     }
 }
+
+/// The versions of a Rule Set that visible repositories used in a period, each with the first and
+/// last day it was used and the number of repositories that used it on each day of the period.
+pub(crate) async fn rule_set_versions(
+    pool: &PgPool,
+    set: (&str, &str, &str),
+    period: &Period,
+    visible: Visibility,
+) -> Result<Value, sqlx::Error> {
+    let Json(versions): Json<Value> = sqlx::query_scalar(concat!(
+        "with visible as (",
+        visible_repositories_sql!("$1", "$2"),
+        "), ",
+        include_str!("report_rule_set_versions.sql")
+    ))
+    .bind(visible.viewer)
+    .bind(visible.max_age_seconds)
+    .bind(set.0)
+    .bind(set.1)
+    .bind(set.2)
+    .bind(period.first)
+    .bind(period.last)
+    .fetch_one(pool)
+    .await?;
+    Ok(json!({
+        "set": { "source": set.0, "path": set.1, "id": set.2 },
+        "versions": versions
+    }))
+}

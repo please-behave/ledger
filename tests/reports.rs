@@ -3475,3 +3475,159 @@ async fn the_policies_as_of_today_are_those_of_the_summary() {
         assert_eq!(status, 400, "{query}");
     }
 }
+
+impl World {
+    /// Records that `repository` used `version` of the Rule Set `base` from the day `first` to the
+    /// day `last` from today, as the check ingest keeps it.
+    async fn seen(&self, repository: &str, id: &str, version: &str, first: i64, last: i64) {
+        sqlx::query(
+            "insert into rule_set_versions_seen
+                 (repository, rule_set_source, rule_set_path, rule_set_id, version, first_seen_at,
+                  last_seen_at)
+             values ($1, $2, 'sets', $3, $4, $5, $6)",
+        )
+        .bind(format!("github.com/{repository}"))
+        .bind(SETS)
+        .bind(id)
+        .bind(version)
+        .bind(at(first, 10))
+        .bind(at(last, 10))
+        .execute(&self.pool)
+        .await
+        .expect("record the version seen");
+    }
+}
+
+/// The versions of the Rule Set `base` as of the report, each with its first and last day and
+/// its counts per day.
+fn version_counts(report: &Value) -> Vec<(String, String, String, Vec<i64>)> {
+    report["versions"]
+        .as_array()
+        .expect("versions")
+        .iter()
+        .map(|version| {
+            let days = version["days"].as_array().expect("days");
+            (
+                version["version"].as_str().expect("version").to_owned(),
+                version["first_seen"].as_str().expect("first").to_owned(),
+                version["last_seen"].as_str().expect("last").to_owned(),
+                days.iter()
+                    .map(|day| day["repositories"].as_i64().expect("count"))
+                    .collect(),
+            )
+        })
+        .collect()
+}
+
+/// `count` days of `repositories`.
+fn repeated(repositories: i64, count: usize) -> Vec<i64> {
+    vec![repositories; count]
+}
+
+// @verifies REQ-0151: the versions of a Rule Set that visible repositories used in a period, counted per day from the first to the last day each repository was seen with a version, with A.B and A.B.0 as one version: a repository that moves to the next version counts for both on the day it moves, two repositories on different versions, a version no longer used, and only visible repositories.
+#[tokio::test]
+async fn the_rule_set_versions_count_the_repositories_that_used_each_per_day() {
+    let mut world = World::start().await;
+    world
+        .sync(
+            "acme",
+            &[
+                ("a", &[VIEWER], json!({})),
+                ("b", &[VIEWER], json!({})),
+                ("c", &[VIEWER], json!({})),
+                ("hidden", &[STRANGER], json!({})),
+            ],
+        )
+        .await;
+    world.seen("acme/a", "base", "1.0", -20, -10).await;
+    world.seen("acme/a", "base", "1.1", -10, -1).await;
+    world.seen("acme/b", "base", "1.1.0", -15, 0).await;
+    world.seen("acme/c", "base", "0.9", -30, -25).await;
+    world.seen("acme/hidden", "base", "2.0", -5, 0).await;
+    world.seen("acme/c", "other", "3.0", -20, 0).await;
+    let query = |first: i64, last: i64| {
+        format!(
+            "rule_set_source={SETS}&rule_set_path=sets&rule_set_id=base&{}",
+            period(first, last)
+        )
+    };
+    let report = world.report("rule-set-versions", &query(-20, 0)).await;
+    assert_eq!(report["set"], set("base"));
+    assert_eq!(
+        report["versions"][0]["days"][0]["date"],
+        day(-20).to_string()
+    );
+    let mut moved = repeated(0, 5);
+    moved.extend(repeated(1, 5));
+    moved.extend(repeated(2, 10));
+    moved.push(1);
+    let mut left = repeated(1, 11);
+    left.extend(repeated(0, 10));
+    assert_eq!(
+        version_counts(&report),
+        [
+            (
+                "1.0".to_owned(),
+                day(-20).to_string(),
+                day(-10).to_string(),
+                left
+            ),
+            (
+                "1.1.0".to_owned(),
+                day(-15).to_string(),
+                day(0).to_string(),
+                moved
+            ),
+        ],
+        "a moves from 1.0 to 1.1 ten days ago and counts for both that day, b uses 1.1.0, \
+         which is 1.1, and the version of the hidden repository is not listed"
+    );
+
+    let mut used = repeated(1, 6);
+    used.extend(repeated(0, 4));
+    assert_eq!(
+        version_counts(&world.report("rule-set-versions", &query(-30, -21)).await),
+        [(
+            "0.9".to_owned(),
+            day(-30).to_string(),
+            day(-25).to_string(),
+            used
+        )],
+        "a version no longer used"
+    );
+    let (status, hidden) = world
+        .read_as(
+            STRANGER,
+            format!("/v1/reports/rule-set-versions?{}", query(-20, 0)),
+        )
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        version_counts(&hidden),
+        [
+            ("2.0".to_owned(), day(-5).to_string(), day(0).to_string(), {
+                let mut counts = repeated(0, 15);
+                counts.extend(repeated(1, 6));
+                counts
+            })
+        ]
+    );
+    for query in [
+        format!("repository=github.com/acme/a&{}", period(-20, 0)),
+        format!("{ACME}&{}", period(-20, 0)),
+        format!("all=true&{}", period(-20, 0)),
+        format!(
+            "rule_set_source={SETS}&rule_set_path=sets&{}",
+            period(-20, 0)
+        ),
+        query(-20, 1),
+        query(0, -20),
+        format!("{}&outcomes=all", query(-20, 0)),
+    ] {
+        assert_eq!(
+            world.status_of("rule-set-versions", &query).await,
+            400,
+            "{query}"
+        );
+    }
+}

@@ -15,8 +15,9 @@ the [point in time](point-in-time-report.md), the
 [rule effectiveness](rule-effectiveness-report.md), the
 [hook friction](hook-friction-report.md), the
 [hook coverage](hook-coverage-report.md), the
-[releases of a scope](releases-report.md) and the
-[state changes](state-changes-report.md), share these rules. Every
+[releases of a scope](releases-report.md), the
+[state changes](state-changes-report.md) and the
+[Rule Set versions in use](rule-set-versions-report.md), share these rules. Every
 query parameter appears at most once; a missing, repeated, unknown or invalid
 one returns `400`.
 

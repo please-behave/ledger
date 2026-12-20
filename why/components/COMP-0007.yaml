@@ -95,6 +95,7 @@ files:
   - src/report_series.sql
   - src/report_compliance.sql
   - src/report_compliance_select.sql
+  - src/report_rule_set_versions.sql
   - src/report_state_changes.sql
   - src/report_state_changes_kept.sql
   - src/report_violations.sql
@@ -236,6 +237,7 @@ requirements:
   - REQ-0148
   - REQ-0149
   - REQ-0150
+  - REQ-0151
   - REQ-0127
   - REQ-0128
   - REQ-0129

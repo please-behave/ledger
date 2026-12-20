@@ -160,7 +160,8 @@ pub async fn cases(
 /// of a Rule Set, the reports that read state intervals also over the last 30 days of that period,
 /// every report also of all visible repositories and of the viewer's own, the compliance and rule
 /// effectiveness reports of the class `class-00` of the bound policy and of the gold tier, and the
-/// point in time today of a repository with required Rule Sets, the state changes of all visible
+/// point in time today of a repository with required Rule Sets, the versions of the Rule Set that
+/// every check binds over the whole period, the state changes of all visible
 /// repositories over the whole period and over the last 30 days of the seeded history, and the
 /// releases of all visible
 /// repositories over the last 90 days of the period. The violation and exemption
@@ -254,6 +255,13 @@ fn report_reads<'a>(
             ("to", last.as_str()),
             ("outcomes", "all"),
         ],
+    ));
+    // The versions of the Rule Set that every seeded check binds, over the whole period.
+    reads.push(uri(
+        "/v1/reports/rule-set-versions",
+        renamed(set, ["rule_set_source", "rule_set_path", "rule_set_id"])
+            .into_iter()
+            .chain([("from", first.as_str()), ("to", last.as_str())]),
     ));
     // The seeded history changes state until a week before the epoch, so the shorter period ends
     // there.

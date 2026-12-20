@@ -414,3 +414,13 @@ contracts:
       - REQ-0080
       - REQ-0117
       - REQ-0150
+  - id: CON-0054
+    name: Rule Set Versions in Use over a Period
+    document: rule-set-versions-report.md
+    schema: rule-set-versions-report.schema.json
+    requirements:
+      - REQ-0063
+      - REQ-0078
+      - REQ-0080
+      - REQ-0129
+      - REQ-0151

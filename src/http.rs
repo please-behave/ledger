@@ -87,6 +87,10 @@ fn router_with_policy_limits(
         .route("/v1/releases/latest", get(latest_releases))
         .route("/v1/releases/detail", get(release_detail))
         .route("/v1/reports/releases", get(releases_report))
+        .route(
+            "/v1/reports/rule-set-versions",
+            get(rule_set_versions_report),
+        )
         .route("/v1/reports/state-changes", get(state_changes_report))
         .route("/v1/deployments", get(deployments))
         .route("/v1/rules", get(rules))
@@ -1665,6 +1669,21 @@ async fn violations_report(
         return Err(StatusCode::BAD_REQUEST);
     }
     reports::violations(&pool, &scope, &period, every_outcome, visible.0)
+        .await
+        .map(Json)
+        .map_err(|error| read_failure(&error))
+}
+
+async fn rule_set_versions_report(
+    State(pool): State<PgPool>,
+    visible: Visible,
+    Query(query): Query<ReportQuery>,
+) -> Result<Json<Value>, StatusCode> {
+    let (scope, period) = query.parse()?;
+    let reports::Scope::RuleSet { source, path, id } = &scope else {
+        return Err(StatusCode::BAD_REQUEST);
+    };
+    reports::rule_set_versions(&pool, (source, path, id), &period, visible.0)
         .await
         .map(Json)
         .map_err(|error| read_failure(&error))
