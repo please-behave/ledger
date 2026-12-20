@@ -1871,10 +1871,12 @@ struct VerdictRow {
     required: i64,
     waived: i64,
     met: i64,
+    sets: Json<Value>,
 }
 
 impl VerdictRow {
-    fn verdict(&self) -> Value {
+    /// The verdict, with the list of the required Rule Sets behind its counts when `with_sets`.
+    fn verdict(&self, with_sets: bool) -> Value {
         let state = if self.not_knowable {
             "not_knowable"
         } else if self.met == self.required - self.waived {
@@ -1883,19 +1885,29 @@ impl VerdictRow {
             "not_full"
         };
         let counted = |count: i64| (!self.not_knowable).then_some(count);
-        serde_json::json!({
+        let mut verdict = serde_json::json!({
             "state": state,
             "required": counted(self.required),
             "met": counted(self.met),
             "waived": counted(self.waived),
-        })
+        });
+        if with_sets {
+            verdict["sets"] = if self.not_knowable {
+                Value::Null
+            } else {
+                self.sets.0.clone()
+            };
+        }
+        verdict
     }
 }
 
-/// States the verdict of every given release, evaluating each repository and day once.
+/// States the verdict of every given release, evaluating each repository and day once, with the
+/// list of the required Rule Sets behind it when `with_sets`.
 pub(crate) async fn add_release_verdicts<'a>(
     pool: &PgPool,
     releases: impl IntoIterator<Item = &'a mut Release>,
+    with_sets: bool,
 ) -> Result<(), sqlx::Error> {
     let mut releases: Vec<&mut Release> = releases.into_iter().collect();
     let mut repositories = Vec::with_capacity(releases.len());
@@ -1920,7 +1932,7 @@ pub(crate) async fn add_release_verdicts<'a>(
         .map(|row| {
             (
                 (row.repository.as_str(), row.commit_sha.as_str(), row.day),
-                row.verdict(),
+                row.verdict(with_sets),
             )
         })
         .collect();
@@ -1948,6 +1960,7 @@ pub(crate) async fn add_summary_verdicts(
     add_release_verdicts(
         pool,
         summaries.iter_mut().map(|summary| &mut summary.release),
+        false,
     )
     .await
 }
@@ -1982,7 +1995,7 @@ pub(crate) async fn release_detail(
         return Ok(None);
     };
     let mut release = release;
-    add_release_verdicts(pool, [&mut release]).await?;
+    add_release_verdicts(pool, [&mut release], true).await?;
     let evidence = commit_evidence(pool, repository, &release.commit).await?;
     Ok(Some(ReleaseDetail { release, evidence }))
 }

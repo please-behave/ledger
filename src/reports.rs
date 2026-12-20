@@ -1020,7 +1020,8 @@ pub(crate) async fn releases(
     .try_map(|row| ReleaseRow::from_row(&row))
     .fetch_all(pool)
     .await?;
-    database::add_release_verdicts(pool, rows.iter_mut().map(|row| &mut row.release)).await?;
+    database::add_release_verdicts(pool, rows.iter_mut().map(|row| &mut row.release), false)
+        .await?;
     Ok(json!({
         "total": rows.first().map_or(0, |row| row.total),
         "entries": rows.iter().map(|row| &row.release).collect::<Vec<_>>(),

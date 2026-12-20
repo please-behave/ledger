@@ -500,10 +500,9 @@ async fn the_verdict_is_the_same_on_every_release_read() {
                 "/v1/releases/detail?repository={repository}&version={version}"
             ))
             .await;
-        assert_eq!(
-            detail["verdict"], entry["verdict"],
-            "{repository} {version}"
-        );
+        let mut counted = detail["verdict"].clone();
+        counted.as_object_mut().unwrap().remove("sets");
+        assert_eq!(counted, entry["verdict"], "{repository} {version}");
         let history = world
             .read(format!("/v1/releases?repository={repository}&verdict=true"))
             .await;
@@ -738,5 +737,97 @@ async fn the_releases_of_a_scope_are_limited_with_the_total() {
         entries[0]["verdict"],
         json!({ "state": "not_knowable", "required": null, "met": null, "waived": null }),
         "a repository without recorded state and check attestation"
+    );
+}
+
+// @verifies REQ-0147: the release detail lists the required Rule Sets behind the verdict, each with its minimum version, policy, waiver, whether it is met and what the release commit bound of it, for an unmet minimum version, a Rule Set not bound, an incomplete one, a waived one and a met one; the counts equal the list, and every listed Rule Set is one the point-in-time report requires that day.
+#[tokio::test]
+async fn the_release_detail_lists_the_required_rule_sets_behind_the_verdict() {
+    let world = release_world().await;
+    let a = "github.com/acme/a";
+    world.check(a, &sha('6'), &[("base", "2.0")], true).await;
+    world.release(a, "v4", &sha('6'), at(-1, 9)).await;
+    let read = world
+        .releases(&format!("all=true&from={}&to={}", day(-15), day(0)))
+        .await;
+    let mut details = std::collections::HashMap::new();
+    for entry in read["entries"].as_array().unwrap() {
+        let repository = entry["repository"].as_str().unwrap();
+        let version = entry["version"].as_str().unwrap();
+        let detail = world
+            .read(format!(
+                "/v1/releases/detail?repository={repository}&version={version}"
+            ))
+            .await;
+        let verdict = &detail["verdict"];
+        if verdict["state"] == "not_knowable" {
+            assert!(verdict["sets"].is_null(), "{verdict}");
+            continue;
+        }
+        let sets = verdict["sets"].as_array().unwrap();
+        let count = |test: &dyn Fn(&Value) -> bool| sets.iter().filter(|s| test(s)).count();
+        assert_eq!(verdict["required"], sets.len());
+        assert_eq!(verdict["waived"], count(&|s| !s["waiver"].is_null()));
+        assert_eq!(verdict["met"], count(&|s| s["met"] == true));
+        let day = &entry["received_at"].as_str().unwrap()[..10];
+        let report = world
+            .read(format!(
+                "/v1/reports/point-in-time?repository={repository}&date={day}"
+            ))
+            .await;
+        for set in sets {
+            let required = report["sets"].as_array().unwrap().iter().any(|r| {
+                r["set"] == set["set"]
+                    && r["minimum_version"] == set["minimum_version"]
+                    && r["policy"] == set["policy"]
+                    && r["waiver"] == set["waiver"]
+            });
+            assert!(required, "{set} is required on {day}: {report}");
+        }
+        details.insert(format!("{repository}@{version}"), verdict["sets"].clone());
+    }
+    let policy = json!({ "source": POLICY, "path": ".", "ref": REF, "version": "1.0" });
+    let entry = |id: &str, minimum: &str, waiver: Value, met: bool, bound: Value| {
+        json!({ "set": set(id), "minimum_version": minimum, "policy": policy,
+                "waiver": waiver, "met": met, "bound": bound })
+    };
+    let bound = |version: &str, complete: bool| json!({ "version": version, "complete": complete });
+    assert_eq!(
+        details["github.com/acme/a@v2"],
+        json!([
+            entry("base", "2.0", Value::Null, false, bound("1.0", true)),
+            entry("gold", "1.0", Value::Null, true, bound("1.0", true))
+        ]),
+        "an unmet minimum version"
+    );
+    assert_eq!(
+        details["github.com/acme/a@v4"],
+        json!([
+            entry("base", "2.0", Value::Null, true, bound("2.0", true)),
+            entry("gold", "1.0", Value::Null, false, Value::Null)
+        ]),
+        "a Rule Set that the commit does not bind"
+    );
+    assert_eq!(
+        details["github.com/acme/b@v1"],
+        json!([entry(
+            "base",
+            "1.0",
+            json!({ "reason": "Replaced next quarter.", "expires": day(-5).to_string() }),
+            false,
+            bound("1.0", false)
+        )]),
+        "a waived Rule Set"
+    );
+    assert_eq!(
+        details["github.com/acme/b@v2"],
+        json!([entry(
+            "base",
+            "1.0",
+            Value::Null,
+            false,
+            bound("1.0", false)
+        )]),
+        "an incomplete Rule Set"
     );
 }

@@ -46,6 +46,11 @@ pub async fn cases(
                 .into_iter()
                 .chain([("version", attestation.version.as_str())]),
         ),
+        // A release within the policy period, whose verdict lists what was required.
+        uri(
+            "/v1/releases/detail",
+            scope.into_iter().chain([("version", "v9.0.0")]),
+        ),
         uri("/v1/rules/detail", rule),
         uri("/v1/rule-sets/detail", set),
         uri("/v1/rule-sets/compliance", set),

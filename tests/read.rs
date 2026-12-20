@@ -716,8 +716,9 @@ async fn release_reads_page_by_receipt_and_show_late_evidence() {
         404
     );
     let mut detailed = fact.clone();
-    detailed["verdict"] =
-        json!({"state": "not_knowable", "required": null, "met": null, "waived": null});
+    detailed["verdict"] = json!({
+        "state": "not_knowable", "required": null, "met": null, "waived": null, "sets": null
+    });
     assert_eq!(read_json(address, detail.into()).await, (200, detailed));
     for path in [latest, history] {
         assert_eq!(
@@ -766,7 +767,9 @@ async fn release_reads_page_by_receipt_and_show_late_evidence() {
     release["evidence"] = Value::Null;
     assert_eq!(
         release.as_object_mut().unwrap().remove("verdict"),
-        Some(json!({"state": "not_knowable", "required": null, "met": null, "waived": null})),
+        Some(json!({
+            "state": "not_knowable", "required": null, "met": null, "waived": null, "sets": null
+        })),
         "no recorded state of the repository"
     );
     assert_eq!(release, fact);

@@ -12,6 +12,46 @@
     "auth_method": { "$ref": "releases.schema.json#/$defs/summary/properties/auth_method" },
     "received_at": { "$ref": "releases.schema.json#/$defs/summary/properties/received_at" },
     "evidence": { "$ref": "commit-evidence.schema.json#/properties/evidence" },
-    "verdict": { "$ref": "releases.schema.json#/$defs/verdict" }
+    "verdict": {
+      "description": "The verdict of releases-report.md#verdict with the required Rule Sets behind its counts, null when the state is not_knowable.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "required", "met", "waived", "sets"],
+      "properties": {
+        "state": { "$ref": "releases.schema.json#/$defs/verdict/properties/state" },
+        "required": { "$ref": "releases.schema.json#/$defs/verdict/properties/required" },
+        "met": { "$ref": "releases.schema.json#/$defs/verdict/properties/met" },
+        "waived": { "$ref": "releases.schema.json#/$defs/verdict/properties/waived" },
+        "sets": {
+          "type": ["array", "null"],
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["set", "minimum_version", "policy", "waiver", "met", "bound"],
+            "properties": {
+              "set": { "$ref": "policy-summary.schema.json#/$defs/set" },
+              "minimum_version": { "$ref": "../ingest/rule-set-registration.schema.json#/$defs/version" },
+              "policy": { "$ref": "point-in-time-report.schema.json#/$defs/policy" },
+              "waiver": { "$ref": "point-in-time-report.schema.json#/properties/sets/items/properties/waiver" },
+              "met": { "type": "boolean" },
+              "bound": {
+                "anyOf": [
+                  { "type": "null" },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["version", "complete"],
+                    "properties": {
+                      "version": { "$ref": "../ingest/rule-set-registration.schema.json#/$defs/version" },
+                      "complete": { "type": "boolean" }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
   }
 }
