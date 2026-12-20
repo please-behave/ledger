@@ -1873,3 +1873,93 @@ async fn rule_results_keep_their_integrity() {
         "a second result at one position is rejected"
     );
 }
+
+// @verifies REQ-0002: the address of the CI run of an attestation is optional and bounded to 1 to
+// 2,048 characters by a validated constraint.
+#[tokio::test]
+async fn the_ci_run_address_of_an_attestation_is_optional_and_bounded() {
+    let database = postgres().await;
+    let pool = migrated_pool(&database).await;
+    let validated: bool = sqlx::query_scalar(
+        "select convalidated from pg_constraint where conname = 'attestations_ci_run_url_check'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("read the constraint");
+    assert!(validated);
+    insert_attestation(&pool, &[])
+        .await
+        .expect("an attestation without an address");
+    let longest = format!("'https://ci.example/{}'", "r".repeat(2048 - 19));
+    let store = async |id: &str, address: &str| {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "insert into attestations
+                 (id, sender, repository, commit_sha, execution_points, overall,
+                  schema_version, document, ci_run_url)
+             values ('{id}'::uuid, 'ci', 'github.com/owner/name', {SHA1}, array['check'],
+                     'PASS', 1, '{{}}'::jsonb, {address})"
+        )))
+        .execute(&pool)
+        .await
+    };
+    store("0192f0a0-0000-7000-8000-000000000003", &longest)
+        .await
+        .expect("an address of 2,048 characters");
+    for (id, address) in [
+        ("0192f0a0-0000-7000-8000-000000000004", "''".to_string()),
+        (
+            "0192f0a0-0000-7000-8000-000000000005",
+            format!("'https://ci.example/{}'", "r".repeat(2049 - 19)),
+        ),
+    ] {
+        assert!(store(id, &address).await.is_err(), "{address} is refused");
+    }
+}
+
+// @verifies REQ-0001: the column for the address of the CI run is additive: the table is not
+// rewritten, and attestations written and read with the columns of the previous release stay valid.
+#[tokio::test]
+async fn ci_run_address_migration_keeps_the_attestations_of_the_previous_release() {
+    const MIGRATIONS: Migrator = sqlx::migrate!();
+    const PRE_CI_RUN_URL_SCHEMA: i64 = 20_261_226_000_001;
+    let database = postgres().await;
+    let pool = ledger::database::connect(&database.url)
+        .await
+        .expect("connect");
+    MIGRATIONS
+        .run_to(PRE_CI_RUN_URL_SCHEMA, &pool)
+        .await
+        .expect("apply the preceding schema");
+    insert_attestation(&pool, &[])
+        .await
+        .expect("insert an attestation of the previous release");
+    let storage = async || -> i64 {
+        sqlx::query_scalar("select relfilenode::int8 from pg_class where relname = 'attestations'")
+            .fetch_one(&pool)
+            .await
+            .expect("read the storage of the table")
+    };
+    let read = async || -> Vec<(String, String, String)> {
+        sqlx::query_as("select id::text, repository, overall from attestations order by id")
+            .fetch_all(&pool)
+            .await
+            .expect("read through the columns of the previous release")
+    };
+    let (stored, before) = (storage().await, read().await);
+
+    ledger::database::migrate(&pool)
+        .await
+        .expect("expand the schema");
+
+    assert_eq!(storage().await, stored, "the table is not rewritten");
+    assert_eq!(read().await, before);
+    insert_attestation(&pool, &[("id", OTHER_ID)])
+        .await
+        .expect("insert through the columns of the previous release");
+    let addresses: Vec<Option<String>> =
+        sqlx::query_scalar("select ci_run_url from attestations order by id")
+            .fetch_all(&pool)
+            .await
+            .expect("read the addresses");
+    assert_eq!(addresses, [None, None]);
+}
