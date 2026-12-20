@@ -4029,3 +4029,44 @@ async fn verification_ignores_registrations_of_another_digest_scheme() {
         ]
     );
 }
+
+// @verifies REQ-0064: the list, the detail and the commit detail return the stored authentication method of the sender, and null for an attestation that records none.
+#[tokio::test]
+async fn attestation_reads_return_the_authentication_method_of_the_sender() {
+    let postgres = postgres().await;
+    let address = start_open_service(migrated_pool(&postgres).await).await;
+    let repository = "github.com/owner/project";
+    let mut stored = Vec::new();
+    for method in [json!("api_key"), json!("github_oidc"), Value::Null] {
+        let mut report = envelope(repository, &["check"], COMMIT, &[]);
+        if !method.is_null() {
+            report["auth_method"] = method.clone();
+        }
+        stored.push((ingest(address, report).await, method));
+    }
+
+    let (status, page) = read_json(address, "/v1/attestations".into()).await;
+    assert_eq!(status, 200);
+    let (status, commit) = read_json(
+        address,
+        format!("{COMMIT_DETAIL}?repository={repository}&commit={COMMIT}"),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let method_of = |entries: &Value, id: &str| {
+        entries
+            .as_array()
+            .expect("a list")
+            .iter()
+            .find(|entry| entry["id"] == id)
+            .and_then(|entry| entry.get("auth_method"))
+            .cloned()
+    };
+    for (id, method) in &stored {
+        assert_eq!(method_of(&page, id).as_ref(), Some(method), "list {id}");
+        assert_eq!(method_of(&commit, id).as_ref(), Some(method), "commit {id}");
+        let (status, detail) = read_json(address, format!("/v1/attestations/{id}")).await;
+        assert_eq!(status, 200);
+        assert_eq!(detail.get("auth_method"), Some(method), "detail {id}");
+    }
+}

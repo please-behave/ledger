@@ -55,6 +55,10 @@
         "context": {
           "type": "string"
         },
+        "auth_method": {
+          "enum": ["api_key", "github_oidc", null],
+          "description": "How the gateway authenticated the sender, as the release and deployment reads state it; null when the stored attestation records none, never meaning that the sender was not authenticated."
+        },
         "execution_points": {
           "type": "array",
           "items": {

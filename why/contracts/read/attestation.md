@@ -24,6 +24,13 @@ them when displaying them. The ledger gives the `context` no meaning: evidence,
 status, Rule Set completeness, release lists and the repository overview ignore
 it and use only attestations containing `check` (why:DEC-0034).
 
+History, detail and the commit detail also include `auth_method`, the method
+by which the gateway authenticated the sender (`api_key` or `github_oidc`, the
+values of the release and deployment reads), as stored with the
+[attestation](../ingest/attestation.md). It is `null` when the stored
+attestation carries none: `null` means "not recorded", never "not
+authenticated".
+
 History and detail also include `linked_commit` when a stored link matches the
 attestation's run ID, repository and sender label, whether it came from a
 [commit link](../ingest/commit-link.md) or a [push record](../ingest/push.md).

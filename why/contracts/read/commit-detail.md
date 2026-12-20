@@ -19,5 +19,7 @@ ordered by attestation ID from greatest to smallest, newest first.
 
 Each entry includes the [history summary](history.md) and the
 [`results` from attestation detail](attestation.md) in reported order.
+Its `auth_method` is `null` when the attestation recorded no authentication
+method: "not recorded", never "not authenticated".
 The [response schema](commit-detail.schema.json) defines the response, and
 [api.yaml](api.yaml) declares the compatibility version.

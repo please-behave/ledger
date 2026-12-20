@@ -1,6 +1,6 @@
 # Attestation history
 
-Producer: the ledger. Consumer: the cockpit. All paths of this API start with `/v1/`; the compatibility version is in [api.yaml](api.yaml). [history.schema.json](history.schema.json) defines the response and describes the decoded filter values in `$defs.filters`. The summary fields follow the [Attestation contract](attestation.md).
+Producer: the ledger. Consumer: the cockpit. All paths of this API start with `/v1/`; the compatibility version is in [api.yaml](api.yaml). [history.schema.json](history.schema.json) defines the response and describes the decoded filter values in `$defs.filters`. The summary fields follow the [Attestation contract](attestation.md); each summary carries `auth_method`, which is `null` when the attestation recorded no authentication method, meaning "not recorded" and never "not authenticated".
 
 ## Read
 

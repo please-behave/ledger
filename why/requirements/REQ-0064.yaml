@@ -4,7 +4,10 @@ area: attestations
 description: >-
   The ledger must return the stored commit, self-reported agent and self-reported
   context in each attestation list, latest, detail and commit detail entry,
-  omitting each field when absent.
+  omitting each field when absent. The attestation list, detail and commit
+  detail entries must also return the stored authentication method of the
+  sender as `auth_method`, `null` when the attestation records none, which
+  means "not recorded" and never "not authenticated".
 rationale: >-
   The cockpit can identify reported runs even when they occurred before a
   commit existed.

@@ -2120,6 +2120,9 @@ pub struct Summary {
     context: Option<String>,
     #[sqlx(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
+    auth_method: Option<Json<Value>>,
+    #[sqlx(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     execution_point: Option<String>,
     execution_points: Vec<String>,
     overall: String,
@@ -2196,6 +2199,13 @@ macro_rules! summary_query {
             " from ",
             $source
         )
+    };
+}
+
+/// The authentication method stored with the attestation, JSON `null` when it carries none.
+macro_rules! auth_method_column {
+    () => {
+        ", coalesce(a.document->'auth_method', 'null'::jsonb) as auth_method"
     };
 }
 
@@ -2330,6 +2340,7 @@ pub(crate) async fn attestation_history(
          order by a.id desc"
         ),
         ", a.agent, a.context",
+        auth_method_column!(),
         linked_commit_column!()
     ))
     .bind(before)
@@ -2371,7 +2382,8 @@ pub(crate) async fn commit_attestations(
               where commit_sha = $2 or linked_commit = $2
               order by id desc limit 100) a order by a.id desc"
         ),
-        ", a.agent, a.context, a.linked_commit, a.id as attestation_id"
+        ", a.agent, a.context, a.linked_commit, a.id as attestation_id",
+        auth_method_column!()
     ))
     .bind(repository)
     .bind(commit)
@@ -2479,6 +2491,7 @@ pub async fn attestation(
             ")"
         ),
         linked_commit_column!(),
+        auth_method_column!(),
         concat!(
             ", a.agent, a.context, (select coalesce(jsonb_agg(
                 case when s.description is null then binding
