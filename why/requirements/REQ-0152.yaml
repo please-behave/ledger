@@ -1,0 +1,19 @@
+id: REQ-0152
+name: Attestation History by Organization, Own Repositories and Period
+area: attestations
+description: >-
+  `GET /v1/attestations` must accept, each at most once and combined with AND
+  with each other and with its other filters before the page limit, the
+  organization filter `platform`, `host` and `owner`, all three, matching the
+  attestations of the repositories the inventory holds for that owner; `mine`
+  with exactly `true`, matching the attestations of the repositories that are
+  the viewer's by the rule of the report selection; and `from` and `to`
+  together, a period of the reports, matching the attestations received on
+  one of its UTC days. It must answer `400` for an incomplete organization
+  filter, another value of `mine`, one of `from` and `to` without the other,
+  an invalid date or period and a repeated parameter.
+rationale: >-
+  The cockpit lists the runs of the scope and period the viewer chose for its
+  other lists. The parameters, their bounds and the rule of the viewer's
+  repositories are those of the reports (REQ-0130), so that both reads select
+  the same repositories; visibility (REQ-0080) still limits every answer.

@@ -11,7 +11,7 @@
   },
   "$defs": {
     "filters": {
-      "description": "Decoded query filters. Each array item of a repeatable filter represents a separate occurrence; each rule parameter occurs at most once, and `rule_version` and `rule_status` require the rule identity.",
+      "description": "Decoded query filters. Each array item of a repeatable filter represents a separate occurrence; each other parameter occurs at most once, `rule_version` and `rule_status` require the rule identity, the organization filter takes all three of its parameters, and the period both of its days.",
       "type": "object",
       "additionalProperties": false,
       "dependentRequired": {
@@ -19,7 +19,12 @@
         "rule_path": ["rule_source", "rule_id"],
         "rule_id": ["rule_source", "rule_path"],
         "rule_version": ["rule_source", "rule_path", "rule_id"],
-        "rule_status": ["rule_source", "rule_path", "rule_id"]
+        "rule_status": ["rule_source", "rule_path", "rule_id"],
+        "platform": ["host", "owner"],
+        "host": ["platform", "owner"],
+        "owner": ["platform", "host"],
+        "from": ["to"],
+        "to": ["from"]
       },
       "properties": {
         "sender": { "$ref": "#/$defs/textFilter" },
@@ -36,6 +41,12 @@
         "rule_id": { "type": "string", "minLength": 1, "not": { "pattern": "\\u0000" } },
         "rule_version": { "type": "string", "maxLength": 64 },
         "rule_status": { "$ref": "attestation.schema.json#/properties/results/items/properties/status" },
+        "platform": { "$ref": "../ingest/platform-sync.schema.json#/properties/platform" },
+        "host": { "$ref": "../ingest/platform-sync.schema.json#/properties/host" },
+        "owner": { "$ref": "../ingest/platform-sync.schema.json#/$defs/name" },
+        "mine": { "const": "true" },
+        "from": { "$ref": "policy-summary.schema.json#/$defs/date" },
+        "to": { "$ref": "policy-summary.schema.json#/$defs/date" },
         "q": {
           "$ref": "#/$defs/textFilter",
           "items": {

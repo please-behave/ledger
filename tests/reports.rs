@@ -1703,7 +1703,7 @@ fn rows_statement(series: &str, report: &str) -> String {
              with visible as (select repository from repository_inventory), filtered as (
                  select repository from visible
                  where coalesce($10::text, $11::text, $12::text, $13::text, $14::text, $15::text) is not null
-             ), {}, {series}{report}
+             ), pushable as (select repository from visible where $9::boolean), {}, {series}{report}
          ) as r",
         include_str!("../src/report_scope.sql")
     )

@@ -56,6 +56,7 @@ contracts:
       - REQ-0078
       - REQ-0080
       - REQ-0117
+      - REQ-0152
   - id: CON-0007
     name: Registered Rules
     document: rules.md
@@ -424,3 +425,12 @@ contracts:
       - REQ-0080
       - REQ-0129
       - REQ-0151
+  - id: CON-0055
+    name: Attestation Count
+    document: attestation-count.md
+    schema: attestation-count.schema.json
+    requirements:
+      - REQ-0063
+      - REQ-0080
+      - REQ-0152
+      - REQ-0153

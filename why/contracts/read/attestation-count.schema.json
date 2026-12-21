@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Attestation count",
+  "description": "The number of attestations that all pages of the attestation history return for the same filters.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["total"],
+  "properties": {
+    "total": { "type": "integer", "minimum": 0 }
+  }
+}

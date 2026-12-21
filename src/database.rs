@@ -14,7 +14,7 @@ use crate::repository_identity::RepositoryIdentity;
 use crate::rule_results;
 use crate::rule_set_registration::{MemberFailure, RuleSet, SetOutcome};
 use crate::target_registration::{TargetOutcome, TargetOutcomeKind, TargetRequest};
-use crate::viewer_access::{Visibility, visible_repositories_sql};
+use crate::viewer_access::{Visibility, pushable_repositories_sql, visible_repositories_sql};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -2405,12 +2405,19 @@ pub async fn newest_per_execution_point(
 
 #[derive(Default)]
 pub(crate) struct HistoryFilters {
+    pub repository: Option<String>,
     pub senders: Vec<String>,
     pub overall: Vec<String>,
     pub execution_points: Vec<String>,
     pub contexts: Vec<String>,
     pub search_terms: Vec<Vec<String>>,
     pub rule: Option<RuleResultFilter>,
+    /// The platform, host and owner whose repositories match.
+    pub organization: Option<(String, String, String)>,
+    /// Only the viewer's own repositories match, as for the `mine` selection of the reports.
+    pub mine: bool,
+    /// The first and last UTC day on which a matching attestation was received.
+    pub period: Option<(chrono::NaiveDate, chrono::NaiveDate)>,
 }
 
 /// A rule identity, keyed as the rule result aggregates key it, and optionally a version of it and
@@ -2423,68 +2430,128 @@ pub(crate) struct RuleResultFilter {
     pub status: Option<String>,
 }
 
-// The rule filter is a scalar subquery with `limit 1` rather than `exists`: PostgreSQL turns an
-// `exists` into a hashed subplan over every stored result, while the page needs only the results
-// of the attestations it walks through.
-pub(crate) async fn attestation_history(
-    pool: &PgPool,
-    before: Option<Uuid>,
-    limit: i64,
-    repository: Option<&str>,
-    filters: &HistoryFilters,
-    visible: Visibility,
-) -> Result<Vec<Summary>, sqlx::Error> {
-    sqlx::query_as(summary_query!(
+/// The attestations of the history read that match its filters and lie before the cursor $1, with
+/// the parameters that `bind_history` binds. The rule filter is a scalar subquery with `limit 1`
+/// rather than `exists`: PostgreSQL turns an `exists` into a hashed subplan over every stored
+/// result, while the page needs only the results of the attestations it walks through.
+macro_rules! history_attestations {
+    () => {
         concat!(
-            "(select * from attestations where ($1::uuid is null or id < $1) \
-          and ($3::text is null or repository = $3) and repository in (",
-            visible_repositories_sql!("$9", "$10"),
+            "select * from attestations where ($1::uuid is null or id < $1) \
+          and ($2::text is null or repository = $2) and repository in (",
+            visible_repositories_sql!("$8", "$9"),
             ") \
-          and (cardinality($4::text[]) = 0 or sender = any($4)) \
-          and (cardinality($5::text[]) = 0 or overall = any($5)) \
-          and (cardinality($6::text[]) = 0 or execution_points && $6) \
-          and (cardinality($8::text[]) = 0 or context = any($8)) \
-          and ($7::jsonb is null or exists ( \
-              select 1 from jsonb_array_elements($7) as search(terms) \
+          and (cardinality($3::text[]) = 0 or sender = any($3)) \
+          and (cardinality($4::text[]) = 0 or overall = any($4)) \
+          and (cardinality($5::text[]) = 0 or execution_points && $5) \
+          and (cardinality($7::text[]) = 0 or context = any($7)) \
+          and ($6::jsonb is null or exists ( \
+              select 1 from jsonb_array_elements($6) as search(terms) \
               where not exists ( \
                   select 1 from jsonb_array_elements_text(search.terms) as search_term(term) \
                   where strpos(repository, lower(term)) = 0 \
                     and strpos(lower(sender), lower(term)) = 0 \
               ) \
           )) \
-          and ($11::text is null or ( \
+          and ($10::text is null or ( \
               select true from attestation_results as r \
               where r.attestation_id = attestations.id \
-                and coalesce(r.rule_source, '') = $11 and coalesce(r.rule_path, '') = $12 \
-                and coalesce(r.rule_local_id, r.rule_id) = $13 \
-                and ($14::text is null or coalesce(r.rule_version, '') = $14) \
-                and ($15::text is null or r.status = $15) \
+                and coalesce(r.rule_source, '') = $10 and coalesce(r.rule_path, '') = $11 \
+                and coalesce(r.rule_local_id, r.rule_id) = $12 \
+                and ($13::text is null or coalesce(r.rule_version, '') = $13) \
+                and ($14::text is null or r.status = $14) \
               limit 1 \
           )) \
-          order by id desc limit $2) a \
-         order by a.id desc"
-        ),
-        ", a.agent, a.context",
-        auth_method_column!(),
-        linked_commit_column!()
-    ))
-    .bind(before)
+          and ($15::text is null or repository in ( \
+              select repository from repository_inventory \
+              where (platform, host, owner) = ($15, $16, $17))) \
+          and (not $18::boolean or repository in (",
+            pushable_repositories_sql!("$8", "$9"),
+            ")) \
+          and ($19::date is null or ( \
+              received_at >= $19::date::timestamp at time zone 'utc' \
+              and received_at < ($20::date + 1)::timestamp at time zone 'utc'))"
+        )
+    };
+}
+
+/// Binds the cursor and the filters of `history_attestations!`.
+fn bind_history<'q, O>(
+    query: sqlx::query::QueryAs<'q, sqlx::Postgres, O, sqlx::postgres::PgArguments>,
+    before: Option<Uuid>,
+    filters: &'q HistoryFilters,
+    visible: Visibility,
+) -> sqlx::query::QueryAs<'q, sqlx::Postgres, O, sqlx::postgres::PgArguments> {
+    let organization = filters.organization.as_ref();
+    query
+        .bind(before)
+        .bind(filters.repository.as_deref())
+        .bind(&filters.senders)
+        .bind(&filters.overall)
+        .bind(&filters.execution_points)
+        .bind((!filters.search_terms.is_empty()).then_some(Json(&filters.search_terms)))
+        .bind(&filters.contexts)
+        .bind(visible.viewer)
+        .bind(visible.max_age_seconds)
+        .bind(filters.rule.as_ref().map(|rule| &rule.source))
+        .bind(filters.rule.as_ref().map(|rule| &rule.path))
+        .bind(filters.rule.as_ref().map(|rule| &rule.id))
+        .bind(filters.rule.as_ref().and_then(|rule| rule.version.as_ref()))
+        .bind(filters.rule.as_ref().and_then(|rule| rule.status.as_ref()))
+        .bind(organization.map(|(platform, _, _)| platform))
+        .bind(organization.map(|(_, host, _)| host))
+        .bind(organization.map(|(_, _, owner)| owner))
+        .bind(filters.mine)
+        .bind(filters.period.map(|(first, _)| first))
+        .bind(filters.period.map(|(_, last)| last))
+}
+
+pub(crate) async fn attestation_history(
+    pool: &PgPool,
+    before: Option<Uuid>,
+    limit: i64,
+    filters: &HistoryFilters,
+    visible: Visibility,
+) -> Result<Vec<Summary>, sqlx::Error> {
+    bind_history(
+        sqlx::query_as(summary_query!(
+            concat!(
+                "(",
+                history_attestations!(),
+                " order by id desc limit $21) a order by a.id desc"
+            ),
+            ", a.agent, a.context",
+            auth_method_column!(),
+            linked_commit_column!()
+        )),
+        before,
+        filters,
+        visible,
+    )
     .bind(limit)
-    .bind(repository)
-    .bind(&filters.senders)
-    .bind(&filters.overall)
-    .bind(&filters.execution_points)
-    .bind((!filters.search_terms.is_empty()).then_some(Json(&filters.search_terms)))
-    .bind(&filters.contexts)
-    .bind(visible.viewer)
-    .bind(visible.max_age_seconds)
-    .bind(filters.rule.as_ref().map(|rule| &rule.source))
-    .bind(filters.rule.as_ref().map(|rule| &rule.path))
-    .bind(filters.rule.as_ref().map(|rule| &rule.id))
-    .bind(filters.rule.as_ref().and_then(|rule| rule.version.as_ref()))
-    .bind(filters.rule.as_ref().and_then(|rule| rule.status.as_ref()))
     .fetch_all(pool)
     .await
+}
+
+/// The number of attestations that every page of the history read returns for the filters.
+pub(crate) async fn attestation_count(
+    pool: &PgPool,
+    filters: &HistoryFilters,
+    visible: Visibility,
+) -> Result<i64, sqlx::Error> {
+    let (total,): (i64,) = bind_history(
+        sqlx::query_as(concat!(
+            "select count(*) from (",
+            history_attestations!(),
+            ") as matched"
+        )),
+        None,
+        filters,
+        visible,
+    )
+    .fetch_one(pool)
+    .await?;
+    Ok(total)
 }
 
 pub(crate) async fn commit_attestations(

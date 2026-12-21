@@ -1,6 +1,6 @@
 use crate::database;
 use crate::repository_selection::{SelectionFilters, repository_selection_sql};
-use crate::viewer_access::{Visibility, visible_repositories_sql};
+use crate::viewer_access::{Visibility, pushable_repositories_sql, visible_repositories_sql};
 use chrono::NaiveDate;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -115,7 +115,11 @@ macro_rules! report_statement {
                  select repository from visible
                  where $3 = 'selection' and ",
             repository_selection_sql!("repository", "$10", "$11", "$12", "$13", "$14", "$15"),
-            "), ",
+            "), pushable as (
+                 select repository from (",
+            pushable_repositories_sql!("$1", "$2"),
+            ") as own where $3 = 'selection' and $9::boolean
+             ), ",
             include_str!("report_scope.sql"),
             $(", ", include_str!($part)),+
         )

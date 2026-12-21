@@ -59,6 +59,29 @@ macro_rules! visible_repositories_sql {
 }
 pub(crate) use visible_repositories_sql;
 
+/// The repositories that are the viewer's own: those whose fresh stored access lists the viewer
+/// with push access or more and that are not marked gone, the rule of `viewer_permission` on the
+/// repository overview. The `mine` selection of the reports and of the attestation history.
+macro_rules! pushable_repositories_sql {
+    ($viewer:literal, $max_age:literal) => {
+        concat!(
+            "select inventory.repository
+             from repository_access_users as person
+             join repository_access as access using (platform, host, owner, name)
+             join repository_inventory as inventory using (platform, host, owner, name)
+             where person.user_id = ",
+            $viewer,
+            "
+               and access.read_at >= now() - make_interval(secs => ",
+            $max_age,
+            ")
+               and person.permission in ('push', 'maintain', 'admin')
+               and inventory.gone_at is null"
+        )
+    };
+}
+pub(crate) use pushable_repositories_sql;
+
 /// The viewer whose reads are limited to the repositories they may see, and how old stored access
 /// may be. A read adds `visible_repositories_sql!` to its statement and binds both values.
 #[derive(Clone, Copy)]

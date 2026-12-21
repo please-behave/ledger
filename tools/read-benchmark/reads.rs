@@ -117,10 +117,18 @@ pub async fn cases(
 
     let verdict = [("verdict", "true")];
     let scope_verdict = [scope[0], verdict[0]];
+    let (first_day, last_day) = longest_period();
+    let (first_day, last_day) = (first_day.to_string(), last_day.to_string());
+    let period = [("from", first_day.as_str()), ("to", last_day.as_str())];
+    // The count of the attestations of every visible repository over the longest period.
+    reads.push(uri("/v1/attestations/count", period));
     for (path, filter, limit, cursor) in [
         ("/v1/attestations", &[][..], 10, Cursor::Id),
         ("/v1/attestations", &[], 100, Cursor::Id),
         ("/v1/attestations", &scope, 100, Cursor::Id),
+        ("/v1/attestations", &binding_query, 100, Cursor::Id),
+        ("/v1/attestations", &[("mine", "true")], 100, Cursor::Id),
+        ("/v1/attestations", &period, 100, Cursor::Id),
         ("/v1/releases/latest", &[], 10, Cursor::Release),
         ("/v1/releases/latest", &[], 100, Cursor::Release),
         ("/v1/releases", &scope, 100, Cursor::Release),
@@ -155,6 +163,13 @@ pub async fn cases(
     Ok(reads)
 }
 
+/// The longest period of the reports, 400 days that end a month after the year of history that the
+/// benchmark seeds before the fixture's epoch.
+fn longest_period() -> (chrono::NaiveDate, chrono::NaiveDate) {
+    let last_day = crate::dataset::epoch().date_naive() + chrono::TimeDelta::days(34);
+    (last_day - chrono::TimeDelta::days(399), last_day)
+}
+
 /// The reports over the longest period, which ends a month after the year of history that the
 /// benchmark seeds before the fixture's epoch, of the owner of the bound policy, of that policy and
 /// of a Rule Set, the reports that read state intervals also over the last 30 days of that period,
@@ -174,8 +189,8 @@ fn report_reads<'a>(
     set: &[(&str, &'a str); 3],
     repository: &str,
 ) -> Vec<String> {
-    let last_day = crate::dataset::epoch().date_naive() + chrono::TimeDelta::days(34);
-    let first = (last_day - chrono::TimeDelta::days(399)).to_string();
+    let (first_day, last_day) = longest_period();
+    let first = first_day.to_string();
     let recent = (last_day - chrono::TimeDelta::days(29)).to_string();
     let last = last_day.to_string();
     let scopes = [
@@ -518,6 +533,15 @@ pub fn may_be_empty(uri: &str) -> bool {
 
 /// The array elements at any depth of a response, which show whether a read found anything.
 pub fn entries(value: &Value) -> usize {
+    // A count read answers with nothing but the number of the records it counts.
+    if let Some(total) = value
+        .as_object()
+        .filter(|fields| fields.len() == 1)
+        .and_then(|fields| fields.get("total"))
+        .and_then(Value::as_u64)
+    {
+        return usize::try_from(total).unwrap_or(usize::MAX);
+    }
     match value {
         Value::Array(items) => items.len() + items.iter().map(entries).sum::<usize>(),
         Value::Object(fields) => fields.values().map(entries).sum(),

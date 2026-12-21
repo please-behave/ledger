@@ -1879,10 +1879,25 @@ async fn attestation_reads_return_the_reported_commit_and_agent() {
     let history_schema: Value =
         serde_json::from_str(include_str!("../why/contracts/read/history.schema.json")).unwrap();
     let detail = jsonschema::draft202012::new(&detail_schema).unwrap();
+    let schema = |text: &str| -> Value { serde_json::from_str(text).unwrap() };
     let registry = jsonschema::Registry::new()
         .add(
             "https://ledger.example/attestation.schema.json",
             detail_schema,
+        )
+        .unwrap()
+        .add(
+            "https://ledger.example/policy-summary.schema.json",
+            schema(include_str!(
+                "../why/contracts/read/policy-summary.schema.json"
+            )),
+        )
+        .unwrap()
+        .add(
+            "https://ledger.example/ingest/platform-sync.schema.json",
+            schema(include_str!(
+                "../why/contracts/ingest/platform-sync.schema.json"
+            )),
         )
         .unwrap()
         .prepare()
@@ -4099,5 +4114,353 @@ async fn attestation_detail_returns_the_ci_run_address() {
         let (status, detail) = read_json(address, format!("/v1/attestations/{id}")).await;
         assert_eq!(status, 200);
         assert_eq!(detail.get("ci_run_url"), Some(&expected), "{id}");
+    }
+}
+
+/// Syncs the repositories of `owner` with the given permission of the viewer, or none for a
+/// repository only another user can see.
+async fn sync_owner(
+    address: SocketAddr,
+    owner: &str,
+    completed_at: chrono::DateTime<chrono::Utc>,
+    repositories: &[(&str, Option<&str>)],
+) {
+    let inventory: Vec<_> = repositories
+        .iter()
+        .map(|(name, permission)| {
+            let users = match permission {
+                Some(permission) => vec![user(1, permission, false), user(2, "admin", false)],
+                None => vec![user(2, "admin", false)],
+            };
+            inventory_entry(name, false, &access("all", completed_at, &users))
+        })
+        .collect();
+    post_sync(
+        address,
+        &format!("{owner}/*"),
+        completed_at,
+        &inventory,
+        &[],
+    )
+    .await;
+}
+
+/// The identifiers that all pages of the history read return, one attestation per page.
+async fn all_history_pages(address: SocketAddr, query: &str) -> Vec<String> {
+    let mut ids = Vec::new();
+    loop {
+        let before = ids
+            .last()
+            .map_or_else(String::new, |id: &String| format!("&before={id}"));
+        let page = history_ids(address, &format!("?limit=1&{query}{before}")).await;
+        if page.is_empty() {
+            return ids;
+        }
+        ids.extend(page);
+    }
+}
+
+async fn history_total(address: SocketAddr, query: &str) -> Value {
+    let (status, body) = read_json(address, format!("/v1/attestations/count?{query}")).await;
+    assert_eq!(status, 200, "{query}: {body}");
+    let schema: Value = serde_json::from_str(include_str!(
+        "../why/contracts/read/attestation-count.schema.json"
+    ))
+    .unwrap();
+    assert!(jsonschema::is_valid(&schema, &body), "{body}");
+    body["total"].clone()
+}
+
+struct ScopedHistory {
+    address: SocketAddr,
+    pool: PgPool,
+    ids: std::collections::HashMap<&'static str, String>,
+}
+
+/// acme/pushed and other/pushed are the viewer's, acme/pulled is visible but not the viewer's,
+/// acme/gone was the viewer's until it was marked gone, and hidden/secret is not visible. Each
+/// has one attestation from `ci`, and acme/pushed has one from a hook as well.
+async fn scoped_history(postgres: &support::postgres::Postgres) -> ScopedHistory {
+    let pool = migrated_pool(postgres).await;
+    let address = start_service(pool.clone()).await;
+    let synced = sync_now() - chrono::Duration::minutes(2);
+    sync_owner(
+        address,
+        "acme",
+        synced,
+        &[
+            ("pushed", Some("push")),
+            ("pulled", Some("pull")),
+            ("gone", Some("admin")),
+        ],
+    )
+    .await;
+    sync_owner(address, "other", synced, &[("pushed", Some("maintain"))]).await;
+    sync_owner(address, "hidden", synced, &[("secret", None)]).await;
+    let mut ids = std::collections::HashMap::new();
+    for (key, repository) in [
+        ("acme/pushed", "github.com/acme/pushed"),
+        ("acme/pulled", "github.com/acme/pulled"),
+        ("acme/gone", "github.com/acme/gone"),
+        ("other/pushed", "github.com/other/pushed"),
+        ("hidden/secret", "github.com/hidden/secret"),
+    ] {
+        ids.insert(
+            key,
+            ingest(address, envelope(repository, &["ci"], COMMIT, &[])).await,
+        );
+    }
+    ids.insert(
+        "acme/pushed hook",
+        ingest(address, pre_commit_report("github.com/acme/pushed")).await,
+    );
+    sync_owner(
+        address,
+        "acme",
+        sync_now() - chrono::Duration::minutes(1),
+        &[("pushed", Some("push")), ("pulled", Some("pull"))],
+    )
+    .await;
+    ScopedHistory { address, pool, ids }
+}
+
+impl ScopedHistory {
+    /// The identifiers of the named attestations, newest first.
+    fn newest_first(&self, keys: &[&str]) -> Vec<String> {
+        let mut ids: Vec<String> = keys.iter().map(|key| self.ids[key].clone()).collect();
+        ids.sort_unstable_by(|left, right| right.cmp(left));
+        ids
+    }
+
+    async fn receive_on(&self, key: &str, received_at: chrono::DateTime<chrono::Utc>) {
+        sqlx::query("update attestations set received_at = $1 where id = $2::uuid")
+            .bind(received_at)
+            .bind(&self.ids[key])
+            .execute(&self.pool)
+            .await
+            .expect("set the receipt time");
+    }
+}
+
+const ACME: &str = "platform=github&host=github.com&owner=acme";
+const PERIOD_ALL: &str = "from=2026-01-01&to=";
+
+fn all_days() -> String {
+    format!("{PERIOD_ALL}{}", chrono::Utc::now().date_naive())
+}
+
+// @verifies REQ-0152: the organization and mine filters select the visible attestations of that owner's repositories and of the viewer's own repositories, a gone repository not being the viewer's, combined with each other and with the existing filters, on every page; an owner or repository the viewer cannot see answers as an unknown one.
+// @verifies REQ-0153: the count equals the number of summaries that all pages return for the same filters.
+#[tokio::test]
+async fn history_filters_by_organization_and_the_viewers_repositories() {
+    let postgres = postgres().await;
+    let history = scoped_history(&postgres).await;
+    let address = history.address;
+    let days = all_days();
+    for (query, expected) in [
+        (
+            ACME.to_string(),
+            &[
+                "acme/pushed",
+                "acme/pulled",
+                "acme/gone",
+                "acme/pushed hook",
+            ][..],
+        ),
+        (
+            "mine=true".to_string(),
+            &["acme/pushed", "other/pushed", "acme/pushed hook"][..],
+        ),
+        (
+            format!("{ACME}&mine=true"),
+            &["acme/pushed", "acme/pushed hook"][..],
+        ),
+        (
+            format!("{ACME}&mine=true&execution_point=ci"),
+            &["acme/pushed"][..],
+        ),
+        (
+            "platform=github&host=GitHub.com&owner=ACME&execution_point=pre-commit".to_string(),
+            &["acme/pushed hook"][..],
+        ),
+        (
+            String::new(),
+            &[
+                "acme/pushed",
+                "acme/pulled",
+                "acme/gone",
+                "other/pushed",
+                "acme/pushed hook",
+            ][..],
+        ),
+    ] {
+        let expected = history.newest_first(expected);
+        assert_eq!(
+            history_ids(address, &format!("?{query}")).await,
+            expected,
+            "{query}"
+        );
+        assert_eq!(
+            all_history_pages(address, &query).await,
+            expected,
+            "{query}"
+        );
+        assert_eq!(
+            history_total(address, &format!("{query}&{days}")).await,
+            json!(expected.len()),
+            "{query}"
+        );
+    }
+    for query in [
+        "platform=github&host=github.com&owner=hidden",
+        "platform=github&host=github.com&owner=unknown",
+        "repository=github.com%2Fhidden%2Fsecret",
+        "repository=github.com%2Funknown%2Fsecret",
+    ] {
+        assert_eq!(
+            history_ids(address, &format!("?{query}")).await,
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            history_total(address, &format!("{query}&{days}")).await,
+            json!(0),
+            "{query}"
+        );
+    }
+}
+
+// @verifies REQ-0152: the period selects the attestations received on its UTC days, the first and the last day included, on every page and with the other filters.
+// @verifies REQ-0153: the count over a period equals the number of summaries of all pages.
+#[tokio::test]
+async fn history_filters_by_the_days_of_receipt() {
+    let postgres = postgres().await;
+    let history = scoped_history(&postgres).await;
+    let address = history.address;
+    let today = chrono::Utc::now().date_naive();
+    let midnight = |days: i64| {
+        (today + chrono::Duration::days(days))
+            .and_hms_opt(0, 0, 0)
+            .expect("midnight")
+            .and_utc()
+    };
+    let just_before = |days: i64| midnight(days) - chrono::Duration::microseconds(1);
+    history.receive_on("acme/pulled", just_before(-3)).await;
+    history.receive_on("acme/pushed", midnight(-3)).await;
+    history.receive_on("other/pushed", just_before(-1)).await;
+    history.receive_on("acme/gone", midnight(-1)).await;
+    history.receive_on("acme/pushed hook", midnight(-2)).await;
+
+    let period = format!(
+        "from={}&to={}",
+        today - chrono::Duration::days(3),
+        today - chrono::Duration::days(2)
+    );
+    for (query, expected) in [
+        (
+            period.clone(),
+            &["acme/pushed", "other/pushed", "acme/pushed hook"][..],
+        ),
+        (
+            format!("{period}&{ACME}"),
+            &["acme/pushed", "acme/pushed hook"][..],
+        ),
+        (
+            format!("{period}&mine=true&overall=PASS"),
+            &["acme/pushed", "other/pushed"][..],
+        ),
+        (
+            format!("from={}&to={}", today - chrono::Duration::days(1), today),
+            &["acme/gone"][..],
+        ),
+    ] {
+        let expected = history.newest_first(expected);
+        assert_eq!(
+            all_history_pages(address, &query).await,
+            expected,
+            "{query}"
+        );
+        assert_eq!(
+            history_total(address, &query).await,
+            json!(expected.len()),
+            "{query}"
+        );
+    }
+}
+
+// @verifies REQ-0152, REQ-0153: an incomplete organization, another value of mine, an incomplete or invalid period and a repeated parameter answer 400 on both reads; the count also requires the period and takes no paging.
+#[tokio::test]
+async fn history_scope_and_count_reject_invalid_parameters() {
+    let postgres = postgres().await;
+    let address = start_service(migrated_pool(&postgres).await).await;
+    let today = chrono::Utc::now().date_naive();
+    let tomorrow = today + chrono::Duration::days(1);
+    let longest = format!("from={}&to={today}", today - chrono::Duration::days(399));
+    let too_long = format!("from={}&to={today}", today - chrono::Duration::days(400));
+    let days = all_days();
+    assert_eq!(
+        history_ids(address, &format!("?{longest}")).await,
+        Vec::<String>::new()
+    );
+    assert_eq!(history_total(address, &longest).await, json!(0));
+    for query in [
+        "platform=github".to_string(),
+        "platform=github&host=github.com".to_string(),
+        "host=github.com&owner=acme".to_string(),
+        "platform=GitHub&host=github.com&owner=acme".to_string(),
+        "platform=github&host=&owner=acme".to_string(),
+        format!("{ACME}&owner=acme"),
+        "mine=false".to_string(),
+        "mine=TRUE".to_string(),
+        "mine=".to_string(),
+        "mine=true&mine=true".to_string(),
+        too_long,
+        format!("from={tomorrow}&to={tomorrow}"),
+        format!("from={today}&to={}", today - chrono::Duration::days(1)),
+        "from=2026-02-30&to=2026-03-01".to_string(),
+        "from=2026-3-01&to=2026-03-02".to_string(),
+        format!("{days}&from=2026-01-01"),
+    ] {
+        let with_period = if query.contains("from=") {
+            query.clone()
+        } else {
+            format!("{query}&{days}")
+        };
+        assert_eq!(
+            read_json(address, format!("/v1/attestations?{query}"))
+                .await
+                .0,
+            400,
+            "{query}"
+        );
+        assert_eq!(
+            read_json(address, format!("/v1/attestations/count?{with_period}"))
+                .await
+                .0,
+            400,
+            "{with_period}"
+        );
+    }
+    for query in [format!("from={today}"), format!("to={today}")] {
+        for path in ["/v1/attestations", "/v1/attestations/count"] {
+            assert_eq!(
+                read_json(address, format!("{path}?{query}")).await.0,
+                400,
+                "{path}?{query}"
+            );
+        }
+    }
+    for query in [
+        String::new(),
+        ACME.to_string(),
+        format!("{days}&limit=10"),
+        format!("{days}&before={SMALLEST}"),
+    ] {
+        assert_eq!(
+            read_json(address, format!("/v1/attestations/count?{query}"))
+                .await
+                .0,
+            400,
+            "{query}"
+        );
     }
 }

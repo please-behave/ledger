@@ -1,0 +1,13 @@
+id: REQ-0153
+name: Count the Attestations of the History
+area: attestations
+description: >-
+  `GET /v1/attestations/count` must take the filters of the history read,
+  without `limit` and `before`, require `from` and `to`, and answer with the
+  number of attestations that all pages of the history read return for the
+  same parameters. It must answer `400` where the history read does, without
+  a period, and for `limit` or `before`.
+rationale: >-
+  The cockpit states how many runs a list covers, as for its other lists. A
+  read of its own keeps the history response a JSON array, and the required
+  period bounds what one count reads.

@@ -71,6 +71,7 @@ fn router_with_policy_limits(
 ) -> Router {
     Router::new()
         .route("/v1/attestations", get(history))
+        .route("/v1/attestations/count", get(history_count))
         .route("/v1/attestations/latest", get(latest))
         .route("/v1/attestations/newest-by-point", get(newest_by_point))
         .route("/v1/attestations/{id}", get(read))
@@ -783,9 +784,8 @@ fn repository_parameter(query: Option<&str>) -> Option<RepositoryIdentity> {
 }
 
 struct HistoryPage {
-    limit: i64,
+    limit: Option<i64>,
     before: Option<Uuid>,
-    repository: Option<RepositoryIdentity>,
     filters: database::HistoryFilters,
 }
 
@@ -794,6 +794,7 @@ impl HistoryPage {
         let (mut limit, mut before, mut repository) = (None, None, None);
         let mut filters = database::HistoryFilters::default();
         let mut rule = std::collections::BTreeMap::new();
+        let mut scope = std::collections::BTreeMap::new();
         for pair in query
             .unwrap_or_default()
             .split('&')
@@ -836,17 +837,62 @@ impl HistoryPage {
                         return None;
                     }
                 }
+                "platform" | "host" | "owner" | "mine" | "from" | "to" => {
+                    let (name, value) = form_urlencoded::parse(pair.as_bytes()).next()?;
+                    if scope
+                        .insert(name.into_owned(), value.into_owned())
+                        .is_some()
+                    {
+                        return None;
+                    }
+                }
                 _ => return None,
             }
         }
         filters.rule = history_rule(rule).ok()?;
+        filters.repository = repository.map(|identity| identity.to_string());
+        history_scope(scope, &mut filters).ok()?;
         Some(Self {
-            limit: page_limit(limit).ok()?,
+            limit,
             before,
-            repository,
             filters,
         })
     }
+}
+
+/// The organization, `mine` and period filters of the history read, with the formats and bounds
+/// of the report selection and period: all three organization parameters or none, `mine` only as
+/// `true`, and `from` and `to` together.
+fn history_scope(
+    mut parameters: std::collections::BTreeMap<String, String>,
+    filters: &mut database::HistoryFilters,
+) -> Result<(), StatusCode> {
+    filters.organization = match (
+        parameters.remove("platform"),
+        parameters.remove("host"),
+        parameters.remove("owner"),
+    ) {
+        (None, None, None) => None,
+        (Some(platform), Some(host), Some(owner)) => {
+            let organization = report_organization(platform, &host, &owner)?;
+            Some((organization.platform, organization.host, organization.owner))
+        }
+        _ => return Err(StatusCode::BAD_REQUEST),
+    };
+    filters.mine = match parameters.remove("mine").as_deref() {
+        None => false,
+        Some("true") => true,
+        Some(_) => return Err(StatusCode::BAD_REQUEST),
+    };
+    filters.period = match (parameters.remove("from"), parameters.remove("to")) {
+        (None, None) => None,
+        (Some(from), Some(to)) => {
+            let period = report_period(&from, &to, true)?;
+            Some((period.first, period.last))
+        }
+        _ => return Err(StatusCode::BAD_REQUEST),
+    };
+    Ok(())
 }
 
 /// The rule filter of the history read from its parameters, or none without them: a rule identity
@@ -908,17 +954,28 @@ async fn history(
     RawQuery(query): RawQuery,
 ) -> Result<Json<Vec<database::Summary>>, StatusCode> {
     let page = HistoryPage::parse(query.as_deref()).ok_or(StatusCode::BAD_REQUEST)?;
-    database::attestation_history(
-        &pool,
-        page.before,
-        page.limit,
-        page.repository.as_deref(),
-        &page.filters,
-        visible.0,
-    )
-    .await
-    .map(Json)
-    .map_err(|error| read_failure(&error))
+    let limit = page_limit(page.limit)?;
+    database::attestation_history(&pool, page.before, limit, &page.filters, visible.0)
+        .await
+        .map(Json)
+        .map_err(|error| read_failure(&error))
+}
+
+/// The number of attestations that all pages of the history read return for the same filters.
+/// The period is required, and paging parameters are not taken.
+async fn history_count(
+    State(pool): State<PgPool>,
+    visible: Visible,
+    RawQuery(query): RawQuery,
+) -> Result<Json<Value>, StatusCode> {
+    let page = HistoryPage::parse(query.as_deref()).ok_or(StatusCode::BAD_REQUEST)?;
+    if page.limit.is_some() || page.before.is_some() || page.filters.period.is_none() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    database::attestation_count(&pool, &page.filters, visible.0)
+        .await
+        .map(|total| Json(json!({ "total": total })))
+        .map_err(|error| read_failure(&error))
 }
 
 async fn read(
