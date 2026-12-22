@@ -13,8 +13,8 @@ none of them apart ([visibility](viewer-access.md#visibility)).
 ## Evaluation
 
 The read evaluates the repository at the current time in UTC over the active
-bindings of its owner, each policy at its highest registered version
-(why:DEC-0045). A policy bound by several owners applies to each owner's own
+bindings of its owner, each policy in its current state
+(why:DEC-0045, why:DEC-0053). A policy bound by several owners applies to each owner's own
 repositories only.
 
 An assignment applies to the repository when it belongs to one of the
@@ -32,7 +32,7 @@ highest minimum version over the applying assignments is the minimum in force.
 Among equal minimums the earliest stage date, then the lowest policy source,
 directory, branch and assignment position name the source.
 
-Waivers of the active policy versions of the owner apply to the owner's own
+Waivers of the active policy states of the owner apply to the owner's own
 repositories. A waiver is in force until the day before its `expires` date, in
 UTC, and only for a repository and Rule Set that an applying assignment
 requires; a waiver for a repository outside every class, or for a Rule Set

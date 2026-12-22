@@ -3,18 +3,19 @@ name: Read the Policies of an Organization as of a Day
 area: policies
 description: >-
   `GET /v1/policy-bindings/as-of` must state for one owner and a UTC day the
-  policies whose binding was in force at the end of that day, each at the
-  highest version registered by then, with the class definitions of that
-  version, each assignment with its Rule Set, classes, the date from which it
-  is required, the stage in force and every stage marked as started or still
-  ahead on that day, and the waivers of that version with reason, end and
-  whether each was in force, and the first day on which a binding of the owner
-  is recorded. For today it must state what the policy compliance summary
-  states for the bound policies. Access is as on the summary, and repository
-  identities are listed only for repositories the viewer can see.
+  policies whose binding was in force at the end of that day, each in the
+  state that was current then, with the class definitions of that state, each
+  assignment with its Rule Set, classes, the date from which it is required,
+  the stage in force and every stage marked as started or still ahead on that
+  day, and the waivers of that state with reason, end and whether each was in
+  force, and the first day on which a binding of the owner is recorded. For
+  today it must state what the policy compliance summary states for the bound
+  policies. Access is as on the summary, and repository identities are listed
+  only for repositories the viewer can see.
 rationale: >-
   A statement for a past period and the Policies page for a past day need what
   was required then, and replaying binding events and registrations belongs to
   the ledger, which already evaluates them for the point in time report.
 decisions:
   - why:DEC-0048
+  - why:DEC-0053

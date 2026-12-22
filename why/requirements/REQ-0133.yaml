@@ -3,12 +3,13 @@ name: Report Exemptions
 area: platform
 description: >-
   `GET /v1/reports/exemptions` must list the lenient and ignored monitoring
-  intervals of the visible repositories in scope with their note and actor, and
-  the intervals in which a required Rule Set was waived with the reason, expiry,
-  policy version and sender of the waiver that applied when the interval began,
-  each with its start and end, that intersect the period.
+  intervals of the visible repositories in scope with their note and actor,
+  and the intervals in which a required Rule Set was waived with the reason,
+  expiry, policy state and sender of the waiver that applied when the interval
+  began, each with its start and end, that intersect the period.
 rationale: >-
   An auditor can see which repositories were exempt within a period, since
   when and why, after the exception has ended.
 decisions:
   - why:DEC-0048
+  - why:DEC-0053

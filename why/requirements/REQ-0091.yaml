@@ -4,11 +4,14 @@ area: policies
 description: >-
   The ledger must compute the scheme 2 digest over the parsed policy document
   without its header, canonically ordering unordered collections, including
-  the waivers, treating A.B and A.B.0 as the same document version and an
-  absent and an empty list of waivers as the same document. The contract must publish vectors
-  for clients to compute and compare their own digests.
+  the waivers, covering the version only when the document has one, treating
+  A.B and A.B.0 as the same document version and an absent and an empty list
+  of waivers as the same document. The contract must publish vectors for
+  clients to compute and compare their own digests.
 rationale: >-
   A client can confirm that the ledger registered the intended policy, and
-  reordering equivalent declarations does not turn a retry into a conflict.
+  reordering equivalent declarations does not turn a repeated registration
+  into a new state.
 decisions:
   - why:DEC-0044
+  - why:DEC-0053

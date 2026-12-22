@@ -39,8 +39,7 @@ pub(crate) async fn read(
              select a.source as policy_source, a.path as policy_path, a.ref as policy_ref,
                     g.position as assignment
              from active as a
-             join policy_assignments as g
-               on (g.source, g.path, g.ref, g.version_key) = (a.source, a.path, a.ref, a.version_key)
+             join policy_state_assignments as g on g.state_id = a.state_id
          ), ",
         include_str!("policy_assignment_state.sql"),
         ", ",

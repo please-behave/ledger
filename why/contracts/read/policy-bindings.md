@@ -8,9 +8,9 @@ owner returns empty lists, a null cursor and `viewer_administers_owner: false`.
 
 The [response](policy-bindings.schema.json) contains `bindings`, ordered by
 source, directory and branch, with the actor and time of the current bind.
-`registration` gives the highest numeric registered version at the exact
-source, directory and branch, with the original version, commit and registration
-time. It is null until a version is registered. `viewer_administers_owner`
+`registration` gives the current state at the exact source, directory and
+branch: its `registration` identifier, the original version or `null`, commit and
+registration time. It is null until a state is registered. `viewer_administers_owner`
 reports whether the viewer administers that owner (REQ-0087).
 
 `history` contains bound and unbound events newest first, using event ID to

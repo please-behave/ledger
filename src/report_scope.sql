@@ -24,9 +24,10 @@ period as (
         or (array_agg(event order by occurred_at desc, id desc)
                 filter (where occurred_at < (select starts from period)))[1] = 'bound'
 ), scoped_sets as (
-    select distinct rule_set_source, rule_set_path, rule_set_id
-    from policy_assignments
-    where $3 = 'policy' and (source, path, ref) = ($4, $5, $6)
+    select distinct g.rule_set_source, g.rule_set_path, g.rule_set_id
+    from policy_states as p
+    join policy_state_assignments as g on g.state_id = p.id
+    where $3 = 'policy' and (p.source, p.path, p.ref) = ($4, $5, $6)
     union
     select $4, $5, $6 where $3 = 'rule_set'
 ), scoped as materialized (

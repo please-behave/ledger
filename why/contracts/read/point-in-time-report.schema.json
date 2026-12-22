@@ -48,12 +48,15 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["source", "path", "ref", "version", "classes"],
+        "required": ["source", "path", "ref", "version", "registration", "commit", "registered_at", "classes"],
         "properties": {
           "source": { "$ref": "../ingest/rule-set-registration.schema.json#/$defs/source" },
           "path": { "$ref": "../ingest/rule-set-registration.schema.json#/$defs/path" },
           "ref": { "$ref": "../ingest/policy-registration.schema.json#/$defs/branchRef" },
-          "version": { "$ref": "../ingest/rule-set-registration.schema.json#/$defs/version" },
+          "version": { "$ref": "policy-registrations.schema.json#/$defs/version" },
+          "registration": { "$ref": "policy-registrations.schema.json#/$defs/registration" },
+          "commit": { "$ref": "policy-registrations.schema.json#/properties/registrations/items/properties/commit" },
+          "registered_at": { "$ref": "policy-registrations.schema.json#/properties/registrations/items/properties/registered_at" },
           "classes": { "type": "array", "items": { "type": "string" } }
         }
       }
@@ -95,12 +98,15 @@
     "policy": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["source", "path", "ref", "version"],
+      "required": ["source", "path", "ref", "version", "registration", "commit", "registered_at"],
       "properties": {
         "source": { "$ref": "../ingest/rule-set-registration.schema.json#/$defs/source" },
         "path": { "$ref": "../ingest/rule-set-registration.schema.json#/$defs/path" },
         "ref": { "$ref": "../ingest/policy-registration.schema.json#/$defs/branchRef" },
-        "version": { "$ref": "../ingest/rule-set-registration.schema.json#/$defs/version" }
+        "version": { "$ref": "policy-registrations.schema.json#/$defs/version" },
+        "registration": { "$ref": "policy-registrations.schema.json#/$defs/registration" },
+        "commit": { "$ref": "policy-registrations.schema.json#/properties/registrations/items/properties/commit" },
+        "registered_at": { "$ref": "policy-registrations.schema.json#/properties/registrations/items/properties/registered_at" }
       }
     }
   }

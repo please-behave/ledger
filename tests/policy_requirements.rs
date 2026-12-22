@@ -58,11 +58,9 @@ const FRESH: &str = concat!(
                     where a.repository = s.repository and a.execution_points @> array['check']),
             s.source, s.ref, p.version, s.position, t.stage_date, t.minimum_version
      from scoped as s
-     join policy_registrations as p
-       on (p.source, p.path, p.ref, p.version_key) = (s.source, s.path, s.ref, s.version_key)
-     join policy_assignment_stages as t
-       on (t.source, t.path, t.ref, t.version_key, t.position)
-          = (s.source, s.path, s.ref, s.version_key, s.position)
+     join policy_states as p on p.id = s.state_id
+     join policy_state_assignment_stages as t
+       on (t.state_id, t.position) = (s.state_id, s.position)
      order by 1, 2, 4, 5, 7, 8"
 );
 
@@ -116,8 +114,9 @@ const FRESH_WAIVERS: &str = concat!(
     ", evaluation_date as (select date '0001-01-01' as day), ",
     include_str!("../src/policy_evaluation.sql"),
     "
-     select repository, rule_set_id, policy_source, policy_version, reason, expires::text
+     select repository, rule_set_id, policy_source, p.version, reason, expires::text
      from waivers
+     join policy_states as p on p.id = policy_state
      where (repository, rule_set_source, rule_set_path, rule_set_id) in (
          select repository, rule_set_source, rule_set_path, rule_set_id from scoped)
      order by 1, 2"

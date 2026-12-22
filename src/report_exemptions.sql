@@ -2,7 +2,7 @@
 -- monitoring intervals and the waived intervals of each counted Rule Set of the repositories in
 -- scope that intersect the period, newest first. A monitoring interval begins with a `set` event
 -- and ends with the next event of its repository. A waived interval carries the waiver that applied
--- when it began: of the waivers for its repository and Rule Set in the policy versions registered
+-- when it began: of the waivers for its repository and Rule Set in the policy states registered
 -- by then that had not expired, the one that expires last, as the evaluation chooses it.
 history as (
     select s.repository,
@@ -15,33 +15,34 @@ history as (
     from monitoring_events
 ), waivers as (
     select distinct on (i.id) i.id, w.reason, w.expires, p.source, p.path, p.ref, p.version,
-           p.sender
+           p.id as registration, p.commit_sha, p.registered_at, p.sender
     from rule_set_intervals as i
-    join policy_waivers as w
+    join policy_state_waivers as w
       on w.repository = i.repository
      and (w.rule_set_source, w.rule_set_path, w.rule_set_id)
          = (i.rule_set_source, i.rule_set_path, i.rule_set_id)
      and w.expires > (i.valid_from at time zone 'utc')::date
-    join policy_registrations as p
-      on (p.source, p.path, p.ref, p.version_key) = (w.source, w.path, w.ref, w.version_key)
-     and p.registered_at <= i.valid_from
+    join policy_states as p on p.id = w.state_id and p.registered_at <= i.valid_from
     where i.outcome = 'waived'
       and i.valid_from < (select ends from period)
       and (i.valid_until is null or i.valid_until > (select starts from period))
-    order by i.id, w.expires desc, p.registered_at desc
+    order by i.id, w.expires desc, p.registered_at desc, p.id desc
 ), exemptions as (
     select m.mode as kind, m.repository, null::text as rule_set_source,
            null::text as rule_set_path, null::text as rule_set_id, m.valid_from, m.valid_until,
            false as history_start, m.note, m.actor_id, m.actor_name, null::text as reason,
            null::date as expires, null::text as policy_source, null::text as policy_path,
-           null::text as policy_ref, null::text as policy_version, null::text as sender, m.id,
+           null::text as policy_ref, null::text as policy_version,
+           null::bigint as policy_state, null::text as policy_commit,
+           null::timestamptz as policy_registered_at, null::text as sender, m.id,
            0 as source_order
     from monitoring as m
     where m.event = 'set'
     union all
     select 'waived', i.repository, i.rule_set_source, i.rule_set_path, i.rule_set_id,
            i.valid_from, i.valid_until, i.valid_from = h.began, null, null, null, w.reason,
-           w.expires, w.source, w.path, w.ref, w.version, w.sender, i.id, 1
+           w.expires, w.source, w.path, w.ref, w.version, w.registration, w.commit_sha,
+           w.registered_at, w.sender, i.id, 1
     from rule_set_intervals as i
     join history as h on h.repository = i.repository
     left join waivers as w on w.id = i.id
@@ -51,7 +52,11 @@ select kind, repository, rule_set_source, rule_set_path, rule_set_id,
        to_char(valid_from at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as start,
        to_char(valid_until at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as "end",
        history_start, note, actor_id, actor_name, reason, expires::text as expires,
-       policy_source, policy_path, policy_ref, policy_version, sender
+       policy_source, policy_path, policy_ref, policy_version,
+       policy_state::text as policy_registration, policy_commit,
+       to_char(policy_registered_at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
+           as policy_registered_at,
+       sender
 from exemptions
 where valid_from < (select ends from period)
   and (valid_until is null or valid_until > (select starts from period))

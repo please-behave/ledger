@@ -46,10 +46,10 @@ fn empty_document(version: &str) -> Value {
 }
 
 fn entry(document: Value) -> Value {
-    let mut entry = json!({
-        "source": SOURCE, "path": ".", "commit": COMMIT,
-        "version": document["version"]
-    });
+    let mut entry = json!({ "source": SOURCE, "path": ".", "commit": COMMIT });
+    if let Some(version) = document.get("version") {
+        entry["version"] = version.clone();
+    }
     entry["document"] = document;
     entry
 }
@@ -112,8 +112,8 @@ fn source_query(path: &str, branch_ref: &str) -> String {
     format!("{ROUTE}?{query}")
 }
 
-// @verifies REQ-0089: the first registration wins, including equivalent versions.
-// @verifies REQ-0091: reordering leaves the digest unchanged and changed content conflicts.
+// @verifies REQ-0089: a registration equal to the current state, also with an equivalent version, stores nothing, and any other appends a state.
+// @verifies REQ-0091: reordering leaves the digest unchanged, and a document without a version has its own digest.
 #[tokio::test]
 async fn registers_the_digest_vectors_in_request_order() {
     let postgres = migrated_postgres().await;
@@ -129,10 +129,12 @@ async fn registers_the_digest_vectors_in_request_order() {
     let expected: Vec<_> = [
         "created",
         "unchanged",
-        "conflict",
         "created",
         "created",
-        "unchanged",
+        "created",
+        "created",
+        "created",
+        "created",
     ]
     .into_iter()
     .zip(&vectors)
@@ -141,7 +143,8 @@ async fn registers_the_digest_vectors_in_request_order() {
     assert_eq!(actual, expected);
 
     let (sender, commit, document, digest): (String, String, Value, String) = sqlx::query_as(
-        "select sender, commit_sha, document, digest from policy_registrations where version = $1",
+        "select sender, commit_sha, document, digest from policy_states where version = $1
+         order by id limit 1",
     )
     .bind("2.7")
     .fetch_one(&pool)
@@ -153,7 +156,7 @@ async fn registers_the_digest_vectors_in_request_order() {
     assert_eq!(digest, vectors[0].digest);
 }
 
-// @verifies REQ-0089: the numeric version key has one winner under concurrent retry.
+// @verifies REQ-0089: concurrent retries of one state are applied one after another and store it once.
 #[tokio::test]
 async fn concurrent_equivalent_registrations_have_one_winner() {
     let postgres = migrated_postgres().await;
@@ -167,11 +170,115 @@ async fn concurrent_equivalent_registrations_have_one_winner() {
     assert_eq!(kinds, [json!("created"), json!("unchanged")]);
 }
 
-// @verifies REQ-0092: history scopes to the exact source and sorts by numeric version.
+async fn current_and_states(address: SocketAddr, route: String) -> (Value, Vec<Value>) {
+    let (status, body) = history(address, route, Some("1")).await;
+    assert_eq!(status, 200, "{body}");
+    let result: Value = serde_json::from_str(&body).expect("policy history");
+    let listed = result["registrations"]
+        .as_array()
+        .expect("registrations")
+        .clone();
+    (result["current"].clone(), listed)
+}
+
+fn registration_number(state: &Value) -> i64 {
+    state["registration"]
+        .as_str()
+        .and_then(|id| id.parse().ok())
+        .expect("a registration number")
+}
+
+async fn register_at(address: SocketAddr, document: Value, commit: &str) -> Value {
+    let mut item = entry(document);
+    item["commit"] = json!(commit);
+    outcomes(address, batch(vec![item])).await[0]["outcome"].clone()
+}
+
+// @verifies REQ-0089: a new commit of the same content changes nothing, earlier content registered again is current again, and no version is needed.
+// @verifies REQ-0092: the state registered last is listed first and named as current.
+#[tokio::test]
+async fn applies_the_state_registered_last() {
+    let postgres = migrated_postgres().await;
+    let address = start(migrated_pool(&postgres).await).await;
+    let now = sync_now();
+    post_sync(
+        address,
+        "example/*",
+        now,
+        &[inventory_entry(
+            "governance",
+            false,
+            &access("all", now, &[user(1, "pull", false)]),
+        )],
+        &[],
+    )
+    .await;
+    let mut first = empty_document("1.0");
+    first.as_object_mut().expect("a document").remove("version");
+    let mut second = first.clone();
+    second["classes"]["everyone"] = json!({ "type": "all" });
+    let (one, two, three) = ("1".repeat(40), "2".repeat(40), "3".repeat(40));
+
+    assert_eq!(register_at(address, first.clone(), &one).await, "created");
+    assert_eq!(register_at(address, first.clone(), &one).await, "unchanged");
+    assert_eq!(register_at(address, first.clone(), &two).await, "unchanged");
+    assert_eq!(register_at(address, second, &two).await, "created");
+    assert_eq!(register_at(address, first, &three).await, "created");
+
+    let (current, states) = current_and_states(address, source_query(".", REF)).await;
+    assert_eq!(current, states[0]["registration"]);
+    let listed: Vec<_> = states
+        .iter()
+        .map(|state| (state["commit"].clone(), state["version"].clone()))
+        .collect();
+    assert_eq!(
+        listed,
+        [&three, &two, &one].map(|commit| (json!(commit), Value::Null))
+    );
+    assert_eq!(states[0]["digest"], states[2]["digest"]);
+}
+
+// @verifies REQ-0089: concurrent registrations of one source are applied one after another, each against the state before it.
+#[tokio::test]
+async fn concurrent_registrations_of_a_source_are_both_applied() {
+    let postgres = migrated_postgres().await;
+    let address = start(migrated_pool(&postgres).await).await;
+    let now = sync_now();
+    post_sync(
+        address,
+        "example/*",
+        now,
+        &[inventory_entry(
+            "governance",
+            false,
+            &access("all", now, &[user(1, "pull", false)]),
+        )],
+        &[],
+    )
+    .await;
+    for round in 1..6 {
+        let first = batch(vec![entry(empty_document(&format!("{round}.1")))]);
+        let second = batch(vec![entry(empty_document(&format!("{round}.2")))]);
+        let (one, two) = tokio::join!(outcomes(address, first), outcomes(address, second));
+        assert_eq!(one[0]["outcome"], "created");
+        assert_eq!(two[0]["outcome"], "created");
+        let (current, states) = current_and_states(address, source_query(".", REF)).await;
+        assert_eq!(states.len(), round * 2);
+        assert_eq!(current, states[0]["registration"]);
+        assert!(
+            states
+                .windows(2)
+                .all(|pair| { registration_number(&pair[0]) > registration_number(&pair[1]) }),
+            "{states:?}"
+        );
+    }
+}
+
+// @verifies REQ-0092: history scopes to the exact source and lists the latest state first whatever the versions.
 // @verifies REQ-0078: the read requires an authenticated viewer ID.
 // @verifies REQ-0080: a hidden repository's history matches an unknown source.
 #[tokio::test]
-async fn reads_the_highest_version_and_history_for_visible_sources() {
+async fn reads_the_history_of_visible_sources() {
     let postgres = migrated_postgres().await;
     let address = start(migrated_pool(&postgres).await).await;
     let now = sync_now();
@@ -205,10 +312,13 @@ async fn reads_the_highest_version_and_history_for_visible_sources() {
     let (status, body) = history(address, route.clone(), Some("1")).await;
     assert_eq!(status, 200, "{body}");
     let result: Value = serde_json::from_str(&body).expect("policy history");
-    assert_eq!(result["highest_version"], versions[3]);
+    assert_eq!(
+        result["current"],
+        result["registrations"][0]["registration"]
+    );
     let rows = result["registrations"].as_array().expect("registrations");
     assert_eq!(rows.len(), versions.len());
-    for (row, index) in rows.iter().zip([3, 0, 2, 1]) {
+    for (row, index) in rows.iter().zip([3, 2, 1, 0]) {
         assert_eq!(row["version"], versions[index]);
         assert_eq!(row["commit"], COMMIT);
         assert_eq!(row["digest"], receipts[index]["digest"]);
@@ -223,7 +333,7 @@ async fn reads_the_highest_version_and_history_for_visible_sources() {
     assert_eq!(hidden.0, 200);
     assert_eq!(
         serde_json::from_str::<Value>(&hidden.1).expect("empty history"),
-        json!({ "highest_version": null, "registrations": [] })
+        json!({ "current": null, "registrations": [] })
     );
     assert_eq!(history(address, route, None).await.0, 400);
     assert_eq!(
@@ -275,7 +385,7 @@ fn detail_validator() -> jsonschema::Validator {
         .expect("the schema")
 }
 
-// @verifies REQ-0141: a registered version is returned whole as registered, with the case of its identities, and a numeric version names it.
+// @verifies REQ-0141: a state is returned whole as registered, with the case of its identities, and its registration or a numeric version names it.
 // @verifies REQ-0078: the read requires an authenticated viewer ID.
 // @verifies REQ-0080: a hidden repository's registration reads as unknown.
 #[tokio::test]
@@ -341,6 +451,28 @@ async fn reads_one_registered_version_whole() {
         history(address, detail_query("3.1"), Some("1")).await.1,
         body
     );
+    let registration = found["registration"].as_str().expect("a registration");
+    let by_registration =
+        detail_query("3.1").replace("version=3.1", &format!("registration={registration}"));
+    assert_eq!(
+        history(address, by_registration.clone(), Some("1")).await.1,
+        body
+    );
+    let unregistered = detail_query("3.1").replace("version=3.1", "registration=999");
+    assert_eq!(history(address, unregistered, Some("1")).await.0, 404);
+    for route in [
+        format!("{by_registration}&version=3.1"),
+        detail_query("3.1").replace("version=3.1", "registration=0"),
+        detail_query("3.1").replace("version=3.1", "registration=01"),
+        detail_query("3.1").replace("version=3.1", "registration=x"),
+    ] {
+        assert_eq!(
+            history(address, route.clone(), Some("1")).await.0,
+            400,
+            "{route}"
+        );
+    }
+
     let (status, body) = history(address, detail_query("4.0"), Some("1")).await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(
@@ -401,6 +533,27 @@ async fn rejects_invalid_policy_batches_before_storage() {
         submit_raw(address, " ".repeat(2 * 1024 * 1024 + 1)).await.0,
         413
     );
+}
+
+// @verifies REQ-0090: the entry and the document carry the same version or neither does.
+#[tokio::test]
+async fn rejects_a_version_that_only_one_of_entry_and_document_carries() {
+    let pool = database::connect_lazily("postgres://unused@127.0.0.1:1/unused").expect("lazy pool");
+    let address = start(pool).await;
+    let item = entry(empty_document("1.0"));
+    for pointer in ["", "/document"] {
+        let mut invalid = item.clone();
+        invalid
+            .pointer_mut(pointer)
+            .and_then(Value::as_object_mut)
+            .expect(pointer)
+            .remove("version");
+        assert_eq!(
+            submit(address, batch(vec![invalid])).await.0,
+            400,
+            "{pointer}"
+        );
+    }
 }
 
 // @verifies REQ-0090: registration validates attribute names against the storage bounds.

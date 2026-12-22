@@ -4,6 +4,7 @@ mod support {
     pub mod kept_requirements;
     pub mod migrated;
     pub mod normalized_policies;
+    pub mod policy_states;
     pub mod postgres;
 }
 
@@ -16,7 +17,8 @@ use std::net::SocketAddr;
 use support::http_get_as::get_as;
 use support::kept_requirements::keep_policy_requirements;
 use support::migrated::{migrated_pool, migrated_postgres};
-use support::normalized_policies::normalize_policy_registrations;
+use support::normalized_policies::normalize_policy_states;
+use support::policy_states::without_state;
 use tokio::net::TcpListener;
 
 const POLICY: &str = "github.com/governance/policies";
@@ -26,6 +28,38 @@ const SETS: &str = "github.com/standards/sets";
 
 fn day(offset: i64) -> String {
     (Utc::now().date_naive() + TimeDelta::days(offset)).to_string()
+}
+
+fn read_validator(name: &str) -> jsonschema::Validator {
+    let contracts = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("why/contracts");
+    let load = |path: std::path::PathBuf| -> Value {
+        serde_json::from_str(&std::fs::read_to_string(path).expect("a schema")).expect("JSON")
+    };
+    let mut registry = jsonschema::Registry::new();
+    for api in ["read", "ingest"] {
+        for file in std::fs::read_dir(contracts.join(api)).expect("the contracts") {
+            let path = file.expect("an entry").path();
+            let file = path
+                .file_name()
+                .and_then(|file| file.to_str())
+                .expect("a name");
+            if file.ends_with(".schema.json") {
+                registry = registry
+                    .add(
+                        format!("https://schemas.test/{api}/{file}"),
+                        load(path.clone()),
+                    )
+                    .expect("a resource");
+            }
+        }
+    }
+    let registry = registry.prepare().expect("the registry");
+    jsonschema::options()
+        .with_base_uri(format!("https://schemas.test/read/{name}.schema.json"))
+        .with_registry(&registry)
+        .should_validate_formats(true)
+        .build(&load(contracts.join(format!("read/{name}.schema.json"))))
+        .expect("a valid schema")
 }
 
 struct World {
@@ -154,9 +188,9 @@ impl World {
         waivers: Value,
     ) {
         sqlx::query(
-            "insert into policy_registrations
-                 (source, path, ref, version, commit_sha, document, digest, sender)
-             values ($1, '.', $2, $3, $4, $5, 'v2:sha256:' || md5($1 || $3), 'cockpit')",
+            "insert into policy_states
+                 (source, path, ref, version, commit_sha, document, digest, sender, became_current)
+             values ($1, '.', $2, $3, $4, $5, 'v2:sha256:' || md5($1 || $3), 'cockpit', true)",
         )
         .bind(source)
         .bind(REF)
@@ -169,7 +203,7 @@ impl World {
         .execute(&self.pool)
         .await
         .expect("register the policy");
-        normalize_policy_registrations(&self.pool)
+        normalize_policy_states(&self.pool)
             .await
             .expect("normalize");
     }
@@ -199,34 +233,12 @@ impl World {
         assert_eq!(status, 200, "{body}");
         let body: Value = serde_json::from_str(&body).expect("a JSON body");
         let schema = match path_of(&body_path) {
-            "/v1/repositories/policy" => {
-                include_str!("../why/contracts/read/repository-policy.schema.json")
-            }
-            "/v1/repositories/overview" => {
-                include_str!("../why/contracts/read/repository-overview.schema.json")
-            }
-            "/v1/policy-bindings/summary" => {
-                include_str!("../why/contracts/read/policy-summary.schema.json")
-            }
+            "/v1/repositories/policy" => "repository-policy",
+            "/v1/repositories/overview" => "repository-overview",
+            "/v1/policy-bindings/summary" => "policy-summary",
             other => panic!("no schema for {other}"),
         };
-        let registry = jsonschema::Registry::new()
-            .add(
-                "https://schemas.test/repository-overview.schema.json",
-                serde_json::from_str::<Value>(include_str!(
-                    "../why/contracts/read/repository-overview.schema.json"
-                ))
-                .expect("a schema"),
-            )
-            .expect("add the overview schema")
-            .prepare()
-            .expect("prepare the registry");
-        let validator = jsonschema::options()
-            .with_base_uri("https://schemas.test/")
-            .with_registry(&registry)
-            .should_validate_formats(true)
-            .build(&serde_json::from_str(schema).expect("a schema"))
-            .expect("a valid schema");
+        let validator = read_validator(schema);
         assert!(validator.is_valid(&body), "{body}");
         body
     }
@@ -391,7 +403,7 @@ async fn every_outcome_and_readiness_is_evaluated_against_the_newest_check_attes
     assert_eq!(failing["bound_version"], "2.0");
     assert_eq!(failing["non_passing_members"][0]["status"], "FAIL");
     assert_eq!(
-        failing["minimum"],
+        without_state(failing.clone())["minimum"],
         json!({
             "version": "2.0", "date": day(-1),
             "policy": { "source": POLICY, "path": ".", "ref": REF, "version": "1.0" },
@@ -441,7 +453,7 @@ async fn a_stage_is_in_force_from_its_date_and_announced_before() {
         json!([{ "date": day(1), "minimum_version": "1.0", "ready": false }])
     );
 
-    sqlx::query("update policy_assignment_stages set stage_date = $1::date")
+    sqlx::query("update policy_state_assignment_stages set stage_date = $1::date")
         .bind(day(0))
         .execute(&world.pool)
         .await
@@ -944,7 +956,7 @@ async fn each_assignment_is_judged_against_its_own_stage_and_a_stage_takes_force
     assert_eq!(assignments[1]["next"]["not_ready"], 1);
 
     sqlx::query(
-        "update policy_assignment_stages set stage_date = $1::date where minimum_version = '3.0'",
+        "update policy_state_assignment_stages set stage_date = $1::date where minimum_version = '3.0'",
     )
     .bind(day(0))
     .execute(&world.pool)
@@ -1296,7 +1308,7 @@ async fn classes_and_waivers_name_repositories_in_any_case() {
         .expect("keep the requirements");
 
     let values: Vec<String> =
-        sqlx::query_scalar("select value from policy_class_values where class_id = 'listed'")
+        sqlx::query_scalar("select value from policy_state_class_values where class_id = 'listed'")
             .fetch_all(&world.pool)
             .await
             .expect("read the class values");
@@ -1375,14 +1387,14 @@ async fn a_waiver_in_force_waives_its_repository_and_rule_set_until_it_expires()
         ]
     );
     assert_eq!(
-        forked[0]["waiver"],
+        without_state(forked[0].clone())["waiver"],
         json!({
             "reason": "Upstream decides.", "expires": day(20), "policy": policy(EXCEPTIONS),
             "ready": false
         })
     );
     assert_eq!(
-        forked[1]["waiver"],
+        without_state(forked[1].clone())["waiver"],
         json!({
             "reason": "Fork without releases.", "expires": day(10), "policy": policy(POLICY),
             "ready": false
@@ -2026,7 +2038,7 @@ async fn a_forecast_stage_date_that_passes_becomes_the_interval_in_force() {
     // Three days pass: the stage and the forecast move into the past.
     sqlx::raw_sql(
         "update repository_state_intervals set valid_from = valid_from - interval '3 days';
-         update policy_assignment_stages set stage_date = stage_date - 3;",
+         update policy_state_assignment_stages set stage_date = stage_date - 3;",
     )
     .execute(&world.pool)
     .await

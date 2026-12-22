@@ -15,7 +15,7 @@ The evaluation is the one of the [repository policy read](repository-policy.md)
 as it stood at the end of the day:
 
 - `policies`: the policies whose binding by the repository's owner was in force
-  then, ordered by source, path and ref, each at the highest version registered
+  then, ordered by source, path and ref, each in the state that was current
   by then, with the identifiers of its `classes` that the repository belonged
   to. Property classes use the properties last observed by then. Whether the
   repository is archived or a fork has no history and is taken as it is now.

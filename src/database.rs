@@ -783,33 +783,57 @@ pub(crate) async fn register_policy(
     digest: String,
     config: &OverviewConfig,
 ) -> Result<Outcome, sqlx::Error> {
-    let mut transaction = pool.begin().await?;
-    let inserted = sqlx::query(
-        "insert into policy_registrations
-         (source, path, ref, version, commit_sha, document, digest, sender)
-         values ($1, $2, $3, $4, $5, $6, $7, $8)
-         on conflict (source, path, ref, version_key) do nothing",
-    )
-    .bind(&policy.source)
-    .bind(&policy.path)
-    .bind(branch_ref)
-    .bind(&policy.version)
-    .bind(&policy.commit)
-    .bind(Json(&policy.document))
-    .bind(&digest)
-    .bind(sender)
-    .execute(&mut *transaction)
-    .await?;
-    let outcome = if inserted.rows_affected() == 1 {
-        policy_normalization::store(
-            &mut transaction,
-            &policy.source,
-            &policy.path,
-            branch_ref,
-            &policy.version,
-            &policy.document,
+    // The time of a state is that of its transaction, as of the history it records. A transaction
+    // that began before the current state was registered starts over, so that times follow the
+    // order of the registrations.
+    let (mut transaction, current) = loop {
+        let mut transaction = pool.begin().await?;
+        // Registrations of one source are applied one after another.
+        sqlx::query(
+            "select pg_advisory_xact_lock(hashtextextended(
+                 'policy-source/' || jsonb_build_array($1::text, $2::text, $3::text)::text, 0))",
         )
+        .bind(&policy.source)
+        .bind(&policy.path)
+        .bind(branch_ref)
+        .execute(&mut *transaction)
         .await?;
+        let current: Option<(String, bool)> = sqlx::query_as(
+            "select digest, registered_at >= now() from policy_states
+             where (source, path, ref) = ($1, $2, $3) and became_current
+             order by registered_at desc, id desc
+             limit 1",
+        )
+        .bind(&policy.source)
+        .bind(&policy.path)
+        .bind(branch_ref)
+        .fetch_optional(&mut *transaction)
+        .await?;
+        match current {
+            Some((current, true)) if current != digest => transaction.rollback().await?,
+            current => break (transaction, current.map(|(digest, _)| digest)),
+        }
+    };
+    let outcome = if current.as_ref() == Some(&digest) {
+        OutcomeKind::Unchanged
+    } else {
+        let state: i64 = sqlx::query_scalar(
+            "insert into policy_states
+             (source, path, ref, version, commit_sha, document, digest, sender, became_current)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, true)
+             returning id",
+        )
+        .bind(&policy.source)
+        .bind(&policy.path)
+        .bind(branch_ref)
+        .bind(&policy.version)
+        .bind(&policy.commit)
+        .bind(Json(&policy.document))
+        .bind(&digest)
+        .bind(sender)
+        .fetch_one(&mut *transaction)
+        .await?;
+        policy_normalization::store(&mut transaction, state, &policy.document).await?;
         policy_requirements::keep(
             &mut transaction,
             &policy_requirements::Selection::BoundTo {
@@ -821,44 +845,32 @@ pub(crate) async fn register_policy(
         )
         .await?;
         OutcomeKind::Created
-    } else {
-        // A fresh snapshot can see the concurrent insert that won the unique index.
-        let stored_digest: String = sqlx::query_scalar(
-            "select digest from policy_registrations
-             where (source, path, ref, version_key) = ($1, $2, $3, $4::text[]::numeric[])",
-        )
-        .bind(&policy.source)
-        .bind(&policy.path)
-        .bind(branch_ref)
-        .bind(version_parts(&policy.version).as_slice())
-        .fetch_one(&mut *transaction)
-        .await?;
-        if stored_digest == digest {
-            OutcomeKind::Unchanged
-        } else {
-            OutcomeKind::Conflict
-        }
     };
     transaction.commit().await?;
     Ok(Outcome { outcome, digest })
 }
 
 #[derive(Serialize, FromRow)]
-pub(crate) struct PolicyVersion {
-    pub version: String,
+pub(crate) struct PolicyState {
+    pub registration: String,
+    version: Option<String>,
     commit: String,
     digest: String,
     registered_at: chrono::DateTime<chrono::Utc>,
+    #[serde(skip)]
+    pub became_current: bool,
 }
 
+/// The states of a policy source, the one registered last first.
 pub(crate) async fn policy_registrations(
     pool: &PgPool,
     source: &PolicySource,
-) -> Result<Vec<PolicyVersion>, sqlx::Error> {
+) -> Result<Vec<PolicyState>, sqlx::Error> {
     sqlx::query_as(
-        "select version, commit_sha as commit, digest, registered_at
-         from policy_registrations where (source, path, ref) = ($1, $2, $3)
-         order by version_key desc",
+        "select id::text as registration, version, commit_sha as commit, digest, registered_at,
+                became_current
+         from policy_states where (source, path, ref) = ($1, $2, $3)
+         order by registered_at desc, id desc",
     )
     .bind(&source.source)
     .bind(&source.path)
@@ -874,28 +886,48 @@ pub(crate) struct PolicyRegistration {
     #[serde(rename = "ref")]
     #[sqlx(rename = "ref")]
     branch_ref: String,
-    version: String,
+    registration: String,
+    version: Option<String>,
     commit: String,
     digest: String,
     registered_at: chrono::DateTime<chrono::Utc>,
     document: Json<Value>,
 }
 
-/// The registered version of a policy source that `version` names numerically, whole.
+/// How a read names one state of a policy source.
+pub(crate) enum StateName {
+    Registration(i64),
+    /// A version, matched numerically. Of several states with it, the one current last applies.
+    Version(String),
+}
+
+/// The state of a policy source that `name` names, whole.
 pub(crate) async fn policy_registration(
     pool: &PgPool,
     source: &PolicySource,
-    version: &str,
+    name: &StateName,
 ) -> Result<Option<PolicyRegistration>, sqlx::Error> {
-    sqlx::query_as(
-        "select source, path, ref, version, commit_sha as commit, digest, registered_at, document
-         from policy_registrations
-         where (source, path, ref, version_key) = ($1, $2, $3, $4::text[]::numeric[])",
-    )
+    let (registration, version) = match name {
+        StateName::Registration(registration) => (Some(*registration), None),
+        StateName::Version(version) => (None, Some(version_parts(version).to_vec())),
+    };
+    sqlx::query_as(concat!(
+        "select source, path, ref, id::text as registration, version, commit_sha as commit,
+                digest, registered_at, document
+         from policy_states
+         where (source, path, ref) = ($1, $2, $3)
+           and ($4::bigint is null or id = $4)
+           and ($5::text[] is null or ",
+        version_key!("version"),
+        " = $5::text[]::numeric[])
+         order by became_current desc, registered_at desc, id desc
+         limit 1",
+    ))
     .bind(&source.source)
     .bind(&source.path)
     .bind(&source.branch_ref)
-    .bind(version_parts(version).as_slice())
+    .bind(registration)
+    .bind(version)
     .fetch_optional(pool)
     .await
 }

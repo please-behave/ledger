@@ -1899,6 +1899,37 @@ async fn attestation_reads_return_the_reported_commit_and_agent() {
             )),
         )
         .unwrap()
+        .add(
+            "https://ledger.example/policy-registrations.schema.json",
+            schema(include_str!(
+                "../why/contracts/read/policy-registrations.schema.json"
+            )),
+        )
+        .unwrap()
+        .add(
+            "https://ledger.example/ingest/rule-set-registration.schema.json",
+            schema(include_str!(
+                "../why/contracts/ingest/rule-set-registration.schema.json"
+            )),
+        )
+        .unwrap()
+        .add(
+            "https://ledger.example/ingest/policy-registration-receipt.schema.json",
+            schema(include_str!(
+                "../why/contracts/ingest/policy-registration-receipt.schema.json"
+            )),
+        )
+        .unwrap()
+        .add(
+            "https://ledger.example/rule.schema.json",
+            schema(include_str!("../why/contracts/read/rule.schema.json")),
+        )
+        .unwrap()
+        .add(
+            "https://ledger.example/rules.schema.json",
+            schema(include_str!("../why/contracts/read/rules.schema.json")),
+        )
+        .unwrap()
         .prepare()
         .unwrap();
     let history = jsonschema::draft202012::options()

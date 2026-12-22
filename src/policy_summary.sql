@@ -1,5 +1,5 @@
 -- Requires the CTEs of `policy_scope.sql`, `policy_assignment_state.sql` and `policy_outcome.sql`
--- for the visible repositories of one owner: the bound policies at their highest versions with
+-- for the visible repositories of one owner: the bound policies at their current states with
 -- their classes and the member count of each, for an attribute class also the number of
 -- repositories it could select whose properties are unknown, and each assignment with the stage
 -- in force, the repositories in its scope, the outcomes against it and the readiness for its next
@@ -36,20 +36,21 @@ scope_counts as materialized (
     group by policy_source, policy_path, policy_ref, assignment
 )
 select coalesce(jsonb_agg(jsonb_build_object(
-    'source', a.source, 'path', a.path, 'ref', a.ref, 'version', a.version,
+    'source', a.source, 'path', a.path, 'ref', a.ref, 'version', p.version,
+    'registration', p.id::text, 'commit', p.commit_sha,
+    'registered_at', to_char(p.registered_at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
     'classes', (
         select coalesce(jsonb_agg(jsonb_build_object(
             'id', c.class_id, 'type', c.type,
             'members', (
                 select count(*) from members as m
-                where (m.source, m.path, m.ref, m.version_key, m.class_id)
-                      = (c.source, c.path, c.ref, c.version_key, c.class_id)
+                where (m.state_id, m.class_id) = (c.state_id, c.class_id)
             )
         ) || case when c.type = 'attribute' then jsonb_build_object(
             'unknown', (select repositories from unknown_properties)) else '{}'::jsonb end
         order by c.class_id), '[]'::jsonb)
-        from policy_classes as c
-        where (c.source, c.path, c.ref, c.version_key) = (a.source, a.path, a.ref, a.version_key)
+        from policy_state_classes as c
+        where c.state_id = a.state_id
     ),
     'assignments', (
         select coalesce(jsonb_agg(jsonb_build_object(
@@ -57,9 +58,8 @@ select coalesce(jsonb_agg(jsonb_build_object(
             'set', jsonb_build_object('source', g.rule_set_source, 'path', g.rule_set_path, 'id', g.rule_set_id),
             'classes', (
                 select coalesce(jsonb_agg(ac.class_id order by ac.class_id), '[]'::jsonb)
-                from policy_assignment_classes as ac
-                where (ac.source, ac.path, ac.ref, ac.version_key, ac.position)
-                      = (g.source, g.path, g.ref, g.version_key, g.position)
+                from policy_state_assignment_classes as ac
+                where (ac.state_id, ac.position) = (g.state_id, g.position)
             ),
             'stage', case when current_stage.stage_date is not null then jsonb_build_object(
                 'date', current_stage.stage_date::text, 'minimum_version', current_stage.minimum_version) end,
@@ -72,32 +72,31 @@ select coalesce(jsonb_agg(jsonb_build_object(
                 'date', next_stage.stage_date::text, 'minimum_version', next_stage.minimum_version,
                 'ready', coalesce(r.ready, 0), 'not_ready', coalesce(r.not_ready, 0)) end
         ) order by g.position), '[]'::jsonb)
-        from policy_assignments as g
+        from policy_state_assignments as g
         left join lateral (
             select t.stage_date, t.minimum_version
-            from policy_assignment_stages as t
-            where (t.source, t.path, t.ref, t.version_key, t.position)
-                  = (g.source, g.path, g.ref, g.version_key, g.position)
+            from policy_state_assignment_stages as t
+            where (t.state_id, t.position) = (g.state_id, g.position)
               and t.stage_date <= (select day from assignment_today)
             order by t.stage_date desc
             limit 1
         ) as current_stage on true
         left join lateral (
             select t.stage_date, t.minimum_version
-            from policy_assignment_stages as t
-            where (t.source, t.path, t.ref, t.version_key, t.position)
-                  = (g.source, g.path, g.ref, g.version_key, g.position)
+            from policy_state_assignment_stages as t
+            where (t.state_id, t.position) = (g.state_id, g.position)
               and t.stage_date > (select day from assignment_today)
             order by t.stage_date
             limit 1
         ) as next_stage on true
         left join scope_counts as sc
-          on (sc.policy_source, sc.policy_path, sc.policy_ref, sc.assignment) = (g.source, g.path, g.ref, g.position)
+          on (sc.policy_source, sc.policy_path, sc.policy_ref, sc.assignment) = (a.source, a.path, a.ref, g.position)
         left join outcome_counts as oc
-          on (oc.policy_source, oc.policy_path, oc.policy_ref, oc.assignment) = (g.source, g.path, g.ref, g.position)
+          on (oc.policy_source, oc.policy_path, oc.policy_ref, oc.assignment) = (a.source, a.path, a.ref, g.position)
         left join readiness as r
-          on (r.policy_source, r.policy_path, r.policy_ref, r.assignment) = (g.source, g.path, g.ref, g.position)
-        where (g.source, g.path, g.ref, g.version_key) = (a.source, a.path, a.ref, a.version_key)
+          on (r.policy_source, r.policy_path, r.policy_ref, r.assignment) = (a.source, a.path, a.ref, g.position)
+        where g.state_id = a.state_id
     )
 ) order by a.source, a.path, a.ref), '[]'::jsonb)
 from active as a
+join policy_states as p on p.id = a.state_id

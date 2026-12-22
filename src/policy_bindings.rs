@@ -226,7 +226,9 @@ struct BindingDetails {
 
 #[derive(Deserialize, Serialize)]
 struct Registration {
-    version: String,
+    #[serde(rename = "registration")]
+    id: String,
+    version: Option<String>,
     commit: String,
     registered_at: DateTime<Utc>,
 }
@@ -278,7 +280,7 @@ pub(crate) async fn read(
     let bindings = sqlx::query_as(
         "select jsonb_build_object('source', latest.source, 'path', latest.path, 'ref', latest.ref) as policy,
                 latest.actor_id::text as actor, latest.actor_name, latest.occurred_at,
-                to_jsonb(registration) as registration
+                to_jsonb(state) as registration
          from (
              select distinct on (source, path, ref)
                     source, path, ref, event, actor_id, actor_name, occurred_at
@@ -286,12 +288,13 @@ pub(crate) async fn read(
              order by source, path, ref, id desc
          ) as latest
          left join lateral (
-             select version, commit_sha as commit, registered_at
-             from policy_registrations
+             select id::text as registration, version, commit_sha as commit, registered_at
+             from policy_states
              where (source, path, ref) = (latest.source, latest.path, latest.ref)
-             order by version_key desc
+               and became_current
+             order by registered_at desc, id desc
              limit 1
-         ) as registration on true
+         ) as state on true
          where latest.event = 'bound'
          order by latest.source, latest.path, latest.ref",
     )

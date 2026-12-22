@@ -1,16 +1,16 @@
 id: REQ-0098
-name: Store Policy Registrations as Classes, Assignments and Stages
+name: Store Policy States as Classes, Assignments and Stages
 area: policies
 description: >-
-  In the transaction that appends a policy registration, the ledger must write
-  one row for each class of its document, with the selector type and, for an
+  In the transaction that appends a policy state, the ledger must write one
+  row for each class of its document, with the selector type and, for an
   attribute class, the attribute name, one row for each value of an attribute
-  class or distinct lowercase repository of a repository list, one row for each assignment at its
-  position in the document with its Rule Set identity, one row for each class
-  an assignment references, and one row for each of its stages with the date
-  and minimum version, and one row for each waiver with its lowercase repository, Rule
-  Set, reason and expiry date. A repeated or conflicting registration must leave the
-  rows of the first registration unchanged.
+  class or distinct lowercase repository of a repository list, one row for
+  each assignment at its position in the document with its Rule Set identity,
+  one row for each class an assignment references, one row for each of its
+  stages with the date and minimum version, and one row for each waiver with
+  its lowercase repository, Rule Set, reason and expiry date. The rows of an
+  earlier state must stay unchanged.
 rationale: >-
   Evaluating repositories against policies needs the selectors, assignments
   and stages as rows that can be joined and indexed, while the stored document
@@ -18,3 +18,4 @@ rationale: >-
 decisions:
   - why:DEC-0044
   - DEC-0011
+  - why:DEC-0053

@@ -31,7 +31,7 @@ A waived interval, of `kind` `waived`, is an interval in which a counted Rule
 Set had the outcome `waived`, with its `set` and `history_start` as in the
 [violation duration report](violation-report.md). `waiver` is the waiver that
 applied when it began: of the waivers for the repository and Rule Set in the
-policy versions registered by then that had not expired, the one that expires
+policy states registered by then that had not expired, the one that expires
 last. It carries the `reason`, the `expires` date, the `policy` version and
 the `sender` that registered it, or is `null` when no such waiver is stored.
 

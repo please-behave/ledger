@@ -3,9 +3,8 @@ sets as (
 ), future as (
     select distinct s.repository, s.rule_set_source, s.rule_set_path, s.rule_set_id, t.stage_date
     from scoped as s
-    join policy_assignment_stages as t
-      on (t.source, t.path, t.ref, t.version_key) = (s.source, s.path, s.ref, s.version_key)
-     and t.position = s.position
+    join policy_state_assignment_stages as t
+      on (t.state_id, t.position) = (s.state_id, s.position)
     where t.stage_date > (statement_timestamp() at time zone 'utc')::date
 ), effective as (
     select f.*, merged.minimum_version, merged.minimum_version_key
@@ -13,16 +12,15 @@ sets as (
     cross join lateral (
         select t.minimum_version, t.minimum_version_key
         from (
-            select distinct source, path, ref, version_key, position
+            select distinct state_id, position
             from scoped as s
             where (s.repository, s.rule_set_source, s.rule_set_path, s.rule_set_id)
                   = (f.repository, f.rule_set_source, f.rule_set_path, f.rule_set_id)
         ) as a
         cross join lateral (
             select minimum_version, minimum_version_key
-            from policy_assignment_stages as u
-            where (u.source, u.path, u.ref, u.version_key, u.position)
-                  = (a.source, a.path, a.ref, a.version_key, a.position)
+            from policy_state_assignment_stages as u
+            where (u.state_id, u.position) = (a.state_id, a.position)
               and u.stage_date <= f.stage_date
             order by u.stage_date desc
             limit 1
@@ -83,16 +81,15 @@ sets as (
     left join lateral (
         select t.minimum_version_key
         from (
-            select distinct source, path, ref, version_key, position
+            select distinct state_id, position
             from scoped as s
             where (s.repository, s.rule_set_source, s.rule_set_path, s.rule_set_id)
                   = (w.repository, w.rule_set_source, w.rule_set_path, w.rule_set_id)
         ) as a
         cross join lateral (
             select minimum_version_key
-            from policy_assignment_stages as u
-            where (u.source, u.path, u.ref, u.version_key, u.position)
-                  = (a.source, a.path, a.ref, a.version_key, a.position)
+            from policy_state_assignment_stages as u
+            where (u.state_id, u.position) = (a.state_id, a.position)
               and u.stage_date <= w.expires
             order by u.stage_date desc
             limit 1
@@ -106,7 +103,10 @@ select coalesce(jsonb_agg(jsonb_build_object(
     'minimum', case when e.outcome is not null then jsonb_build_object(
         'version', e.minimum_version, 'date', e.stage_date::text,
         'policy', jsonb_build_object('source', e.policy_source, 'path', e.policy_path,
-                                     'ref', e.policy_ref, 'version', e.policy_version),
+                                     'ref', e.policy_ref, 'version', m.version,
+                                     'registration', m.id::text, 'commit', m.commit_sha,
+                                     'registered_at', to_char(m.registered_at at time zone 'utc',
+                                                              'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')),
         'assignment', e.assignment) end,
     'bound_version', e.bound_version,
     'outcome', e.outcome,
@@ -115,7 +115,10 @@ select coalesce(jsonb_agg(jsonb_build_object(
     'waiver', case when w.repository is not null then jsonb_build_object(
         'reason', w.reason, 'expires', w.expires::text,
         'policy', jsonb_build_object('source', w.policy_source, 'path', w.policy_path,
-                                     'ref', w.policy_ref, 'version', w.policy_version),
+                                     'ref', w.policy_ref, 'version', x.version,
+                                     'registration', x.id::text, 'commit', x.commit_sha,
+                                     'registered_at', to_char(x.registered_at at time zone 'utc',
+                                                              'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')),
         'ready', w.ready) end,
     'announced', coalesce((
         select jsonb_agg(jsonb_build_object(
@@ -133,6 +136,8 @@ left join evaluated as e
 left join waiver_readiness as w
   on (w.repository, w.rule_set_source, w.rule_set_path, w.rule_set_id)
      = (s.repository, s.rule_set_source, s.rule_set_path, s.rule_set_id)
+left join policy_states as m on m.id = e.policy_state
+left join policy_states as x on x.id = w.policy_state
 -- The interval in force is the newest one of the Rule Set that has begun. It dates the outcome only
 -- when it records the same one, which it does not before the history began.
 left join lateral (

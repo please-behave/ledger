@@ -703,6 +703,9 @@ struct ExemptionRow {
     policy_path: Option<String>,
     policy_ref: Option<String>,
     policy_version: Option<String>,
+    policy_registration: Option<String>,
+    policy_commit: Option<String>,
+    policy_registered_at: Option<String>,
     sender: Option<String>,
 }
 
@@ -720,7 +723,10 @@ impl ExemptionRow {
                     "reason": reason, "expires": self.expires,
                     "policy": {
                         "source": self.policy_source, "path": self.policy_path,
-                        "ref": self.policy_ref, "version": self.policy_version
+                        "ref": self.policy_ref, "version": self.policy_version,
+                        "registration": self.policy_registration,
+                        "commit": self.policy_commit,
+                        "registered_at": self.policy_registered_at
                     },
                     "sender": self.sender
                 })

@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use ledger::{backfill, config, database, http, repository_days};
+use ledger::{backfill, config, database, http, policy_state_copy, repository_days};
 use tokio::net::TcpListener;
 
 #[derive(Parser)]
@@ -47,6 +47,13 @@ async fn migrate() -> Result<()> {
         );
     }
     tracing::info!("the migrations are applied");
+    let copied = policy_state_copy::copy_registrations(&pool).await?;
+    if copied > 0 {
+        tracing::info!(
+            registrations = copied,
+            "copied the policy registrations into policy states"
+        );
+    }
     Ok(())
 }
 

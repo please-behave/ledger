@@ -13,12 +13,15 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["source", "path", "ref", "version", "classes", "assignments", "waivers"],
+        "required": ["source", "path", "ref", "version", "registration", "commit", "registered_at", "classes", "assignments", "waivers"],
         "properties": {
           "source": { "$ref": "policy-summary.schema.json#/$defs/policy/properties/source" },
           "path": { "$ref": "policy-summary.schema.json#/$defs/policy/properties/path" },
           "ref": { "$ref": "policy-summary.schema.json#/$defs/policy/properties/ref" },
           "version": { "$ref": "policy-summary.schema.json#/$defs/policy/properties/version" },
+          "registration": { "$ref": "policy-summary.schema.json#/$defs/policy/properties/registration" },
+          "commit": { "$ref": "policy-summary.schema.json#/$defs/policy/properties/commit" },
+          "registered_at": { "$ref": "policy-summary.schema.json#/$defs/policy/properties/registered_at" },
           "classes": {
             "type": "array",
             "items": {

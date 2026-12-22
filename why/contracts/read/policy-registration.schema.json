@@ -7,6 +7,7 @@
     "source",
     "path",
     "ref",
+    "registration",
     "version",
     "commit",
     "digest",
@@ -23,8 +24,11 @@
     "ref": {
       "$ref": "../ingest/policy-registration.schema.json#/$defs/branchRef"
     },
+    "registration": {
+      "$ref": "policy-registrations.schema.json#/$defs/registration"
+    },
     "version": {
-      "$ref": "policy-registrations.schema.json#/properties/registrations/items/properties/version"
+      "$ref": "policy-registrations.schema.json#/$defs/version"
     },
     "commit": {
       "$ref": "policy-registrations.schema.json#/properties/registrations/items/properties/commit"

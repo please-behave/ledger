@@ -36,7 +36,6 @@
         "source",
         "path",
         "commit",
-        "version",
         "document"
       ],
       "properties": {

@@ -230,7 +230,7 @@ async fn main() -> Result<()> {
     } else {
         refresh_read_times(&pool).await?;
     }
-    let normalized = normalized_policies::normalize_policy_registrations(&pool).await?;
+    let normalized = normalized_policies::normalize_policy_states(&pool).await?;
     seed_policy_period_releases(&pool).await?;
     rebuilt_current_state::rebuild_current_state(&pool).await?;
     backfill::run_pending(&pool, &OverviewConfig::default()).await?;
@@ -660,8 +660,8 @@ async fn analyze(pool: &PgPool) -> Result<()> {
          repository_current_deployments, repository_current_heads, repository_current_evidenced_heads, repository_current_observation_gaps, \
          repository_current_rule_set_completeness, repository_policy_requirements, \
          repository_policy_requirement_stages, repository_policy_summaries, repository_state_intervals, repository_monitoring_events, repository_days, rule_result_days, rule_result_totals, rule_registrations, rule_set_registrations, \
-         policy_registrations, policy_classes, policy_class_values, policy_assignments, \
-         policy_assignment_classes, policy_assignment_stages, policy_waivers, \
+         policy_states, policy_state_classes, policy_state_class_values, policy_state_assignments, \
+         policy_state_assignment_classes, policy_state_assignment_stages, policy_state_waivers, \
          repository_policy_waivers, policy_binding_events, \
          release_facts, deployment_events, deployment_targets, repository_inventory, \
          repository_access, repository_access_users, repository_properties, \

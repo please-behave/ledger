@@ -28,7 +28,7 @@ scope parameter:
 | Scope | Parameters | Repositories in scope |
 | --- | --- | --- |
 | Repository | `repository`, compared ignoring case, not empty and without a NUL character | That repository. |
-| Policy | `policy_source`, `policy_path`, `policy_ref`, as in a [policy registration](../ingest/policy-registration.md) | The repositories of each owner whose binding of the policy was in force on a day of the period. Only the Rule Sets that a registered version of the policy assigns count. |
+| Policy | `policy_source`, `policy_path`, `policy_ref`, as in a [policy registration](../ingest/policy-registration.md) | The repositories of each owner whose binding of the policy was in force on a day of the period. Only the Rule Sets that a registered state of the policy assigns count. |
 | Rule Set | `rule_set_source`, `rule_set_path`, `rule_set_id`, as for [registered rules](rule.md) | The repositories of which the Rule Set was required at some time up to the end of the period. Only that Rule Set counts. |
 
 The second is an attribute selection: one or more of these filters, combined
@@ -39,7 +39,7 @@ with AND, over the repositories the viewer can see:
 | All | `all` | exactly `true` | Every visible repository. Only alone. |
 | Organization | `platform`, `host`, `owner`, all three | as on [binding writes](../ingest/policy-bindings.md) | The repositories of the owner. |
 | Mine | `mine` | exactly `true` | The repositories whose fresh stored access lists the viewer with the permission `push`, `maintain` or `admin`, the rule of `viewer_permission` on the [repository overview](repository-overview.md). A repository marked gone is not the viewer's. |
-| Class | `class_source`, `class_path`, `class_ref`, `class_id`, all four | `class_source`, `class_path` and `class_ref` as in a [policy registration](../ingest/policy-registration.md); `class_id` as a class ID of the policy document, 1 to 128 characters of `A-Z`, `a-z`, `0-9`, `_` and `-` | The members of the class as the [repository policy read](repository-policy.md) decides them, in the repositories of every owner that binds the policy now, at the highest registered version of the policy. An `all` or attribute class leaves out forks, a list class includes them; archived repositories belong to no class, and repositories with unknown property values match no attribute class. A class the highest version does not declare, or a policy no owner binds, selects nothing. |
+| Class | `class_source`, `class_path`, `class_ref`, `class_id`, all four | `class_source`, `class_path` and `class_ref` as in a [policy registration](../ingest/policy-registration.md); `class_id` as a class ID of the policy document, 1 to 128 characters of `A-Z`, `a-z`, `0-9`, `_` and `-` | The members of the class as the [repository policy read](repository-policy.md) decides them, in the repositories of every owner that binds the policy now, in the current state of the policy. An `all` or attribute class leaves out forks, a list class includes them; archived repositories belong to no class, and repositories with unknown property values match no attribute class. A class the current state does not declare, or a policy no owner binds, selects nothing. |
 | Custom property | `property`, `value`, both | each 1 to 75 characters without a NUL character, the bounds of a property name and text in a [platform sync](../ingest/platform-sync.md) | The repositories whose stored property values are known and whose property `property` is `value` or, for a list of values, contains it, compared exactly, as for attribute classes. Forks are included, archived repositories as every scope includes them ([archived repositories](#archived-and-gone-repositories)); repositories with unknown values match nothing. |
 
 So the organization filter alone selects the repositories of one owner,
@@ -49,7 +49,7 @@ required of its repositories; only the policy and Rule Set scopes restrict the
 counted Rule Sets.
 
 A selection follows today's state: the viewer's visibility, the inventory, for
-`mine` the stored access, for a class the bindings and the highest policy
+`mine` the stored access, for a class the bindings and the current policy
 versions, and for a class or custom property the stored property values as
 they are now; the property history is not consulted. A history for a selection counts
 the repositories that belong to it today, also for past days.

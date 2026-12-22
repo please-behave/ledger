@@ -28,7 +28,7 @@ are no policies.
 `policies` holds the policies whose binding by the owner was in force at the
 end of the day, as the [point in time](point-in-time-report.md) report decides
 them: the newest binding event before then is a binding, and each policy is at
-the highest version registered by then. They are ordered by source, path and
+the state that was current then. They are ordered by source, path and
 ref, with the `source`, `path`, `ref` and `version` of the
 [summary](policy-summary.md).
 
@@ -51,7 +51,7 @@ waiver had not yet expired on the day.
 ## Limits
 
 The read replays only what the ledger stores: binding events, registrations
-with their time, and each registered version whole. It does not know which
+with their time, and each registered state whole. It does not know which
 repositories belonged to a class on the day (the reports and the point in time
 report say that for the repositories), and a policy registered after the day is
 not seen even if its commit is older. The read changes no stored data.

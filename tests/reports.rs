@@ -4,6 +4,7 @@ mod support {
     pub mod http_response;
     pub mod migrated;
     pub mod platform_sync;
+    pub mod policy_states;
     pub mod postgres;
     pub mod rebuilt_current_state;
 }
@@ -20,6 +21,7 @@ use support::migrated::{migrated_pool, migrated_postgres};
 use support::platform_sync::{
     access, inventory_entry, post_sync, post_sync_body, sync_body, sync_now, user,
 };
+use support::policy_states::without_state;
 use support::rebuilt_current_state::rebuild_current_state;
 use tokio::net::TcpListener;
 
@@ -237,7 +239,7 @@ impl World {
             .map(|error| error.to_string())
             .collect();
         assert!(errors.is_empty(), "{errors:?}: {body}");
-        body
+        without_state(body)
     }
 
     async fn status_of(&self, report: &str, query: &str) -> u16 {
@@ -1617,7 +1619,7 @@ async fn the_exemption_report_lists_monitoring_and_waived_intervals() {
     world.register("1.0", policy("2.0", &waiver)).await;
     world.bind().await;
     world
-        .backdate("policy_registrations", "registered_at", "true", at(-40, 0))
+        .backdate("policy_states", "registered_at", "true", at(-40, 0))
         .await;
     world
         .backdate("policy_binding_events", "occurred_at", "true", at(-35, 0))
@@ -1768,7 +1770,7 @@ async fn the_interval_reports_read_only_the_series_a_period_needs() {
     world.register("1.0", policy("2.0", &waiver)).await;
     world.bind().await;
     world
-        .backdate("policy_registrations", "registered_at", "true", at(-40, 0))
+        .backdate("policy_states", "registered_at", "true", at(-40, 0))
         .await;
     world
         .backdate("policy_binding_events", "occurred_at", "true", at(-35, 0))
@@ -1902,7 +1904,7 @@ async fn the_point_in_time_report_states_what_applied_then() {
     world.register("1.0", policy("2.0", &json!([]))).await;
     world.bind().await;
     world
-        .backdate("policy_registrations", "registered_at", "true", at(-40, 0))
+        .backdate("policy_states", "registered_at", "true", at(-40, 0))
         .await;
     world
         .backdate("policy_binding_events", "occurred_at", "true", at(-35, 0))
@@ -1918,7 +1920,7 @@ async fn the_point_in_time_report_states_what_applied_then() {
     world.register("1.1", policy("2.5", &json!([]))).await;
     world
         .backdate(
-            "policy_registrations",
+            "policy_states",
             "registered_at",
             "version = '1.1'",
             at(-4, 0),
@@ -3276,7 +3278,7 @@ impl World {
             .map(|error| error.to_string())
             .collect();
         assert!(errors.is_empty(), "{errors:?}: {body}");
-        body
+        without_state(body)
     }
 }
 
@@ -3303,7 +3305,7 @@ async fn as_of_world() -> World {
     world.register("1.0", policy("2.0", &waivers)).await;
     world.bind().await;
     world
-        .backdate("policy_registrations", "registered_at", "true", at(-40, 0))
+        .backdate("policy_states", "registered_at", "true", at(-40, 0))
         .await;
     world
         .backdate("policy_binding_events", "occurred_at", "true", at(-35, 0))
@@ -3337,7 +3339,7 @@ async fn as_of_world() -> World {
     world.register("1.1", policy("2.5", &json!([]))).await;
     world
         .backdate(
-            "policy_registrations",
+            "policy_states",
             "registered_at",
             "version = '1.1'",
             at(-4, 0),

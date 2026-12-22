@@ -55,14 +55,17 @@ select jsonb_build_object(
         where event = 'set'),
     'policies', coalesce((
         select jsonb_agg(jsonb_build_object(
-                   'source', a.source, 'path', a.path, 'ref', a.ref, 'version', a.version,
+                   'source', a.source, 'path', a.path, 'ref', a.ref, 'version', p.version,
+                   'registration', p.id::text, 'commit', p.commit_sha,
+                   'registered_at', to_char(p.registered_at at time zone 'utc',
+                                            'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
                    'classes', coalesce((
                        select jsonb_agg(distinct m.class_id order by m.class_id)
                        from members as m
-                       where (m.source, m.path, m.ref, m.version_key)
-                             = (a.source, a.path, a.ref, a.version_key)), '[]'::jsonb))
+                       where m.state_id = a.state_id), '[]'::jsonb))
                order by a.source, a.path, a.ref)
-        from active as a), '[]'::jsonb),
+        from active as a
+        join policy_states as p on p.id = a.state_id), '[]'::jsonb),
     'sets', coalesce((
         select jsonb_agg(jsonb_build_object(
                    'set', jsonb_build_object(
@@ -71,13 +74,16 @@ select jsonb_build_object(
                    'stage_date', q.stage_date::text,
                    'policy', jsonb_build_object(
                        'source', q.policy_source, 'path', q.policy_path, 'ref', q.policy_ref,
-                       'version', q.policy_version),
+                       'version', p.version, 'registration', p.id::text, 'commit', p.commit_sha,
+                       'registered_at', to_char(p.registered_at at time zone 'utc',
+                                                'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')),
                    'assignment', q.assignment,
                    'waiver', case when q.waiver_expires is null then null else jsonb_build_object(
                        'reason', q.waiver_reason, 'expires', q.waiver_expires::text) end,
                    'outcome', r.outcome)
                order by q.rule_set_source, q.rule_set_path, q.rule_set_id)
         from requirements as q
+        join policy_states as p on p.id = q.policy_state
         left join recorded as r
           on r.dimension = 'rule_set'
          and (r.rule_set_source, r.rule_set_path, r.rule_set_id)

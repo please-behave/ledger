@@ -93,7 +93,7 @@ pub(crate) struct Policy {
     pub source: String,
     pub path: String,
     pub commit: String,
-    pub version: String,
+    pub version: Option<String>,
     pub document: PolicyDocument,
 }
 
@@ -113,7 +113,8 @@ impl PolicyDocument {
 
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct PolicyBody {
-    version: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    version: Option<String>,
     pub(crate) classes: BTreeMap<String, Class>,
     pub(crate) assignments: Vec<Assignment>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -183,7 +184,8 @@ impl Policy {
         let document = &self.document.body;
         ensure!(self.source == sender, "policy source differs from sender");
         ensure!(
-            version_parts(&self.version) == version_parts(&document.version),
+            self.version.as_deref().map(version_parts)
+                == document.version.as_deref().map(version_parts),
             "policy document version differs from registration"
         );
         ensure!(
@@ -205,9 +207,11 @@ impl Policy {
 impl PolicyBody {
     fn canonical_digest(&self, limits: &PolicyLimits) -> Result<String> {
         let mut canonical = self.clone();
-        let [major, minor, patch] = version_parts(&self.version);
-        if patch == "0" {
-            canonical.version = format!("{major}.{minor}");
+        if let Some(version) = &self.version {
+            let [major, minor, patch] = version_parts(version);
+            if patch == "0" {
+                canonical.version = Some(format!("{major}.{minor}"));
+            }
         }
         for class in canonical.classes.values_mut() {
             match class {

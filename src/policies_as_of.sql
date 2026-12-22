@@ -1,7 +1,7 @@
--- The policies bound to one owner ($1 to $3) at the end of the day $6 in UTC, each at the highest
--- version registered by then, as `report_point_in_time.sql` decides them, with the class
+-- The policies bound to one owner ($1 to $3) at the end of the day $6 in UTC, each at the state
+-- current then, as `report_point_in_time.sql` decides them, with the class
 -- definitions, the assignments with their stages, started or ahead on that day, and the waivers of
--- that version. Requires the CTE `visible` of the viewer; an owner of whom the viewer sees no
+-- that state. Requires the CTE `visible` of the viewer; an owner of whom the viewer sees no
 -- repository has no policies and no recorded bindings. Repository identities in classes and
 -- waivers are listed only for repositories the viewer can see.
 seen as (
@@ -13,7 +13,7 @@ seen as (
 ), day_end as (
     select ($6::date + 1)::timestamp at time zone 'utc' as at
 ), active as materialized (
-    select e.source, e.path, e.ref, p.version, p.version_key
+    select e.source, e.path, e.ref, p.state_id
     from (
         select distinct on (source, path, ref) source, path, ref, event
         from policy_binding_events
@@ -23,11 +23,11 @@ seen as (
         order by source, path, ref, id desc
     ) as e
     cross join lateral (
-        select version, version_key
-        from policy_registrations
-        where (source, path, ref) = (e.source, e.path, e.ref)
+        select id as state_id
+        from policy_states
+        where (source, path, ref) = (e.source, e.path, e.ref) and became_current
           and registered_at < (select at from day_end)
-        order by version_key desc
+        order by registered_at desc, id desc
         limit 1
     ) as p
     where e.event = 'bound'
@@ -39,7 +39,10 @@ select jsonb_build_object(
         where (platform, host, owner) = ($1, $2, $3) and (select owner_seen from seen)),
     'policies', coalesce((
         select jsonb_agg(jsonb_build_object(
-            'source', a.source, 'path', a.path, 'ref', a.ref, 'version', a.version,
+            'source', a.source, 'path', a.path, 'ref', a.ref, 'version', p.version,
+            'registration', p.id::text, 'commit', p.commit_sha,
+            'registered_at', to_char(p.registered_at at time zone 'utc',
+                                     'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
             'classes', coalesce((
                 select jsonb_agg(jsonb_build_object('id', c.class_id, 'type', c.type)
                     || case c.type
@@ -47,24 +50,21 @@ select jsonb_build_object(
                                'name', c.attribute_name,
                                'values', coalesce((
                                    select jsonb_agg(v.value order by v.value)
-                                   from policy_class_values as v
-                                   where (v.source, v.path, v.ref, v.version_key, v.class_id)
-                                         = (c.source, c.path, c.ref, c.version_key, c.class_id)
+                                   from policy_state_class_values as v
+                                   where (v.state_id, v.class_id) = (c.state_id, c.class_id)
                                ), '[]'::jsonb))
                            when 'repositories' then jsonb_build_object(
                                'repositories', coalesce((
                                    select jsonb_agg(v.value order by v.value)
-                                   from policy_class_values as v
-                                   where (v.source, v.path, v.ref, v.version_key, v.class_id)
-                                         = (c.source, c.path, c.ref, c.version_key, c.class_id)
+                                   from policy_state_class_values as v
+                                   where (v.state_id, v.class_id) = (c.state_id, c.class_id)
                                      and v.value in (select repository from visible)
                                ), '[]'::jsonb))
                            else '{}'::jsonb
                        end
                     order by c.class_id)
-                from policy_classes as c
-                where (c.source, c.path, c.ref, c.version_key)
-                      = (a.source, a.path, a.ref, a.version_key)
+                from policy_state_classes as c
+                where c.state_id = a.state_id
             ), '[]'::jsonb),
             'assignments', coalesce((
                 select jsonb_agg(jsonb_build_object(
@@ -73,21 +73,18 @@ select jsonb_build_object(
                         'source', g.rule_set_source, 'path', g.rule_set_path, 'id', g.rule_set_id),
                     'classes', coalesce((
                         select jsonb_agg(ac.class_id order by ac.class_id)
-                        from policy_assignment_classes as ac
-                        where (ac.source, ac.path, ac.ref, ac.version_key, ac.position)
-                              = (g.source, g.path, g.ref, g.version_key, g.position)
+                        from policy_state_assignment_classes as ac
+                        where (ac.state_id, ac.position) = (g.state_id, g.position)
                     ), '[]'::jsonb),
                     'required_since', (
                         select min(s.stage_date)::text
-                        from policy_assignment_stages as s
-                        where (s.source, s.path, s.ref, s.version_key, s.position)
-                              = (g.source, g.path, g.ref, g.version_key, g.position)),
+                        from policy_state_assignment_stages as s
+                        where (s.state_id, s.position) = (g.state_id, g.position)),
                     'stage', (
                         select jsonb_build_object(
                             'date', s.stage_date::text, 'minimum_version', s.minimum_version)
-                        from policy_assignment_stages as s
-                        where (s.source, s.path, s.ref, s.version_key, s.position)
-                              = (g.source, g.path, g.ref, g.version_key, g.position)
+                        from policy_state_assignment_stages as s
+                        where (s.state_id, s.position) = (g.state_id, g.position)
                           and s.stage_date <= $6::date
                         order by s.stage_date desc
                         limit 1),
@@ -96,14 +93,12 @@ select jsonb_build_object(
                             'date', s.stage_date::text, 'minimum_version', s.minimum_version,
                             'started', s.stage_date <= $6::date)
                             order by s.stage_date)
-                        from policy_assignment_stages as s
-                        where (s.source, s.path, s.ref, s.version_key, s.position)
-                              = (g.source, g.path, g.ref, g.version_key, g.position)
+                        from policy_state_assignment_stages as s
+                        where (s.state_id, s.position) = (g.state_id, g.position)
                     ), '[]'::jsonb))
                     order by g.position)
-                from policy_assignments as g
-                where (g.source, g.path, g.ref, g.version_key)
-                      = (a.source, a.path, a.ref, a.version_key)
+                from policy_state_assignments as g
+                where g.state_id = a.state_id
             ), '[]'::jsonb),
             'waivers', coalesce((
                 select jsonb_agg(jsonb_build_object(
@@ -113,12 +108,12 @@ select jsonb_build_object(
                     'reason', w.reason, 'expires', w.expires::text,
                     'in_force', w.expires > $6::date)
                     order by w.repository, w.rule_set_source, w.rule_set_path, w.rule_set_id)
-                from policy_waivers as w
-                where (w.source, w.path, w.ref, w.version_key)
-                      = (a.source, a.path, a.ref, a.version_key)
+                from policy_state_waivers as w
+                where w.state_id = a.state_id
                   and w.repository in (select repository from visible)
             ), '[]'::jsonb))
             order by a.source, a.path, a.ref)
         from active as a
+        join policy_states as p on p.id = a.state_id
     ), '[]'::jsonb)
 )

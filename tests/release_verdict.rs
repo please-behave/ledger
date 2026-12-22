@@ -5,6 +5,7 @@ mod support {
     pub mod http_response;
     pub mod migrated;
     pub mod platform_sync;
+    pub mod policy_states;
     pub mod postgres;
     pub mod rebuilt_current_state;
     pub mod registered_checks;
@@ -22,6 +23,7 @@ use support::migrated::{migrated_pool, migrated_postgres};
 use support::platform_sync::{
     access, inventory_entry, post_sync, post_sync_body, sync_body, sync_now, user,
 };
+use support::policy_states::without_state;
 use support::rebuilt_current_state::rebuild_current_state;
 use support::registered_checks::{RegisteredCheck, attestation_envelope};
 use tokio::net::TcpListener;
@@ -169,10 +171,7 @@ impl World {
         )
         .await;
         for (statement, time) in [
-            (
-                "update policy_registrations set registered_at = $1",
-                at(-40, 0),
-            ),
+            ("update policy_states set registered_at = $1", at(-40, 0)),
             (
                 "update policy_binding_events set occurred_at = $1",
                 at(-35, 0),
@@ -377,6 +376,114 @@ async fn release_world() -> World {
         .release("github.com/acme/hidden", "v1", &sha('5'), at(-2, 9))
         .await;
     world
+}
+
+// @verifies REQ-0089, REQ-0108, REQ-0133, REQ-0134, REQ-0141, REQ-0147, REQ-0150: a state without a version is evaluated, and every read that names a policy state names it with its registration, commit and time and a null version.
+#[tokio::test]
+async fn every_read_names_a_state_without_a_version() {
+    let world = World::start().await;
+    world
+        .sync("acme", &[("a", &[(VIEWER, "push")], json!({}))])
+        .await;
+    world
+        .sync(
+            "governance",
+            &[("policies", &[(VIEWER, "pull")], json!({}))],
+        )
+        .await;
+    world.register_sets(&[("base", "1.0")]).await;
+    let mut document = json!({
+        "classes": { "everyone": { "type": "all" } },
+        "assignments": [{
+            "rule_set": set("base"), "classes": ["everyone"],
+            "stages": [{ "date": day(-30).to_string(), "minimum_version": "1.0" }]
+        }]
+    });
+    world.register_policy(document.clone()).await;
+    document["kind"] = json!("please-behave/policy");
+    document["format"] = json!(2);
+    document["waivers"] = json!([{
+        "repository": "github.com/acme/a", "rule_set": set("base"),
+        "reason": "Replaced next quarter.", "expires": day(10).to_string()
+    }]);
+    let state_commit = sha('9');
+    world
+        .submit(
+            "/v1/policy-registrations",
+            json!({
+                "sender": POLICY, "ref": REF,
+                "policies": [{
+                    "source": POLICY, "path": ".", "commit": state_commit, "document": document
+                }]
+            }),
+        )
+        .await;
+    let a = "github.com/acme/a";
+    world.check(a, &sha('1'), &[("base", "1.0")], true).await;
+    world.recorded(a, at(-25, 0)).await;
+    world.release(a, "v1", &sha('1'), Utc::now()).await;
+
+    let history = world
+        .read(format!(
+            "/v1/policy-registrations?source={POLICY}&path=.&ref={REF}"
+        ))
+        .await;
+    let current = history["current"].clone();
+    assert_eq!(history["registrations"][0]["registration"], current);
+    let named = |policy: &Value| {
+        assert_eq!(policy.get("version"), Some(&Value::Null), "{policy}");
+        assert_eq!(policy["registration"], current, "{policy}");
+        assert_eq!(policy["commit"], state_commit, "{policy}");
+        assert!(policy["registered_at"].is_string(), "{policy}");
+    };
+    named(
+        &world
+            .read(format!(
+                "/v1/policy-registrations/detail?source={POLICY}&path=.&ref={REF}&registration={}",
+                current.as_str().expect("a registration")
+            ))
+            .await,
+    );
+    let owner = "platform=github&host=github.com&owner=acme";
+    let bindings = world.read(format!("/v1/policy-bindings?{owner}")).await;
+    named(&bindings["bindings"][0]["registration"]);
+    let summary = world
+        .read(format!("/v1/policy-bindings/summary?{owner}"))
+        .await;
+    named(&summary["policies"][0]);
+    assert_eq!(
+        summary["policies"][0]["assignments"][0]["outcomes"]["waived"],
+        1
+    );
+    let as_of = world
+        .read(format!("/v1/policy-bindings/as-of?{owner}&date={}", day(0)))
+        .await;
+    named(&as_of["policies"][0]);
+    let detail = world
+        .read(format!("/v1/repositories/policy?repository={a}"))
+        .await;
+    named(&detail["sets"][0]["minimum"]["policy"]);
+    named(&detail["sets"][0]["waiver"]["policy"]);
+    let point = world
+        .read(format!(
+            "/v1/reports/point-in-time?repository={a}&date={}",
+            day(0)
+        ))
+        .await;
+    named(&point["policies"][0]);
+    named(&point["sets"][0]["policy"]);
+    let release = world
+        .read(format!("/v1/releases/detail?repository={a}&version=v1"))
+        .await;
+    named(&release["verdict"]["sets"][0]["policy"]);
+    let exemptions = world
+        .read(format!(
+            "/v1/reports/exemptions?repository={a}&from={}&to={}",
+            day(-1),
+            day(0)
+        ))
+        .await;
+    named(&exemptions["exemptions"][0]["waiver"]["policy"]);
 }
 
 /// The verdict that the point-in-time report of the repository on the day of the release and
@@ -783,7 +890,10 @@ async fn the_release_detail_lists_the_required_rule_sets_behind_the_verdict() {
             });
             assert!(required, "{set} is required on {day}: {report}");
         }
-        details.insert(format!("{repository}@{version}"), verdict["sets"].clone());
+        details.insert(
+            format!("{repository}@{version}"),
+            without_state(verdict["sets"].clone()),
+        );
     }
     let policy = json!({ "source": POLICY, "path": ".", "ref": REF, "version": "1.0" });
     let entry = |id: &str, minimum: &str, waiver: Value, met: bool, bound: Value| {

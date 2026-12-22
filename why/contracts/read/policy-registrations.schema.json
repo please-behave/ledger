@@ -4,14 +4,14 @@
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "highest_version",
+    "current",
     "registrations"
   ],
   "properties": {
-    "highest_version": {
+    "current": {
       "anyOf": [
         {
-          "$ref": "../ingest/rule-set-registration.schema.json#/$defs/version"
+          "$ref": "#/$defs/registration"
         },
         {
           "type": "null"
@@ -24,14 +24,18 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
+          "registration",
           "version",
           "commit",
           "digest",
           "registered_at"
         ],
         "properties": {
+          "registration": {
+            "$ref": "#/$defs/registration"
+          },
           "version": {
-            "$ref": "../ingest/rule-set-registration.schema.json#/$defs/version"
+            "$ref": "#/$defs/version"
           },
           "commit": {
             "$ref": "rule.schema.json#/items/properties/commit"
@@ -44,6 +48,22 @@
           }
         }
       }
+    }
+  },
+  "$defs": {
+    "registration": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,18}(?![\\s\\S])"
+    },
+    "version": {
+      "anyOf": [
+        {
+          "$ref": "../ingest/rule-set-registration.schema.json#/$defs/version"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   }
 }

@@ -13,7 +13,7 @@ day_repositories as (
 ), owner_days as (
     select distinct platform, host, owner, day, day_end from day_repositories
 ), active as materialized (
-    select o.day, o.platform, o.host, o.owner, e.source, e.path, e.ref, p.version, p.version_key
+    select o.day, o.platform, o.host, o.owner, e.source, e.path, e.ref, p.state_id
     from owner_days as o
     cross join lateral (
         select distinct on (b.source, b.path, b.ref) b.source, b.path, b.ref, b.event
@@ -23,27 +23,25 @@ day_repositories as (
         order by b.source, b.path, b.ref, b.id desc
     ) as e
     cross join lateral (
-        select r.version, r.version_key
-        from policy_registrations as r
-        where (r.source, r.path, r.ref) = (e.source, e.path, e.ref)
+        select r.id as state_id
+        from policy_states as r
+        where (r.source, r.path, r.ref) = (e.source, e.path, e.ref) and r.became_current
           and r.registered_at < o.day_end
-        order by r.version_key desc
+        order by r.registered_at desc, r.id desc
         limit 1
     ) as p
     where e.event = 'bound'
 ), bound_classes as materialized (
-    select a.day, a.platform, a.host, a.owner, c.source, c.path, c.ref, c.version_key, c.class_id,
+    select a.day, a.platform, a.host, a.owner, a.source, a.path, a.ref, a.state_id, c.class_id,
            c.type, c.attribute_name
     from active as a
-    join policy_classes as c
-      on (c.source, c.path, c.ref, c.version_key) = (a.source, a.path, a.ref, a.version_key)
+    join policy_state_classes as c on c.state_id = a.state_id
 ), class_values as materialized (
-    select c.day, c.platform, c.host, c.owner, c.source, c.path, c.ref, c.version_key, c.class_id,
+    select c.day, c.platform, c.host, c.owner, c.source, c.path, c.ref, c.state_id, c.class_id,
            c.type, c.attribute_name, v.value
     from bound_classes as c
-    join policy_class_values as v
-      on (v.source, v.path, v.ref, v.version_key, v.class_id)
-         = (c.source, c.path, c.ref, c.version_key, c.class_id)
+    join policy_state_class_values as v
+      on (v.state_id, v.class_id) = (c.state_id, c.class_id)
 ), known_properties as materialized (
     select r.day, r.platform, r.host, r.owner, r.repository, h.properties
     from day_repositories as r
@@ -57,64 +55,59 @@ day_repositories as (
     ) as h
     where not r.archived and not r.fork and h.coverage = 'known'
 ), members as materialized (
-    select r.day, r.repository, c.source, c.path, c.ref, c.version_key, c.class_id
+    select r.day, r.repository, c.source, c.path, c.ref, c.state_id, c.class_id
     from bound_classes as c
     join day_repositories as r
       on (r.platform, r.host, r.owner, r.day) = (c.platform, c.host, c.owner, c.day)
     where c.type = 'all' and not r.archived and not r.fork
     union all
-    select r.day, r.repository, v.source, v.path, v.ref, v.version_key, v.class_id
+    select r.day, r.repository, v.source, v.path, v.ref, v.state_id, v.class_id
     from class_values as v
     join day_repositories as r
       on (r.platform, r.host, r.owner, r.repository, r.day)
          = (v.platform, v.host, v.owner, v.value, v.day)
     where v.type = 'repositories' and not r.archived
     union all
-    select distinct p.day, p.repository, v.source, v.path, v.ref, v.version_key, v.class_id
+    select distinct p.day, p.repository, v.source, v.path, v.ref, v.state_id, v.class_id
     from class_values as v
     join known_properties as p on (p.platform, p.host, p.owner, p.day) = (v.platform, v.host, v.owner, v.day)
     where v.type = 'attribute' and (p.properties -> v.attribute_name) ? v.value
 ), member_classes as materialized (
-    select distinct day, source, path, ref, version_key, class_id from members
+    select distinct day, state_id, class_id from members
 ), in_force as materialized (
-    select distinct on (k.day, k.source, k.path, k.ref, k.version_key, s.position)
-           k.day, k.source, k.path, k.ref, k.version, k.version_key, s.position, s.stage_date,
+    select distinct on (k.day, k.state_id, s.position)
+           k.day, k.source, k.path, k.ref, k.state_id, s.position, s.stage_date,
            s.minimum_version, s.minimum_version_key
-    from (select distinct day, source, path, ref, version, version_key from active) as k
-    join policy_assignment_stages as s
-      on (s.source, s.path, s.ref, s.version_key) = (k.source, k.path, k.ref, k.version_key)
+    from (select distinct day, source, path, ref, state_id from active) as k
+    join policy_state_assignment_stages as s on s.state_id = k.state_id
     where s.stage_date <= k.day
-    order by k.day, k.source, k.path, k.ref, k.version_key, s.position, s.stage_date desc
+    order by k.day, k.state_id, s.position, s.stage_date desc
 ), class_requirements as materialized (
     -- Only the classes that a repository of a release belonged to on its day: the choice per class
     -- is the one of `policy_evaluation.sql`, which other classes cannot change.
-    select distinct on (f.day, ac.source, ac.path, ac.ref, ac.version_key, ac.class_id,
+    select distinct on (f.day, ac.state_id, ac.class_id,
                         g.rule_set_source, g.rule_set_path, g.rule_set_id)
-           f.day, ac.source, ac.path, ac.ref, ac.version_key, ac.class_id,
+           f.day, f.source, f.path, f.ref, ac.state_id, ac.class_id,
            g.rule_set_source, g.rule_set_path, g.rule_set_id,
-           f.minimum_version, f.minimum_version_key, f.stage_date, f.version as policy_version,
+           f.minimum_version, f.minimum_version_key, f.stage_date,
            f.position as assignment
     from in_force as f
-    join policy_assignment_classes as ac
-      on (ac.source, ac.path, ac.ref, ac.version_key, ac.position)
-         = (f.source, f.path, f.ref, f.version_key, f.position)
-    join policy_assignments as g
-      on (g.source, g.path, g.ref, g.version_key, g.position)
-         = (f.source, f.path, f.ref, f.version_key, f.position)
-    where (f.day, ac.source, ac.path, ac.ref, ac.version_key, ac.class_id)
-          in (select day, source, path, ref, version_key, class_id from member_classes)
-    order by f.day, ac.source, ac.path, ac.ref, ac.version_key, ac.class_id,
+    join policy_state_assignment_classes as ac
+      on (ac.state_id, ac.position) = (f.state_id, f.position)
+    join policy_state_assignments as g
+      on (g.state_id, g.position) = (f.state_id, f.position)
+    where (f.day, ac.state_id, ac.class_id) in (select day, state_id, class_id from member_classes)
+    order by f.day, ac.state_id, ac.class_id,
              g.rule_set_source, g.rule_set_path, g.rule_set_id,
              f.minimum_version_key desc, f.stage_date, f.position
 ), strictest as materialized (
     select distinct on (m.day, m.repository, q.rule_set_source, q.rule_set_path, q.rule_set_id)
            m.day, m.repository, q.rule_set_source, q.rule_set_path, q.rule_set_id,
            q.minimum_version, q.minimum_version_key, q.source as policy_source,
-           q.path as policy_path, q.ref as policy_ref, q.policy_version
+           q.path as policy_path, q.ref as policy_ref, q.state_id as policy_state
     from members as m
     join class_requirements as q
-      on (q.day, q.source, q.path, q.ref, q.version_key, q.class_id)
-         = (m.day, m.source, m.path, m.ref, m.version_key, m.class_id)
+      on (q.day, q.state_id, q.class_id) = (m.day, m.state_id, m.class_id)
     order by m.day, m.repository, q.rule_set_source, q.rule_set_path, q.rule_set_id,
              q.minimum_version_key desc, q.stage_date, q.source, q.path, q.ref, q.assignment
 ), waivers as materialized (
@@ -123,9 +116,8 @@ day_repositories as (
            w.expires
     from day_repositories as r
     join active as a on (a.platform, a.host, a.owner, a.day) = (r.platform, r.host, r.owner, r.day)
-    join policy_waivers as w
-      on (w.source, w.path, w.ref, w.version_key) = (a.source, a.path, a.ref, a.version_key)
-     and w.repository = r.repository
+    join policy_state_waivers as w
+      on w.state_id = a.state_id and w.repository = r.repository
     where w.expires > r.day
     order by r.day, w.repository, w.rule_set_source, w.rule_set_path, w.rule_set_id,
              w.expires desc, a.source, a.path, a.ref
@@ -134,7 +126,7 @@ day_repositories as (
     -- commit binds, chosen as `policy_outcome.sql` chooses it, and whether it is met.
     select v.repository, v.commit_sha, v.day, s.rule_set_source, s.rule_set_path,
            s.rule_set_id, s.minimum_version, s.policy_source, s.policy_path, s.policy_ref,
-           s.policy_version, w.reason as waiver_reason, w.expires as waiver_expires,
+           s.policy_state, w.reason as waiver_reason, w.expires as waiver_expires,
            bound.version as bound_version, bound.complete as bound_complete,
            coalesce(w.repository is null and bound.complete
                     and bound.version_key >= s.minimum_version_key, false) as met
@@ -175,7 +167,9 @@ select v.repository, v.commit_sha, v.day,
            'minimum_version', j.minimum_version,
            'policy', jsonb_build_object(
                'source', j.policy_source, 'path', j.policy_path, 'ref', j.policy_ref,
-               'version', j.policy_version),
+               'version', p.version, 'registration', p.id::text, 'commit', p.commit_sha,
+               'registered_at', to_char(p.registered_at at time zone 'utc',
+                                        'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')),
            'waiver', case when j.waiver_expires is null then null else jsonb_build_object(
                'reason', j.waiver_reason, 'expires', j.waiver_expires::text) end,
            'met', j.met,
@@ -186,4 +180,5 @@ select v.repository, v.commit_sha, v.day,
 from verdict_releases as v
 left join latest_check as c using (repository, commit_sha)
 left join judged as j using (repository, commit_sha, day)
+left join policy_states as p on p.id = j.policy_state
 group by v.repository, v.commit_sha, v.day, c.id

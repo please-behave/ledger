@@ -67,6 +67,9 @@
         "path",
         "ref",
         "version",
+        "registration",
+        "commit",
+        "registered_at",
         "classes",
         "assignments"
       ],
@@ -80,9 +83,10 @@
         "ref": {
           "type": "string"
         },
-        "version": {
-          "type": "string"
-        },
+        "version": { "$ref": "policy-registrations.schema.json#/$defs/version" },
+        "registration": { "$ref": "policy-registrations.schema.json#/$defs/registration" },
+        "commit": { "$ref": "policy-registrations.schema.json#/properties/registrations/items/properties/commit" },
+        "registered_at": { "$ref": "policy-registrations.schema.json#/properties/registrations/items/properties/registered_at" },
         "classes": {
           "type": "array",
           "items": {

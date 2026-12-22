@@ -1,6 +1,6 @@
-use crate::policy_registration::{Class, version_parts};
+use crate::policy_registration::Class;
 use crate::repository_identity::RepositoryIdentity;
-use sqlx::{AssertSqlSafe, PgConnection};
+use sqlx::PgConnection;
 use std::collections::BTreeSet;
 
 pub use crate::policy_registration::PolicyDocument;
@@ -84,107 +84,70 @@ impl Rows {
     }
 }
 
-/// Writes the classes, assignments, stages and waivers of a registration. Rows that exist stay as they are.
+/// Writes the classes, assignments, stages and waivers of a new policy state.
 pub async fn store(
     connection: &mut PgConnection,
-    source: &str,
-    path: &str,
-    branch_ref: &str,
-    version: &str,
+    state: i64,
     document: &PolicyDocument,
 ) -> Result<(), sqlx::Error> {
-    let version_key = version_parts(version);
-    let version_key = version_key.as_slice();
     let rows = Rows::of(document);
-    let key = "$1, $2, $3, $4::text[]::numeric[]";
-    sqlx::query(AssertSqlSafe(format!(
-        "insert into policy_classes
-         (source, path, ref, version_key, class_id, type, attribute_name)
-         select {key}, * from unnest($5::text[], $6::text[], $7::text[])
-         on conflict do nothing"
-    )))
-    .bind(source)
-    .bind(path)
-    .bind(branch_ref)
-    .bind(version_key)
+    sqlx::query(
+        "insert into policy_state_classes (state_id, class_id, type, attribute_name)
+         select $1, * from unnest($2::text[], $3::text[], $4::text[])",
+    )
+    .bind(state)
     .bind(&rows.class_ids)
     .bind(&rows.class_types)
     .bind(&rows.class_attributes)
     .execute(&mut *connection)
     .await?;
-    sqlx::query(AssertSqlSafe(format!(
-        "insert into policy_class_values
-         (source, path, ref, version_key, class_id, value)
-         select {key}, * from unnest($5::text[], $6::text[])
-         on conflict do nothing"
-    )))
-    .bind(source)
-    .bind(path)
-    .bind(branch_ref)
-    .bind(version_key)
+    sqlx::query(
+        "insert into policy_state_class_values (state_id, class_id, value)
+         select $1, * from unnest($2::text[], $3::text[])",
+    )
+    .bind(state)
     .bind(&rows.value_classes)
     .bind(&rows.values)
     .execute(&mut *connection)
     .await?;
-    sqlx::query(AssertSqlSafe(format!(
-        "insert into policy_assignments
-         (source, path, ref, version_key, position, rule_set_source, rule_set_path, rule_set_id)
-         select {key}, * from unnest($5::int[], $6::text[], $7::text[], $8::text[])
-         on conflict do nothing"
-    )))
-    .bind(source)
-    .bind(path)
-    .bind(branch_ref)
-    .bind(version_key)
+    sqlx::query(
+        "insert into policy_state_assignments (state_id, position, rule_set_source, rule_set_path, rule_set_id)
+         select $1, * from unnest($2::int[], $3::text[], $4::text[], $5::text[])",
+    )
+    .bind(state)
     .bind(&rows.positions)
     .bind(&rows.rule_set_sources)
     .bind(&rows.rule_set_paths)
     .bind(&rows.rule_set_ids)
     .execute(&mut *connection)
     .await?;
-    sqlx::query(AssertSqlSafe(format!(
-        "insert into policy_assignment_classes
-         (source, path, ref, version_key, position, class_id)
-         select {key}, * from unnest($5::int[], $6::text[])
-         on conflict do nothing"
-    )))
-    .bind(source)
-    .bind(path)
-    .bind(branch_ref)
-    .bind(version_key)
+    sqlx::query(
+        "insert into policy_state_assignment_classes (state_id, position, class_id)
+         select $1, * from unnest($2::int[], $3::text[])",
+    )
+    .bind(state)
     .bind(&rows.assignment_positions)
     .bind(&rows.assignment_classes)
     .execute(&mut *connection)
     .await?;
-    sqlx::query(AssertSqlSafe(format!(
-        "insert into policy_assignment_stages
-         (source, path, ref, version_key, position, stage_date, minimum_version)
-         select {key}, position, stage_date::date, minimum_version
-         from unnest($5::int[], $6::text[], $7::text[]) as stage(position, stage_date, minimum_version)
-         on conflict do nothing"
-    )))
-    .bind(source)
-    .bind(path)
-    .bind(branch_ref)
-    .bind(version_key)
+    sqlx::query(
+        "insert into policy_state_assignment_stages (state_id, position, stage_date, minimum_version)
+         select $1, position, stage_date::date, minimum_version
+         from unnest($2::int[], $3::text[], $4::text[]) as stage(position, stage_date, minimum_version)",
+    )
+    .bind(state)
     .bind(&rows.stage_positions)
     .bind(&rows.stage_dates)
     .bind(&rows.stage_versions)
     .execute(&mut *connection)
     .await?;
-    sqlx::query(AssertSqlSafe(format!(
-        "insert into policy_waivers
-         (source, path, ref, version_key, repository, rule_set_source, rule_set_path, rule_set_id,
-          reason, expires)
-         select {key}, repository, rule_set_source, rule_set_path, rule_set_id, reason, expires::date
-         from unnest($5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[])
-             as waiver(repository, rule_set_source, rule_set_path, rule_set_id, reason, expires)
-         on conflict do nothing"
-    )))
-    .bind(source)
-    .bind(path)
-    .bind(branch_ref)
-    .bind(version_key)
+    sqlx::query(
+        "insert into policy_state_waivers (state_id, repository, rule_set_source, rule_set_path, rule_set_id, reason, expires)
+         select $1, repository, rule_set_source, rule_set_path, rule_set_id, reason, expires::date
+         from unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[])
+             as waiver(repository, rule_set_source, rule_set_path, rule_set_id, reason, expires)",
+    )
+    .bind(state)
     .bind(&rows.waiver_repositories)
     .bind(&rows.waiver_sources)
     .bind(&rows.waiver_paths)

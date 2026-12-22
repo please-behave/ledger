@@ -67,32 +67,28 @@ fn sorted(value: &Value) -> Vec<String> {
 
 /// The rows of the registration as one comparable value, built without the code under test.
 async fn stored_rows(pool: &PgPool, version: &str) -> Value {
-    let key = "(source, path, ref, version_key) = ($1, $2, $3, $4::text[]::numeric[])";
-    let key_version: Vec<String> = version.split('.').map(str::to_string).collect();
-    let key_version = match key_version.len() {
-        2 => vec![key_version[0].clone(), key_version[1].clone(), "0".into()],
-        _ => key_version,
-    };
+    let key = "state_id = (select min(id) from policy_states
+                          where (source, path, ref, version) = ($1, $2, $3, $4))";
     let mut classes = BTreeMap::new();
     let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(AssertSqlSafe(format!(
-        "select class_id, type, attribute_name from policy_classes where {key}"
+        "select class_id, type, attribute_name from policy_state_classes where {key}"
     )))
     .bind(SOURCE)
     .bind(".")
     .bind(REF)
-    .bind(&key_version)
+    .bind(version)
     .fetch_all(pool)
     .await
     .expect("classes");
     for (id, kind, attribute) in rows {
         let values: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
-            "select value from policy_class_values where {key} and class_id = $5
+            "select value from policy_state_class_values where {key} and class_id = $5
              order by value collate \"C\""
         )))
         .bind(SOURCE)
         .bind(".")
         .bind(REF)
-        .bind(&key_version)
+        .bind(version)
         .bind(&id)
         .fetch_all(pool)
         .await
@@ -104,37 +100,37 @@ async fn stored_rows(pool: &PgPool, version: &str) -> Value {
     }
     let assignments: Vec<(i32, String, String, String)> = sqlx::query_as(AssertSqlSafe(format!(
         "select position, rule_set_source, rule_set_path, rule_set_id
-         from policy_assignments where {key} order by position"
+         from policy_state_assignments where {key} order by position"
     )))
     .bind(SOURCE)
     .bind(".")
     .bind(REF)
-    .bind(&key_version)
+    .bind(version)
     .fetch_all(pool)
     .await
     .expect("assignments");
     let mut result = Vec::new();
     for (position, source, path, id) in assignments {
         let referenced: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
-            "select class_id from policy_assignment_classes where {key} and position = $5
+            "select class_id from policy_state_assignment_classes where {key} and position = $5
              order by class_id"
         )))
         .bind(SOURCE)
         .bind(".")
         .bind(REF)
-        .bind(&key_version)
+        .bind(version)
         .bind(position)
         .fetch_all(pool)
         .await
         .expect("assignment classes");
         let stages: Vec<(String, String)> = sqlx::query_as(AssertSqlSafe(format!(
-            "select stage_date::text, minimum_version from policy_assignment_stages
+            "select stage_date::text, minimum_version from policy_state_assignment_stages
              where {key} and position = $5 order by stage_date"
         )))
         .bind(SOURCE)
         .bind(".")
         .bind(REF)
-        .bind(&key_version)
+        .bind(version)
         .bind(position)
         .fetch_all(pool)
         .await
@@ -217,17 +213,17 @@ async fn start(pool: PgPool) -> SocketAddr {
 
 async fn row_count(pool: &PgPool) -> i64 {
     sqlx::query_scalar(
-        "select (select count(*) from policy_classes) + (select count(*) from policy_class_values)
-         + (select count(*) from policy_assignments)
-         + (select count(*) from policy_assignment_classes)
-         + (select count(*) from policy_assignment_stages)",
+        "select (select count(*) from policy_state_classes) + (select count(*) from policy_state_class_values)
+         + (select count(*) from policy_state_assignments)
+         + (select count(*) from policy_state_assignment_classes)
+         + (select count(*) from policy_state_assignment_stages)",
     )
     .fetch_one(pool)
     .await
     .expect("row count")
 }
 
-// @verifies REQ-0098: the rows match the document for every class kind and stay with the first registration.
+// @verifies REQ-0098: the rows match the document for every class kind and stay with their state.
 #[tokio::test]
 async fn a_created_registration_writes_rows_that_match_its_document() {
     let postgres = migrated_postgres().await;
@@ -240,7 +236,8 @@ async fn a_created_registration_writes_rows_that_match_its_document() {
 
     let mut changed = first.clone();
     changed["assignments"] = json!([]);
-    assert_eq!(register(address, "2.7.0", changed).await, "conflict");
+    assert_eq!(register(address, "2.7.0", changed).await, "created");
+    assert_eq!(register(address, "2.7", first.clone()).await, "created");
     assert_eq!(register(address, "2.7", first.clone()).await, "unchanged");
     assert_eq!(stored_rows(&pool, "2.7").await, expected_rows(&first));
 }
@@ -284,7 +281,9 @@ async fn a_created_registration_writes_a_row_per_waiver() {
     let rows: Vec<(String, String, String, String, String)> = sqlx::query_as(
         "select repository, rule_set_source || '/' || rule_set_path, rule_set_id, reason,
                 expires::text
-         from policy_waivers where (source, ref) = ($1, $2) order by repository",
+         from policy_state_waivers
+         where state_id in (select id from policy_states where (source, ref) = ($1, $2))
+         order by repository",
     )
     .bind(SOURCE)
     .bind(REF)

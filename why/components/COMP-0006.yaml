@@ -18,7 +18,7 @@ scope:
   - >-
     Stores the current property values of each repository from platform syncs and appends their history when they change.
   - >-
-    Keeps the requirements of each repository and Rule Set that an active policy binding makes, every stage of the applying assignments, the check evidence and the waiver that applies, at the ingest of a check attestation, at a change of a binding, at the registration of a policy version, at a rule registration that recomputes the kept completeness and at a platform sync, with the scope of the evaluation.
+    Keeps the requirements of each repository and Rule Set that an active policy binding makes, every stage of the applying assignments, the check evidence and the waiver that applies, at the ingest of a check attestation, at a change of a binding, at the registration of a policy state, at a rule registration that recomputes the kept completeness and at a platform sync, with the scope of the evaluation.
   - >-
     Keeps the summary of each repository as a timeline of the dates at which its requirements or waivers change, in the transaction of the kept requirements.
   - >-

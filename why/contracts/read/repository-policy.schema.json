@@ -32,7 +32,10 @@
         "source",
         "path",
         "ref",
-        "version"
+        "version",
+        "registration",
+        "commit",
+        "registered_at"
       ],
       "properties": {
         "source": {
@@ -44,9 +47,10 @@
         "ref": {
           "type": "string"
         },
-        "version": {
-          "type": "string"
-        }
+        "version": { "$ref": "policy-registrations.schema.json#/$defs/version" },
+        "registration": { "$ref": "policy-registrations.schema.json#/$defs/registration" },
+        "commit": { "$ref": "policy-registrations.schema.json#/properties/registrations/items/properties/commit" },
+        "registered_at": { "$ref": "policy-registrations.schema.json#/properties/registrations/items/properties/registered_at" }
       }
     },
     "set": {

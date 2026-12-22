@@ -6,7 +6,7 @@ caller supplies `X-Viewer-Id`. The compatibility version is in
 [api.yaml](api.yaml) and the [response schema](policy-summary.schema.json)
 defines the shape. Missing or unknown parameters return `400`.
 
-`policies` holds the policies the owner binds, each at its highest registered
+`policies` holds the policies the owner binds, each in its current
 version, ordered by source, directory and branch. A policy bound by several
 owners is summarized for each owner's own repositories only. An owner of whom
 the viewer sees no repository, an unknown owner and an owner without bindings

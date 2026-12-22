@@ -106,14 +106,14 @@ select 'github.com/benchmark/rules', 'sets', 'set-' || n, '1.0',
        'benchmark', repeat('a', 64), epoch - interval '1 year'
 from fixture cross join generate_series(0, 119) n;
 
-insert into policy_registrations
-    (source, path, ref, version, commit_sha, document, digest, sender, registered_at)
+insert into policy_states
+    (source, path, ref, version, commit_sha, document, digest, sender, registered_at, became_current)
 select p.source, '.', 'refs/heads/main', '1.' || n, r.head,
        jsonb_build_object('kind', 'please-behave/policy', 'format', 2, 'version', '1.' || n,
                           'classes', p.classes, 'assignments', p.assignments,
                           'waivers', p.waivers),
        'v2:sha256:' || encode(sha256((p.source || '@1.' || n)::bytea), 'hex'),
-       p.source, epoch - interval '1 day' * (10 - n)
+       p.source, epoch - interval '1 day' * (10 - n), true
 from fixture_policies p
 join fixture_repositories r on (r.owner, r.name) = (p.owner, p.repository)
 cross join fixture cross join generate_series(1, 10) n;

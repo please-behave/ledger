@@ -3,37 +3,36 @@ name: Evaluate Repositories Against Governance Policies
 area: policies
 description: >-
   At the current time in UTC, the ledger must evaluate each repository that is
-  not archived against the active bindings of its owner, each policy at its
-  highest registered version, as why:DEC-0045 decides. A repository must be in
-  the scope of an assignment when it belongs to one of its classes: the class
-  `all` selects it unless it is a fork, a property class selects it unless it
-  is a fork when its known property values match exactly in any listed value
-  or, for a list of values, in any common value, and an explicit list selects
-  it also when it is a fork, when it names the normalized repository identity
-  `host/owner/name` of the repository, ignoring case. For each Rule Set, the highest
-  minimum of the stages in force over the assignments in whose scope the
-  repository lies must apply, with the earliest stage date, then the policy
-  source, directory, branch and assignment position breaking a tie. The
+  not archived against the active bindings of its owner, each policy in its
+  current state, as why:DEC-0045 decides. A repository must be in the scope of
+  an assignment when it belongs to one of its classes: the class `all` selects
+  it unless it is a fork, a property class selects it unless it is a fork when
+  its known property values match exactly in any listed value or, for a list
+  of values, in any common value, and an explicit list selects it also when it
+  is a fork, when it names the normalized repository identity
+  `host/owner/name` of the repository, ignoring case. For each Rule Set, the
+  highest minimum of the stages in force over the assignments in whose scope
+  the repository lies must apply, with the earliest stage date, then the
+  policy source, directory, branch and assignment position breaking a tie. The
   outcome of each required Rule Set must be `no_evidence` without a check
   attestation, otherwise `missing` when the newest check attestation does not
   bind the set, `outdated` when no bound version reaches the minimum,
   `failing` when a bound version reaches it but none of those is registered
   and complete, and `met` otherwise, read from the kept Rule Set completeness
-  of why:DEC-0019, which counts only verified PASS results under
-  why:DEC-0051. An announced stage must be merged over the assignments: for
-  each date of an announced stage the minimum is the highest over the
-  applying assignments, each at its stage in force on that date, and only a
-  date at which it exceeds the minimum before it, beginning with the minimum
-  in force, must be reported with the date it takes force, its minimum
-  version and whether the set would be met by it. A waiver of a policy bound
-  by the owner of the repository must set the outcome of its repository and
-  Rule Set to `waived` before its expiry date, whichever policy sets the
-  minimum, as why:DEC-0046 decides; of several waivers the one with the
-  latest expiry, then the lowest policy source, directory and branch, must
-  apply, and a waiver for a repository and Rule Set that no applying
-  assignment requires must have no effect. The expiry of a waiver must be
-  previewed as ready or not ready against the minimum in force on its
-  date, merged as for an announced stage. The evaluation must cover
+  of why:DEC-0019, which counts only verified PASS results under why:DEC-0051.
+  An announced stage must be merged over the assignments: for each date of an
+  announced stage the minimum is the highest over the applying assignments,
+  each at its stage in force on that date, and only a date at which it exceeds
+  the minimum before it, beginning with the minimum in force, must be reported
+  with the date it takes force, its minimum version and whether the set would
+  be met by it. A waiver of a policy bound by the owner of the repository must
+  set the outcome of its repository and Rule Set to `waived` before its expiry
+  date, whichever policy sets the minimum, as why:DEC-0046 decides; of several
+  waivers the one with the latest expiry, then the lowest policy source,
+  directory and branch, must apply, and a waiver for a repository and Rule Set
+  that no applying assignment requires must have no effect. The expiry of a
+  waiver must be previewed as ready or not ready against the minimum in force
+  on its date, merged as for an announced stage. The evaluation must cover
   only repositories visible to the viewer under why:DEC-0037.
 rationale: >-
   Consumers display the policy state of a repository without computing it,
@@ -45,3 +44,4 @@ decisions:
   - why:DEC-0037
   - DEC-0011
   - why:DEC-0051
+  - why:DEC-0053

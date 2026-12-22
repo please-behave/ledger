@@ -543,26 +543,48 @@ async fn policy_registrations(
     } else {
         Vec::new()
     };
+    let current = registrations
+        .iter()
+        .find(|state| state.became_current)
+        .map(|state| &state.registration);
     Ok(Json(json!({
-        "highest_version": registrations.first().map(|registration| &registration.version),
+        "current": current,
         "registrations": registrations
     })))
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct PolicyVersionQuery {
+struct PolicyStateQuery {
     source: String,
     path: String,
     #[serde(rename = "ref")]
     branch_ref: String,
-    version: String,
+    registration: Option<String>,
+    version: Option<String>,
+}
+
+impl PolicyStateQuery {
+    fn name(registration: Option<String>, version: Option<String>) -> Option<database::StateName> {
+        match (registration, version) {
+            (Some(registration), None) => registration
+                .parse()
+                .ok()
+                .filter(|id| *id > 0 && registration.bytes().all(|byte| byte.is_ascii_digit()))
+                .filter(|_| !registration.starts_with('0'))
+                .map(database::StateName::Registration),
+            (None, Some(version)) => {
+                valid_version(&version).then_some(database::StateName::Version(version))
+            }
+            _ => None,
+        }
+    }
 }
 
 async fn policy_registration(
     State(pool): State<PgPool>,
     visible: Visible,
-    Query(query): Query<PolicyVersionQuery>,
+    Query(query): Query<PolicyStateQuery>,
 ) -> Result<Json<database::PolicyRegistration>, StatusCode> {
     let source = PolicySource {
         source: query.source,
@@ -573,9 +595,9 @@ async fn policy_registration(
         tracing::error!(%error, "cannot validate the policy source");
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
-    if !valid || !valid_version(&query.version) {
-        return Err(StatusCode::BAD_REQUEST);
-    }
+    let name = PolicyStateQuery::name(query.registration, query.version)
+        .filter(|_| valid)
+        .ok_or(StatusCode::BAD_REQUEST)?;
     if !visible
         .0
         .includes(&pool, &source.source)
@@ -584,7 +606,7 @@ async fn policy_registration(
     {
         return Err(StatusCode::NOT_FOUND);
     }
-    database::policy_registration(&pool, &source, &query.version)
+    database::policy_registration(&pool, &source, &name)
         .await
         .map_err(|error| read_failure(&error))?
         .map(Json)

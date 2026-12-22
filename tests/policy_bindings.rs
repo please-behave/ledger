@@ -107,7 +107,7 @@ async fn register(address: SocketAddr, path: &str, branch_ref: &str, version: &s
 
 // @verifies REQ-0093, REQ-0094, REQ-0095: an owner administrator can change a binding and see its history.
 #[tokio::test]
-async fn binds_before_registration_and_follows_the_highest_version_on_the_bound_branch() {
+async fn binds_before_registration_and_follows_the_last_registration_on_the_bound_branch() {
     let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start(pool).await;
@@ -167,8 +167,9 @@ async fn binds_before_registration_and_follows_the_highest_version_on_the_bound_
     register(address, "different", REF, "8.0", &other_commit).await;
     let current = read(address, "", "6").await;
     let registration = &current["bindings"][0]["registration"];
-    assert_eq!(registration["version"], "1.10.0");
-    assert_eq!(registration["commit"], COMMIT);
+    assert_eq!(registration["version"], "1.9");
+    assert_eq!(registration["commit"], other_commit);
+    assert!(registration["registration"].is_string());
     let registered_at: DateTime<Utc> =
         serde_json::from_value(registration["registered_at"].clone()).expect("registration time");
     assert!(registered_at >= now);

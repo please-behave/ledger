@@ -1,7 +1,8 @@
 # Canonical policy digest
 
 Start with the complete parsed [policy document](../ingest/policy-document.md).
-Remove the top-level `kind` and `format`, and `waivers` when it is empty. Write its top-level version in
+Remove the top-level `kind` and `format`, and `waivers` when it is empty. A document without a top-level
+`version` gets none. Write a top-level version in
 two-part form when the patch is zero, so `A.B` and `A.B.0` produce the same
 digest. Stage minimum version strings retain their declared spelling.
 

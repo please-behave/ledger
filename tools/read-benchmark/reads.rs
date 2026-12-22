@@ -335,12 +335,12 @@ fn class_filter(source: &str) -> [(&'static str, &str); 4] {
     ]
 }
 
-/// The read of the highest registered version of the policy that `history`, the registration
+/// The read of the current state of the policy that `history`, the registration
 /// history of its source, names.
 async fn policy_version_read(router: &Router, history: &str) -> Result<String> {
     let registrations: Value = serde_json::from_slice(&get(router, history).await?)?;
-    let Some(version) = registrations["highest_version"].as_str() else {
-        anyhow::bail!("the registration history of the bound policy has no version");
+    let Some(current) = registrations["current"].as_str() else {
+        anyhow::bail!("the registration history of the bound policy has no current state");
     };
     let detail = history.replacen(
         "/v1/policy-registrations?",
@@ -348,7 +348,7 @@ async fn policy_version_read(router: &Router, history: &str) -> Result<String> {
         1,
     );
     let selection = Serializer::new(String::new())
-        .append_pair("version", version)
+        .append_pair("registration", current)
         .finish();
     Ok(format!("{detail}&{selection}"))
 }

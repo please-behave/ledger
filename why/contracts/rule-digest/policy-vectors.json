@@ -352,5 +352,103 @@
       "waivers": []
     },
     "digest": "v2:sha256:dbef5e10a05ca3b34d259de5f209e238b937b38efcbcde1c7dbdc539fce66e3b"
+  },
+  {
+    "name": "empty without a version",
+    "input": {
+      "kind": "please-behave/policy",
+      "format": 2,
+      "classes": {},
+      "assignments": []
+    },
+    "digest": "v2:sha256:fb8b50fe7ba17bd4436c8184c26af3c232c94ce033eaab91c9c8229e985ded1f"
+  },
+  {
+    "name": "unordered without a version",
+    "input": {
+      "kind": "please-behave/policy",
+      "format": 2,
+      "classes": {
+        "production": {
+          "type": "attribute",
+          "name": "tier",
+          "values": [
+            "élevé",
+            "critical",
+            "beta\r\none"
+          ]
+        },
+        "selected": {
+          "type": "repositories",
+          "repositories": [
+            "github.com/example/zeta",
+            "github.com/example/alpha"
+          ]
+        },
+        "everyone": {
+          "type": "all"
+        }
+      },
+      "assignments": [
+        {
+          "rule_set": {
+            "source": "github.com/example/standards",
+            "path": "sets/security",
+            "id": "security"
+          },
+          "classes": [
+            "selected",
+            "production"
+          ],
+          "stages": [
+            {
+              "date": "2027-01-01",
+              "minimum_version": "1.10.1"
+            },
+            {
+              "date": "2026-03-01",
+              "minimum_version": "1.9"
+            }
+          ]
+        },
+        {
+          "rule_set": {
+            "source": "github.com/example/standards",
+            "path": "sets/lint",
+            "id": "lint"
+          },
+          "classes": [
+            "everyone"
+          ],
+          "stages": [
+            {
+              "date": "2026-02-28",
+              "minimum_version": "0.5.0"
+            }
+          ]
+        },
+        {
+          "rule_set": {
+            "source": "github.com/example/standards",
+            "path": "sets/security",
+            "id": "security"
+          },
+          "classes": [
+            "production"
+          ],
+          "stages": [
+            {
+              "date": "2026-01-01",
+              "minimum_version": "1.8"
+            },
+            {
+              "date": "2026-02-01",
+              "minimum_version": "1.8.0"
+            }
+          ]
+        }
+      ]
+    },
+    "digest": "v2:sha256:b25b6185b1eb69efff551e8cb7d7ea93c9d649ddc761f300948c2cdf610bee09"
   }
 ]

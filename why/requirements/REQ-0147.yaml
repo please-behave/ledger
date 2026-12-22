@@ -10,21 +10,21 @@ description: >-
   release commit binds a version of it at or above the minimum and that
   version is complete. The verdict is `full` when every required non-waived
   Rule Set is met, a release of a repository with nothing required included,
-  and `not_full` otherwise. It is `not_knowable`, without counts, when no check
-  attestation of the commit is recorded or the repository has no recorded
-  state by the end of that day. Two limits hold: a stage that starts later on
-  the release day counts as required, and whether a version is complete is
-  judged against the Rules and Rule Sets registered when the read runs. The
-  releases of one read are evaluated together, once per repository and day.
-  The release detail always states the verdict, with the required Rule Sets
-  behind its counts: each with its strictest minimum version, the policy that
-  requires it as the point-in-time report names it, the waiver in force with
-  its reason and end, whether it is met, and the version of it that the check
-  attestation binds, chosen as the policy evaluation chooses it, with whether
-  that version is complete, or none; the list is empty when nothing was
-  required and null when the verdict is `not_knowable`. The latest releases
-  and the release history state the verdict without the list, and only when
-  requested.
+  and `not_full` otherwise. It is `not_knowable`, without counts, when no
+  check attestation of the commit is recorded or the repository has no
+  recorded state by the end of that day. Two limits hold: a stage that starts
+  later on the release day counts as required, and whether a version is
+  complete is judged against the Rules and Rule Sets registered when the read
+  runs. The releases of one read are evaluated together, once per repository
+  and day. The release detail always states the verdict, with the required
+  Rule Sets behind its counts: each with its strictest minimum version, the
+  policy that requires it as the point-in-time report names it, the waiver in
+  force with its reason and end, whether it is met, and the version of it that
+  the check attestation binds, chosen as the policy evaluation chooses it,
+  with whether that version is complete, or none; the list is empty when
+  nothing was required and null when the verdict is `not_knowable`. The latest
+  releases and the release history state the verdict without the list, and
+  only when requested.
 rationale: >-
   Release management needs to know whether a release met what its policies
   required that day without comparing the commit evidence against the
@@ -33,3 +33,4 @@ rationale: >-
   evaluated once for all of its releases.
 decisions:
   - why:DEC-0048
+  - why:DEC-0053

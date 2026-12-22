@@ -19,9 +19,10 @@
     "registration": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["version", "commit", "registered_at"],
+      "required": ["registration", "version", "commit", "registered_at"],
       "properties": {
-        "version": { "$ref": "policy-registrations.schema.json#/properties/registrations/items/properties/version" },
+        "registration": { "$ref": "policy-registrations.schema.json#/$defs/registration" },
+        "version": { "$ref": "policy-registrations.schema.json#/$defs/version" },
         "commit": { "$ref": "policy-registrations.schema.json#/properties/registrations/items/properties/commit" },
         "registered_at": { "$ref": "policy-registrations.schema.json#/properties/registrations/items/properties/registered_at" }
       }
