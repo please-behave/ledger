@@ -1,0 +1,12 @@
+id: REQ-0155
+name: Keep Policy Registrations That Have No Policy State
+area: policies
+description: >-
+  The `migrate` subcommand must not remove the storage of policy registrations
+  by version while a registration stored there has no policy state. It must
+  fail, say which release copies the registrations and keep that storage.
+rationale: >-
+  An installation that skips the release that copies them would otherwise lose
+  its policy registrations for good.
+decisions:
+  - why:DEC-0053

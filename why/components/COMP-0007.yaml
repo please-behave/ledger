@@ -22,7 +22,7 @@ scope:
   - >-
     Defines the tables for owner administrator snapshots, policy registrations and policy binding events.
   - >-
-    Defines the tables for the current and historical property values of repositories and for the policy registrations by version with their normalized rows, which nothing reads anymore but the copy into policy states.
+    Defines the tables for the current and historical property values of repositories.
   - >-
     Defines the tables for policy states, which need no policy version, with their classes, assignments, stages and waivers, and the state a kept requirement row can name.
   - >-
@@ -34,7 +34,7 @@ scope:
   - >-
     Keeps the completeness of the Rule Sets bound in the newest check attestation of each repository, counting only verified PASS results, at ingest, at Rule Set registration and at rule registration and serves the Rule Set compliance and the completed Rule Sets from it.
   - >-
-    Appends a policy state with its normalized classes, assignments, stages and waivers in one transaction when it differs from the current one, one registration of a source after another, reads the states by source, and copies the registrations stored by version into states.
+    Appends a policy state with its normalized classes, assignments, stages and waivers in one transaction when it differs from the current one, one registration of a source after another, and reads the states by source. Removes the storage of policy registrations by version once each of them has a state.
   - >-
     Appends owner-authorized policy binding changes and reads the active bindings and event history for a visible owner.
   - >-
@@ -72,7 +72,6 @@ files:
   - src/rule_results.rs
   - src/commit_summaries.rs
   - src/backfill.rs
-  - src/policy_state_copy.rs
   - src/repository_days.rs
   - src/repository_days.sql
   - src/repository_day_codes.sql
@@ -210,6 +209,7 @@ files:
   - migrations/20261228000003_index_policy_state_class_values_by_value.sql
   - migrations/20261228000004_index_policy_state_assignment_classes_by_class.sql
   - migrations/20261228000005_add_kept_policy_state.sql
+  - migrations/20261229000000_drop_version_keyed_policy_tables.sql
 depends_on:
   - COMP-0001
   - COMP-0003
@@ -249,7 +249,7 @@ requirements:
   - REQ-0151
   - REQ-0152
   - REQ-0153
-  - REQ-0154
+  - REQ-0155
   - REQ-0127
   - REQ-0128
   - REQ-0129

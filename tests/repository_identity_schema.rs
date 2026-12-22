@@ -8,6 +8,7 @@ use support::postgres::postgres;
 
 const MIGRATIONS: Migrator = sqlx::migrate!();
 const PREVIOUS_RELEASE: i64 = 20_261_215_000_001;
+const LOWERCASED: i64 = 20_261_216_000_000;
 const POLICY: &str = "
     insert into policy_registrations (source, path, ref, version, commit_sha, document, digest, sender)
     values ('github.com/policies', '.', 'refs/heads/main', '1.0', repeat('a', 40), '{}', 'digest',
@@ -67,7 +68,7 @@ async fn the_migration_lowercases_the_identities_people_wrote() {
         .await
         .expect("identities of the previous release");
 
-    ledger::database::migrate(&pool).await.expect("migrate");
+    MIGRATIONS.run_to(LOWERCASED, &pool).await.expect("migrate");
 
     assert_eq!(
         rows(

@@ -66,10 +66,11 @@ const FRESH: &str = concat!(
 
 const KEPT: &str = "
     select r.repository, r.rule_set_id, r.evidenced, s.policy_source, s.policy_ref,
-           s.policy_version, s.assignment, s.stage_date, s.minimum_version
+           p.version, s.assignment, s.stage_date, s.minimum_version
     from repository_policy_requirements as r
     join repository_policy_requirement_stages as s
       using (repository, rule_set_source, rule_set_path, rule_set_id)
+    join policy_states as p on p.id = s.policy_state
     order by 1, 2, 4, 5, 7, 8";
 
 type Summary = (String, String, Json<Value>);
@@ -123,8 +124,9 @@ const FRESH_WAIVERS: &str = concat!(
 );
 
 const KEPT_WAIVERS: &str = "
-    select repository, rule_set_id, policy_source, policy_version, reason, expires::text
-    from repository_policy_waivers
+    select w.repository, w.rule_set_id, w.policy_source, p.version, w.reason, w.expires::text
+    from repository_policy_waivers as w
+    join policy_states as p on p.id = w.policy_state
     order by 1, 2";
 
 type Waiver = (String, String, String, String, String, String);

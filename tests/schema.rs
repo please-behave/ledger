@@ -1033,6 +1033,7 @@ async fn platform_fact_migration_preserves_attestations_and_keys_facts() {
 async fn policy_normalization_migrations_preserve_registrations_and_store_properties() {
     const MIGRATIONS: Migrator = sqlx::migrate!();
     const PRE_NORMALIZED_POLICIES_SCHEMA: i64 = 20_261_213_000_003;
+    const NORMALIZED_POLICIES_SCHEMA: i64 = 20_261_213_000_008;
 
     let database = postgres().await;
     let pool = ledger::database::connect(&database.url)
@@ -1052,7 +1053,8 @@ async fn policy_normalization_migrations_preserve_registrations_and_store_proper
     .await
     .expect("register a policy before the expansion");
 
-    ledger::database::migrate(&pool)
+    MIGRATIONS
+        .run_to(NORMALIZED_POLICIES_SCHEMA, &pool)
         .await
         .expect("add repository properties and normalized policies");
 

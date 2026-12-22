@@ -98,14 +98,13 @@ macro_rules! keep_statement {
              ), waived as (
                  insert into repository_policy_waivers
                      (repository, rule_set_source, rule_set_path, rule_set_id, policy_source,
-                      policy_path, policy_ref, policy_version, policy_state, reason, expires)
+                      policy_path, policy_ref, policy_state, reason, expires)
                  select distinct on (s.repository, s.rule_set_source, s.rule_set_path, s.rule_set_id)
                         s.repository, s.rule_set_source, s.rule_set_path, s.rule_set_id,
-                        a.source, a.path, a.ref, p.version, a.state_id, w.reason, w.expires
+                        a.source, a.path, a.ref, a.state_id, w.reason, w.expires
                  from sets as s
                  join repositories as r on r.repository = s.repository
                  join active as a on (a.platform, a.host, a.owner) = (r.platform, r.host, r.owner)
-                 join policy_states as p on p.id = a.state_id
                  join policy_state_waivers as w
                    on w.state_id = a.state_id
                   and (w.repository, w.rule_set_source, w.rule_set_path, w.rule_set_id)
@@ -115,13 +114,12 @@ macro_rules! keep_statement {
              )
              insert into repository_policy_requirement_stages
                  (repository, rule_set_source, rule_set_path, rule_set_id, policy_source,
-                  policy_path, policy_ref, policy_version, policy_state, assignment, stage_date,
+                  policy_path, policy_ref, policy_state, assignment, stage_date,
                   minimum_version)
              select distinct s.repository, s.rule_set_source, s.rule_set_path, s.rule_set_id,
-                    s.source, s.path, s.ref, p.version, s.state_id, s.position, t.stage_date,
+                    s.source, s.path, s.ref, s.state_id, s.position, t.stage_date,
                     t.minimum_version
              from scoped as s
-             join policy_states as p on p.id = s.state_id
              join policy_state_assignment_stages as t
                on (t.state_id, t.position) = (s.state_id, s.position)"
         )

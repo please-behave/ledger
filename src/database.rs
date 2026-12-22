@@ -5,7 +5,7 @@ use crate::config::OverviewConfig;
 use crate::deployment_fact::{DeploymentFact, DeploymentOutcome};
 use crate::platform_facts;
 use crate::policy_normalization;
-use crate::policy_registration::{Policy, PolicySource, version_parts};
+use crate::policy_registration::{Policy, PolicySource};
 use crate::policy_requirements;
 use crate::push::Push;
 use crate::registration::{Outcome, OutcomeKind, Rule};
@@ -894,40 +894,22 @@ pub(crate) struct PolicyRegistration {
     document: Json<Value>,
 }
 
-/// How a read names one state of a policy source.
-pub(crate) enum StateName {
-    Registration(i64),
-    /// A version, matched numerically. Of several states with it, the one current last applies.
-    Version(String),
-}
-
-/// The state of a policy source that `name` names, whole.
+/// The state of a policy source that `registration` identifies, whole.
 pub(crate) async fn policy_registration(
     pool: &PgPool,
     source: &PolicySource,
-    name: &StateName,
+    registration: i64,
 ) -> Result<Option<PolicyRegistration>, sqlx::Error> {
-    let (registration, version) = match name {
-        StateName::Registration(registration) => (Some(*registration), None),
-        StateName::Version(version) => (None, Some(version_parts(version).to_vec())),
-    };
-    sqlx::query_as(concat!(
+    sqlx::query_as(
         "select source, path, ref, id::text as registration, version, commit_sha as commit,
                 digest, registered_at, document
          from policy_states
-         where (source, path, ref) = ($1, $2, $3)
-           and ($4::bigint is null or id = $4)
-           and ($5::text[] is null or ",
-        version_key!("version"),
-        " = $5::text[]::numeric[])
-         order by became_current desc, registered_at desc, id desc
-         limit 1",
-    ))
+         where (source, path, ref) = ($1, $2, $3) and id = $4",
+    )
     .bind(&source.source)
     .bind(&source.path)
     .bind(&source.branch_ref)
     .bind(registration)
-    .bind(version)
     .fetch_optional(pool)
     .await
 }

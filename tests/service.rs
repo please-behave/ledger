@@ -249,7 +249,6 @@ async fn governance_schema_expands_the_previous_release() {
     let indexes: Vec<String> = sqlx::query_scalar(
         "select indexrelid::regclass::text from pg_index
          where indisvalid and indexrelid in ('owner_administrator_users_by_user_idx'::regclass,
-             'policy_registrations_source_version_idx'::regclass,
              'policy_binding_events_owner_time_idx'::regclass)
          order by 1",
     )
@@ -261,12 +260,10 @@ async fn governance_schema_expands_the_previous_release() {
         [
             "owner_administrator_users_by_user_idx",
             "policy_binding_events_owner_time_idx",
-            "policy_registrations_source_version_idx",
         ]
     );
 
     assert_owner_administrator_storage(&pool).await;
-    assert_policy_registration_storage(&pool).await;
     assert_policy_binding_storage(&pool).await;
 }
 
@@ -293,56 +290,6 @@ async fn assert_owner_administrator_storage(pool: &PgPool) {
     assert_eq!(
         snapshots,
         [("known".into(), Some(42)), ("unknown".into(), None)]
-    );
-}
-
-async fn assert_policy_registration_storage(pool: &PgPool) {
-    let register = |branch: &str, version: &str| {
-        sqlx::query(
-            "insert into policy_registrations
-                (source, path, ref, version, commit_sha, document, digest, sender)
-             values ('github.com/acme/policies', '.', $1, $2, repeat('a', 40),
-                     '{\"assignments\":[]}', 'digest', 'github.com/acme/policies')
-             on conflict (source, path, ref, version_key) do nothing",
-        )
-        .bind(branch.to_owned())
-        .bind(version.to_owned())
-        .execute(pool)
-    };
-    for (branch, version, expected) in [
-        ("refs/heads/main", "1.10", 1),
-        ("refs/heads/main", "1.2.3", 1),
-        ("refs/heads/main", "1.10.0", 0),
-        ("refs/heads/next", "1.10.0", 1),
-    ] {
-        assert_eq!(
-            register(branch, version)
-                .await
-                .expect("write a policy registration")
-                .rows_affected(),
-            expected
-        );
-    }
-
-    let latest: (String, Value, String, String, String, bool) = sqlx::query_as(
-        "select version, document, commit_sha, digest, sender, registered_at <= now()
-         from policy_registrations
-         where source = 'github.com/acme/policies' and path = '.' and ref = 'refs/heads/main'
-         order by version_key desc limit 1",
-    )
-    .fetch_one(pool)
-    .await
-    .expect("read the highest version on the main branch");
-    assert_eq!(
-        latest,
-        (
-            "1.10".into(),
-            json!({"assignments": []}),
-            "a".repeat(40),
-            "digest".into(),
-            "github.com/acme/policies".into(),
-            true,
-        )
     );
 }
 

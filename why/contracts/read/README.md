@@ -31,3 +31,5 @@ Version 8 adds the required `viewer_administers` field to every repository overv
 Version 9 adds the outcome `waived` to the repository policy, the policy summary of the overview and the policy compliance summary, and the required `waiver` field to every Rule Set of the repository policy. Consumers that validate these reads must use the version 9 schemas.
 
 Version 10 names every policy state by the required `registration`, `commit` and `registered_at` beside its `version`, which can be `null`, and replaces `highest_version` of the policy registration history with `current`. Consumers that read policies must use the version 10 schemas.
+
+Version 11 reads one policy state by its `registration` alone and no longer by `version`. Consumers must take the identifier from a read that names the state.

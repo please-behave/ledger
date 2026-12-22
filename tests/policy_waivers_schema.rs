@@ -7,6 +7,7 @@ use support::postgres::postgres;
 
 const MIGRATIONS: Migrator = sqlx::migrate!();
 const PREVIOUS_RELEASE: i64 = 20_261_214_000_009;
+const WAIVER_EXPANSION: i64 = 20_261_215_000_001;
 const OLD_SUMMARY: &str = "
     insert into repository_policy_summaries (repository, applies_from, outcome, reasons)
     values ('github.com/owner/name', '2026-12-14', 'missing', '[]')";
@@ -55,7 +56,10 @@ async fn the_waiver_expansion_applies_to_the_previous_release_and_accepts_plain_
         .await
         .expect("a summary of the previous release");
 
-    ledger::database::migrate(&pool).await.expect("expand");
+    MIGRATIONS
+        .run_to(WAIVER_EXPANSION, &pool)
+        .await
+        .expect("expand");
     for statement in [
         WAIVED_SUMMARY,
         REGISTRATION,

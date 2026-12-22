@@ -344,12 +344,12 @@ async fn reads_the_history_of_visible_sources() {
     );
 }
 
-fn detail_query(version: &str) -> String {
+fn detail_query(registration: &str) -> String {
     let query = form_urlencoded::Serializer::new(String::new())
         .append_pair("source", SOURCE)
         .append_pair("path", ".")
         .append_pair("ref", REF)
-        .append_pair("version", version)
+        .append_pair("registration", registration)
         .finish();
     format!("{ROUTE}/detail?{query}")
 }
@@ -385,7 +385,7 @@ fn detail_validator() -> jsonschema::Validator {
         .expect("the schema")
 }
 
-// @verifies REQ-0141: a state is returned whole as registered, with the case of its identities, and its registration or a numeric version names it.
+// @verifies REQ-0141: a state is returned whole as registered, with the case of its identities, and its registration names it.
 // @verifies REQ-0078: the read requires an authenticated viewer ID.
 // @verifies REQ-0080: a hidden repository's registration reads as unknown.
 #[tokio::test]
@@ -426,11 +426,22 @@ async fn reads_one_registered_version_whole() {
     )
     .await;
 
-    let validator = detail_validator();
-    let (status, body) = history(address, detail_query("3.1.0"), Some("1")).await;
+    let listing = detail_query("0")
+        .replace("/detail?", "?")
+        .replace("&registration=0", "");
+    let (status, body) = history(address, listing, Some("1")).await;
     assert_eq!(status, 200, "{body}");
-    let found: Value = serde_json::from_str(&body).expect("a version");
+    let listed: Value = serde_json::from_str(&body).expect("a history");
+    let registration = listed["registrations"][1]["registration"]
+        .as_str()
+        .expect("the registration of version 3.1");
+
+    let validator = detail_validator();
+    let (status, body) = history(address, detail_query(registration), Some("1")).await;
+    assert_eq!(status, 200, "{body}");
+    let found: Value = serde_json::from_str(&body).expect("a state");
     assert!(validator.is_valid(&found), "{found}");
+    assert_eq!(found["registration"], registration);
     assert_eq!(found["document"], document);
     assert_eq!(found["version"], "3.1");
     assert_eq!(
@@ -447,61 +458,33 @@ async fn reads_one_registered_version_whole() {
         (&json!(SOURCE), &json!("."), &json!(REF), &json!(COMMIT))
     );
     assert_eq!(found["digest"], receipts[0]["digest"]);
-    assert_eq!(
-        history(address, detail_query("3.1"), Some("1")).await.1,
-        body
-    );
-    let registration = found["registration"].as_str().expect("a registration");
-    let by_registration =
-        detail_query("3.1").replace("version=3.1", &format!("registration={registration}"));
-    assert_eq!(
-        history(address, by_registration.clone(), Some("1")).await.1,
-        body
-    );
-    let unregistered = detail_query("3.1").replace("version=3.1", "registration=999");
-    assert_eq!(history(address, unregistered, Some("1")).await.0, 404);
-    for route in [
-        format!("{by_registration}&version=3.1"),
-        detail_query("3.1").replace("version=3.1", "registration=0"),
-        detail_query("3.1").replace("version=3.1", "registration=01"),
-        detail_query("3.1").replace("version=3.1", "registration=x"),
-    ] {
-        assert_eq!(
-            history(address, route.clone(), Some("1")).await.0,
-            400,
-            "{route}"
-        );
-    }
 
-    let (status, body) = history(address, detail_query("4.0"), Some("1")).await;
-    assert_eq!(status, 200, "{body}");
+    let read = detail_query(registration);
     assert_eq!(
-        serde_json::from_str::<Value>(&body).expect("a version")["version"],
-        "4.0.0"
+        history(address, detail_query("999"), Some("1")).await.0,
+        404
     );
-
-    for version in ["3.2", "3", "3.1.1"] {
-        let (status, _) = history(address, detail_query(version), Some("1")).await;
-        assert_eq!(status, if version == "3" { 400 } else { 404 }, "{version}");
-    }
     assert_eq!(
-        history(address, detail_query("3.1"), Some("2")).await.0,
+        history(address, read.clone(), Some("2")).await.0,
         404,
         "a source the viewer cannot see reads as unknown"
     );
-    let unknown = detail_query("3.1").replace("governance", "unknown");
+    let unknown = read.replace("governance", "unknown");
     assert_eq!(history(address, unknown, Some("2")).await.0, 404);
-    assert_eq!(history(address, detail_query("3.1"), None).await.0, 400);
-    let valid = detail_query("3.1");
+    assert_eq!(history(address, read.clone(), None).await.0, 400);
+    let selection = format!("&registration={registration}");
     for route in [
-        valid.replace("&version=3.1", ""),
-        valid.replace("source=", "other="),
-        format!("{valid}&version=4.0"),
-        format!("{valid}&extra=1"),
-        detail_query("03.1"),
-        detail_query("3.1.0.0"),
+        read.replace(&selection, ""),
+        read.replace(&selection, "&version=3.1"),
+        format!("{read}&version=3.1"),
+        read.replace("source=", "other="),
+        format!("{read}{selection}"),
+        format!("{read}&extra=1"),
+        detail_query("0"),
+        detail_query("01"),
+        detail_query("x"),
         detail_query(""),
-        valid.replace("refs%2Fheads%2Fmain", "main"),
+        read.replace("refs%2Fheads%2Fmain", "main"),
     ] {
         assert_eq!(
             history(address, route.clone(), Some("1")).await.0,

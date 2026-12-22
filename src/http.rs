@@ -560,24 +560,16 @@ struct PolicyStateQuery {
     path: String,
     #[serde(rename = "ref")]
     branch_ref: String,
-    registration: Option<String>,
-    version: Option<String>,
+    registration: String,
 }
 
 impl PolicyStateQuery {
-    fn name(registration: Option<String>, version: Option<String>) -> Option<database::StateName> {
-        match (registration, version) {
-            (Some(registration), None) => registration
-                .parse()
-                .ok()
-                .filter(|id| *id > 0 && registration.bytes().all(|byte| byte.is_ascii_digit()))
-                .filter(|_| !registration.starts_with('0'))
-                .map(database::StateName::Registration),
-            (None, Some(version)) => {
-                valid_version(&version).then_some(database::StateName::Version(version))
-            }
-            _ => None,
-        }
+    fn registration_id(registration: &str) -> Option<i64> {
+        registration
+            .parse()
+            .ok()
+            .filter(|id| *id > 0 && registration.bytes().all(|byte| byte.is_ascii_digit()))
+            .filter(|_| !registration.starts_with('0'))
     }
 }
 
@@ -595,7 +587,7 @@ async fn policy_registration(
         tracing::error!(%error, "cannot validate the policy source");
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
-    let name = PolicyStateQuery::name(query.registration, query.version)
+    let registration = PolicyStateQuery::registration_id(&query.registration)
         .filter(|_| valid)
         .ok_or(StatusCode::BAD_REQUEST)?;
     if !visible
@@ -606,7 +598,7 @@ async fn policy_registration(
     {
         return Err(StatusCode::NOT_FOUND);
     }
-    database::policy_registration(&pool, &source, &name)
+    database::policy_registration(&pool, &source, registration)
         .await
         .map_err(|error| read_failure(&error))?
         .map(Json)
