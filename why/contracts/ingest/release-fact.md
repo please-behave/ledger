@@ -12,11 +12,11 @@ and case. A release may have any version label, with or without a Git tag.
 The commit is the full Git object ID supplied in the request. The ledger
 preserves its spelling and compares hexadecimal digits case-insensitively.
 
-The gateway authenticates the sender before forwarding the request. For
-`github_oidc`, the sender is the normalized, lowercase GitHub repository
-identity and must match the reported repository, ignoring case. For `api_key`,
-the sender is the authenticated key's label and can report for any repository
-(why:DEC-0020).
+The gateway authenticates the sender before forwarding the request and forwards
+release facts only with GitHub OIDC (why:DEC-0030). For `github_oidc`, the
+sender is the normalized, lowercase GitHub repository identity and must match
+the reported repository, ignoring case. The ledger also accepts `api_key`, with
+a key label as the sender that it does not compare with the repository.
 
 The ledger stores the first fact per repository and version with its sender,
 authentication method and ledger receipt time. Receipt time describes when
