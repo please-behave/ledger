@@ -12,8 +12,7 @@ use serde_json::json;
 use sqlx::PgPool;
 use std::net::SocketAddr;
 use support::http_post::post;
-use support::migrated::migrated_pool;
-use support::postgres::postgres;
+use support::migrated::{migrated_pool, migrated_postgres};
 use tokio::net::TcpListener;
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -127,7 +126,7 @@ fn complete_after(repository: &str) -> Recorded {
 // completion with the last repository it covered.
 #[tokio::test]
 async fn a_backfill_fills_the_aggregates_and_records_its_completion() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let ingested = stored_before_the_aggregates(&pool).await;
     assert_eq!(recorded(&pool).await, []);
@@ -144,7 +143,7 @@ async fn a_backfill_fills_the_aggregates_and_records_its_completion() {
 // @verifies REQ-0126: a backfill recorded as complete does not run again.
 #[tokio::test]
 async fn a_completed_backfill_does_not_run_again() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     stored_before_the_aggregates(&pool).await;
     backfill::run_pending(&pool, &OverviewConfig::default())
@@ -165,7 +164,7 @@ async fn a_completed_backfill_does_not_run_again() {
 // counts once.
 #[tokio::test(flavor = "multi_thread")]
 async fn concurrent_runners_count_each_result_once() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let ingested = stored_before_the_aggregates(&pool).await;
 
@@ -197,7 +196,7 @@ async fn concurrent_runners_count_each_result_once() {
 // @verifies REQ-0126: a restart resumes after the last recorded batch and counts nothing twice.
 #[tokio::test]
 async fn a_restart_resumes_after_the_last_recorded_batch() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let ingested = stored_before_the_aggregates(&pool).await;
     backfill::run_pending(&pool, &OverviewConfig::default())
@@ -224,7 +223,7 @@ async fn a_restart_resumes_after_the_last_recorded_batch() {
 // no backfill, the backfill counts nothing twice, also what ingest counted since.
 #[tokio::test]
 async fn a_backfill_by_hand_before_counts_nothing_twice() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     stored_before_the_aggregates(&pool).await;
     backfill::run_pending(&pool, &OverviewConfig::default())

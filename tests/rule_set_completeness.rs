@@ -20,9 +20,8 @@ use std::net::SocketAddr;
 use support::envelope::attestation_with_results;
 use support::http_get::get;
 use support::http_post::post;
-use support::migrated::migrated_pool;
+use support::migrated::{migrated_pool, migrated_postgres};
 use support::open_repositories::open_repositories;
-use support::postgres::postgres;
 use support::registered_checks::{RegisteredCheck, attestation_envelope, check_result};
 use support::registered_rules::check_digest;
 use tokio::net::TcpListener;
@@ -166,7 +165,7 @@ fn entry(repository: &str, registered: bool, complete: bool, members: &Value) ->
 // @verifies REQ-0107: a Rule Set registered after the attestation that binds it changes the kept rows from unregistered to its completeness, and a conflicting registration changes nothing.
 #[tokio::test(flavor = "multi_thread")]
 async fn registering_a_set_completes_the_rows_that_bound_it_unregistered() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
     let checks = seed_rules(&pool, 2).await;
@@ -219,7 +218,7 @@ async fn registering_a_set_completes_the_rows_that_bound_it_unregistered() {
 // @verifies REQ-0107: an attestation that is not the newest check attestation of its repository leaves the kept rows as they are, whatever the order in which they arrive.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_older_attestation_arriving_later_does_not_replace_the_kept_rows() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
     let checks = seed_rules(&pool, 2).await;
@@ -252,7 +251,7 @@ async fn an_older_attestation_arriving_later_does_not_replace_the_kept_rows() {
 // @verifies REQ-0107: a repository identity longer than 256 characters, up to the gateway's bound of 2,048, is kept with its completeness.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_long_repository_name_is_kept_in_the_completeness() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
     let checks = seed_rules(&pool, 1).await;
@@ -271,7 +270,7 @@ async fn a_long_repository_name_is_kept_in_the_completeness() {
 // attestation read keeps the verification of each result.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_unverified_pass_leaves_the_set_incomplete_with_its_reason() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
     let checks = seed_rules(&pool, 2).await;
@@ -324,7 +323,7 @@ async fn an_unverified_pass_leaves_the_set_incomplete_with_its_reason() {
 // completes the set, and a registration of an unrelated rule changes no row.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rule_registration_that_verifies_a_pass_completes_the_set() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
     let checks = seed_rules(&pool, 1).await;
@@ -353,7 +352,7 @@ async fn a_rule_registration_that_verifies_a_pass_completes_the_set() {
 // with the registrations current at the read.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_evidence_of_an_older_commit_counts_only_verified_passes() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
     let checks = seed_rules(&pool, 1).await;
@@ -393,7 +392,7 @@ async fn the_evidence_of_an_older_commit_counts_only_verified_passes() {
 // results counted, and runs once.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_backfill_recomputes_completeness_kept_before_verification_counted() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
     let checks = seed_rules(&pool, 1).await;

@@ -14,11 +14,10 @@ use sqlx::PgPool;
 use std::net::SocketAddr;
 use support::http_get_as::get_as;
 use support::http_post::post;
-use support::migrated::migrated_pool;
+use support::migrated::{migrated_pool, migrated_postgres};
 use support::platform_sync::{
     access, inventory_entry, post_sync, post_sync_body, sync_body, sync_now, user,
 };
-use support::postgres::postgres;
 use tokio::net::TcpListener;
 
 const ROUTE: &str = "/v1/policy-bindings";
@@ -109,7 +108,7 @@ async fn register(address: SocketAddr, path: &str, branch_ref: &str, version: &s
 // @verifies REQ-0093, REQ-0094, REQ-0095: an owner administrator can change a binding and see its history.
 #[tokio::test]
 async fn binds_before_registration_and_follows_the_highest_version_on_the_bound_branch() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start(pool).await;
     let now = sync_now();
@@ -195,7 +194,7 @@ async fn binds_before_registration_and_follows_the_highest_version_on_the_bound_
 // @verifies REQ-0093, REQ-0094: validation and the per-owner active limit hold for concurrent writes.
 #[tokio::test]
 async fn validates_binding_inputs_and_serializes_owner_changes() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start(pool.clone()).await;
     let now = sync_now();

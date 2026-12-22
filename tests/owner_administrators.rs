@@ -13,11 +13,10 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::net::SocketAddr;
 use support::http_get_as::get_as;
-use support::migrated::migrated_pool;
+use support::migrated::{migrated_pool, migrated_postgres};
 use support::platform_sync::{
     access, inventory_entry, post_sync, post_sync_body, sync_body, sync_now, user,
 };
-use support::postgres::postgres;
 use tokio::net::TcpListener;
 
 const VIEWER: i64 = 5;
@@ -100,7 +99,7 @@ async fn stored(pool: &PgPool, owner: &str) -> Option<(String, Vec<i64>)> {
 // @verifies REQ-0087, REQ-0088: only a fresh known list that names the viewer grants administration.
 #[tokio::test(flavor = "multi_thread")]
 async fn only_a_fresh_known_list_naming_the_viewer_grants_administration() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool).await;
     let now = sync_now();
@@ -129,7 +128,7 @@ async fn only_a_fresh_known_list_naming_the_viewer_grants_administration() {
 // @verifies REQ-0086: a newer list replaces as a whole, an older or equal one and an omission change nothing.
 #[tokio::test(flavor = "multi_thread")]
 async fn replaces_the_list_only_with_a_newer_read() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     let now = sync_now();
@@ -198,7 +197,7 @@ async fn replaces_the_list_only_with_a_newer_read() {
 // @verifies REQ-0086: an invalid list is rejected like any other invalid sync and nothing is stored.
 #[tokio::test(flavor = "multi_thread")]
 async fn rejects_invalid_owner_administrators() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     let now = sync_now();

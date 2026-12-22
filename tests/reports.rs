@@ -16,11 +16,10 @@ use sqlx::PgPool;
 use std::net::SocketAddr;
 use support::http_get_as::get_as;
 use support::http_post::post;
-use support::migrated::migrated_pool;
+use support::migrated::{migrated_pool, migrated_postgres};
 use support::platform_sync::{
     access, inventory_entry, post_sync, post_sync_body, sync_body, sync_now, user,
 };
-use support::postgres::{Postgres, postgres};
 use support::rebuilt_current_state::rebuild_current_state;
 use tokio::net::TcpListener;
 
@@ -36,7 +35,7 @@ struct World {
     pool: PgPool,
     address: SocketAddr,
     syncs: i64,
-    _database: Postgres,
+    _database: support::migrated::TestDatabase,
 }
 
 fn today() -> NaiveDate {
@@ -62,7 +61,7 @@ fn set(id: &str) -> Value {
 
 impl World {
     async fn start() -> Self {
-        let database = postgres().await;
+        let database = migrated_postgres().await;
         let pool = migrated_pool(&database).await;
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let address = listener.local_addr().expect("address");

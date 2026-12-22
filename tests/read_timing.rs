@@ -12,8 +12,7 @@ use serde_json::Value;
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 use support::bare_envelope::bare_attestation_envelope;
-use support::migrated::migrated_pool;
-use support::postgres::postgres;
+use support::migrated::{migrated_pool, migrated_postgres};
 use tower::ServiceExt;
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -35,7 +34,7 @@ impl Write for LogBuffer {
 // @verifies REQ-0084: a read answered with 500 is logged at error.
 #[tokio::test]
 async fn read_requests_log_timing_and_omit_request_data() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     sqlx::raw_sql(
         "insert into repository_inventory

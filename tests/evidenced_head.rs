@@ -14,9 +14,8 @@ use sqlx::PgPool;
 use std::net::SocketAddr;
 use support::bare_envelope::bare_attestation_envelope as envelope;
 use support::http_post::post;
-use support::migrated::migrated_pool;
+use support::migrated::{migrated_pool, migrated_postgres};
 use support::platform_sync::{access, inventory_entry, post_sync, sync_now, user};
-use support::postgres::postgres;
 use tokio::net::TcpListener;
 
 const REPOSITORY: &str = "github.com/owner/name";
@@ -76,7 +75,7 @@ async fn evidenced_head(pool: &PgPool) -> Vec<String> {
 // @verifies REQ-0106: a head observation after the check attestation of its commit and an attestation after the observation both make the newest evidenced observation the evidenced head, and no older one or one without a check replaces it.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_evidenced_head_follows_attestations_and_observations_in_either_order() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
 

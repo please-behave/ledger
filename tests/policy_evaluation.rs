@@ -15,9 +15,8 @@ use sqlx::PgPool;
 use std::net::SocketAddr;
 use support::http_get_as::get_as;
 use support::kept_requirements::keep_policy_requirements;
-use support::migrated::migrated_pool;
+use support::migrated::{migrated_pool, migrated_postgres};
 use support::normalized_policies::normalize_policy_registrations;
-use support::postgres::postgres;
 use tokio::net::TcpListener;
 
 const POLICY: &str = "github.com/governance/policies";
@@ -36,8 +35,8 @@ struct World {
 }
 
 impl World {
-    async fn start() -> (Self, support::postgres::Postgres) {
-        let database = postgres().await;
+    async fn start() -> (Self, support::migrated::TestDatabase) {
+        let database = migrated_postgres().await;
         let pool = migrated_pool(&database).await;
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let address = listener.local_addr().expect("address");

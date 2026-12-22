@@ -19,8 +19,7 @@ use std::net::SocketAddr;
 use support::http_get::get;
 use support::http_post::post;
 use support::legacy_rules::seed_v1_check;
-use support::migrated::migrated_pool;
-use support::postgres::postgres;
+use support::migrated::{migrated_pool, migrated_postgres};
 use support::registered_rules::{check_digest, seed_v2_check};
 use tokio::net::TcpListener;
 
@@ -114,7 +113,7 @@ async fn rules_page(address: SocketAddr, path: &str) -> Vec<Value> {
 // @verifies REQ-0029, REQ-0030
 #[tokio::test(flavor = "multi_thread")]
 async fn registry_pages_summaries_and_reads_all_versions() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     let source = "github.com/team/rules";
@@ -250,7 +249,7 @@ async fn registry_pages_summaries_and_reads_all_versions() {
 // @verifies REQ-0029
 #[tokio::test(flavor = "multi_thread")]
 async fn registry_orders_names_across_pages_even_after_new_registrations() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     let expected = [
@@ -365,7 +364,7 @@ async fn registry_orders_names_across_pages_even_after_new_registrations() {
 // @verifies REQ-0029, REQ-0030
 #[tokio::test(flavor = "multi_thread")]
 async fn registry_distinguishes_empty_reads_from_bad_requests() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let address = start_service(migrated_pool(&database).await).await;
     assert_eq!(
         read_registry(address, "/v1/rules").await,
@@ -427,7 +426,7 @@ struct ReviewInput {
 // @verifies REQ-0023, REQ-0026
 #[tokio::test(flavor = "multi_thread")]
 async fn registrations_match_vectors_and_preserve_the_original() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     let vectors = vectors();
@@ -520,7 +519,7 @@ async fn registrations_match_vectors_and_preserve_the_original() {
 // @verifies REQ-0026
 #[tokio::test(flavor = "multi_thread")]
 async fn concurrent_repetitions_create_one_registration() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let address = start_service(migrated_pool(&database).await).await;
     let body = batch("ci", COMMIT, vectors()[0].input.get());
     let alias = body.replace(r#""1.0""#, r#""1.0.0""#);
@@ -537,7 +536,7 @@ async fn concurrent_repetitions_create_one_registration() {
 // @verifies REQ-0027
 #[tokio::test(flavor = "multi_thread")]
 async fn invalid_batches_leave_the_registry_empty() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     let cases = vectors();
@@ -635,7 +634,7 @@ async fn invalid_batches_leave_the_registry_empty() {
 // @verifies REQ-0027
 #[tokio::test(flavor = "multi_thread")]
 async fn registration_enforces_definition_and_file_manifest_bounds() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let address = start_service(migrated_pool(&database).await).await;
     let vectors = vectors();
     let check: Value = serde_json::from_str(vectors[0].input.get()).unwrap();
@@ -754,7 +753,7 @@ async fn seed_member(pool: &PgPool) {
 // @verifies REQ-0026, REQ-0027
 #[tokio::test(flavor = "multi_thread")]
 async fn v1_requests_are_invalid_and_v2_cannot_replace_stored_v1_registrations() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     let legacy = legacy_vector();
@@ -806,7 +805,7 @@ async fn set_outcomes(address: SocketAddr, batch: Value) -> Value {
 // @verifies REQ-0026, REQ-0029, REQ-0030, REQ-0034, REQ-0035, REQ-0038, REQ-0039
 #[tokio::test(flavor = "multi_thread")]
 async fn registrations_and_reads_use_numeric_versions_and_preserve_the_first_spelling() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     let descending = ["2.0", "1.10.3", "1.10", "1.9.5", "1.2"];
@@ -918,7 +917,7 @@ async fn registrations_and_reads_use_numeric_versions_and_preserve_the_first_spe
 // @verifies REQ-0029, REQ-0030
 #[tokio::test(flavor = "multi_thread")]
 async fn rule_reads_include_memberships_for_the_exact_registered_version() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     let template = member_rule();
@@ -1047,7 +1046,7 @@ async fn stored_set(pool: &PgPool) -> Value {
 async fn set_registrations_preserve_the_original_and_store_new_versions() {
     const SET_DIGEST: &str =
         "v2:sha256:e142c3b569012f6cc52673c13e0622966398f792d43a07223bd4c3cfe60c9d1f";
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     seed_member(&pool).await;
@@ -1116,7 +1115,7 @@ async fn set_registrations_preserve_the_original_and_store_new_versions() {
 async fn member_facts_are_stored_read_back_and_enter_the_digest() {
     const DETAIL: &str =
         "/v1/rule-sets/detail?source=github.com%2Fexample%2Fsets&path=.&id=baseline";
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     seed_member(&pool).await;
@@ -1162,7 +1161,7 @@ async fn member_facts_are_stored_read_back_and_enter_the_digest() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn rejects_invalid_member_facts() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool).await;
     for (field, value) in [
@@ -1195,7 +1194,7 @@ async fn reads_paged_rule_sets_and_full_version_histories() {
     const LIST: &str = "/v1/rule-sets?include_archived=true";
     const DETAIL: &str =
         "/v1/rule-sets/detail?source=github.com%2Fexample%2Fsets&path=quality%2Fone%20%26%20two%2B";
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     assert_eq!(rules_page(address, LIST).await, Vec::<Value>::new());
@@ -1315,7 +1314,7 @@ async fn reads_paged_rule_sets_and_full_version_histories() {
 // @verifies REQ-0035
 #[tokio::test(flavor = "multi_thread")]
 async fn reports_all_invalid_members_without_inserting_the_failed_sets() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     seed_member(&pool).await;
@@ -1347,7 +1346,7 @@ async fn reports_all_invalid_members_without_inserting_the_failed_sets() {
 // @verifies REQ-0033
 #[tokio::test(flavor = "multi_thread")]
 async fn rejects_malformed_rule_set_batches_before_any_writes() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     let valid = rule_set(&json!([]));
@@ -1401,7 +1400,7 @@ async fn rejects_malformed_rule_set_batches_before_any_writes() {
 // @verifies REQ-0034, REQ-0076
 #[tokio::test(flavor = "multi_thread")]
 async fn every_covered_set_field_changes_the_digest() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     seed_member(&pool).await;
@@ -1468,7 +1467,7 @@ async fn every_covered_set_field_changes_the_digest() {
 async fn v1_shaped_set_requests_fail_and_v1_registrations_stay_readable() {
     const DETAIL: &str =
         "/v1/rule-sets/detail?source=github.com%2Fexample%2Fsets&path=.&id=baseline";
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     seed_legacy_member(&pool).await;
@@ -1521,7 +1520,7 @@ async fn v1_shaped_set_requests_fail_and_v1_registrations_stay_readable() {
 async fn rule_set_reads_with_scheme_1_member_digests_satisfy_the_response_schema() {
     const DETAIL: &str =
         "/v1/rule-sets/detail?source=github.com%2Fexample%2Fsets&path=.&id=baseline";
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
 

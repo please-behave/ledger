@@ -19,9 +19,8 @@ use std::sync::LazyLock;
 use support::bare_envelope::bare_attestation_envelope as envelope;
 use support::http_get::get;
 use support::http_post::post;
-use support::migrated::migrated_pool;
+use support::migrated::{migrated_pool, migrated_postgres};
 use support::platform_sync::{access, inventory_entry, post_sync, sync_now, user};
-use support::postgres::postgres;
 use tokio::net::TcpListener;
 
 const REPOSITORY: &str = "github.com/owner/name";
@@ -148,7 +147,7 @@ async fn assert_gap(
 // @verifies REQ-0106: with the attestation before the observations, the overview takes the gap from the observations after the evidenced head.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_gap_follows_an_attestation_that_arrived_before_the_observations() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
 
@@ -166,7 +165,7 @@ async fn the_gap_follows_an_attestation_that_arrived_before_the_observations() {
 // @verifies REQ-0106: with the observations before the attestation, the overview takes the gap from the observations after the evidenced head.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_gap_follows_observations_that_arrived_before_the_attestation() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
 
@@ -192,7 +191,7 @@ async fn the_gap_follows_observations_that_arrived_before_the_attestation() {
 // @verifies REQ-0106: observations that arrive out of order, and an older one after the evidenced head, leave the gap as the history gives it.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_gap_survives_observations_that_arrive_out_of_order() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
 
@@ -213,7 +212,7 @@ async fn the_gap_survives_observations_that_arrive_out_of_order() {
 // @verifies REQ-0106: the lock per repository makes an attestation and an observation that commit at the same time see each other, so that the evidenced head and the gap are as when one came after the other.
 #[tokio::test(flavor = "multi_thread")]
 async fn concurrent_attestation_and_observation_ingest_keep_the_gap_consistent() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
 

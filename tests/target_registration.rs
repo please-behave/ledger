@@ -10,8 +10,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::net::SocketAddr;
 use support::http_post::post;
-use support::migrated::migrated_pool;
-use support::postgres::postgres;
+use support::migrated::{migrated_pool, migrated_postgres};
 use tokio::net::TcpListener;
 
 const PATH: &str = "/v1/target-registrations";
@@ -39,7 +38,7 @@ async fn receipt(address: SocketAddr, request: &Value) -> Value {
 // @verifies REQ-0051: targets are owner-scoped and retries preserve the first registration.
 #[tokio::test]
 async fn registers_targets_in_request_order_and_preserves_the_first_description() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     let description = "é".repeat(512);
@@ -101,7 +100,7 @@ async fn registers_targets_in_request_order_and_preserves_the_first_description(
 // @verifies REQ-0050: invalid or oversized batches create no targets.
 #[tokio::test]
 async fn rejects_an_entire_batch_when_any_entry_is_invalid() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     let valid = json!({"name": "production"});
@@ -151,7 +150,7 @@ async fn rejects_an_entire_batch_when_any_entry_is_invalid() {
 // @verifies REQ-0051: overlapping concurrent batches agree on the winning registration.
 #[tokio::test]
 async fn concurrent_batches_create_each_target_once() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     let first = json!({"sender": OWNER, "targets": [

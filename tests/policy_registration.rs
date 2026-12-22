@@ -16,9 +16,8 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 use support::http_get_as::get_as;
 use support::http_post::post;
-use support::migrated::migrated_pool;
+use support::migrated::{migrated_pool, migrated_postgres};
 use support::platform_sync::{access, inventory_entry, post_sync, sync_now, user};
-use support::postgres::postgres;
 use tokio::net::TcpListener;
 
 const ROUTE: &str = "/v1/policy-registrations";
@@ -117,7 +116,7 @@ fn source_query(path: &str, branch_ref: &str) -> String {
 // @verifies REQ-0091: reordering leaves the digest unchanged and changed content conflicts.
 #[tokio::test]
 async fn registers_the_digest_vectors_in_request_order() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start(pool.clone()).await;
     let vectors = vectors();
@@ -157,7 +156,7 @@ async fn registers_the_digest_vectors_in_request_order() {
 // @verifies REQ-0089: the numeric version key has one winner under concurrent retry.
 #[tokio::test]
 async fn concurrent_equivalent_registrations_have_one_winner() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let address = start(migrated_pool(&postgres).await).await;
     let first = batch(vec![entry(empty_document("1.2"))]);
     let second = batch(vec![entry(empty_document("1.2.0"))]);
@@ -173,7 +172,7 @@ async fn concurrent_equivalent_registrations_have_one_winner() {
 // @verifies REQ-0080: a hidden repository's history matches an unknown source.
 #[tokio::test]
 async fn reads_the_highest_version_and_history_for_visible_sources() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let address = start(migrated_pool(&postgres).await).await;
     let now = sync_now();
     post_sync(
@@ -281,7 +280,7 @@ fn detail_validator() -> jsonschema::Validator {
 // @verifies REQ-0080: a hidden repository's registration reads as unknown.
 #[tokio::test]
 async fn reads_one_registered_version_whole() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let address = start(migrated_pool(&postgres).await).await;
     let now = sync_now();
     post_sync(
@@ -407,7 +406,7 @@ async fn rejects_invalid_policy_batches_before_storage() {
 // @verifies REQ-0090: registration validates attribute names against the storage bounds.
 #[tokio::test]
 async fn validates_policy_attribute_name_length() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let address = start(migrated_pool(&postgres).await).await;
     for (length, status) in [(0, 400), (1, 200), (256, 200), (257, 400)] {
         let mut document = empty_document(&format!("1.{length}"));
@@ -634,7 +633,7 @@ impl Drop for RunningLedger {
 // @verifies REQ-0090: environment settings replace the defaults in the running service.
 #[tokio::test]
 async fn uses_operator_policy_limit_overrides() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     migrated_pool(&postgres).await;
     let listener = TcpListener::bind("127.0.0.1:0")
         .await

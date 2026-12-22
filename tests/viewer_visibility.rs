@@ -12,9 +12,8 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::net::SocketAddr;
 use support::http_get_as::get_as;
-use support::migrated::migrated_pool;
+use support::migrated::{migrated_pool, migrated_postgres};
 use support::platform_sync::{access, inventory_entry, post_sync, sync_now, user};
-use support::postgres::postgres;
 use tokio::net::TcpListener;
 
 const COLLABORATOR: i64 = 1;
@@ -91,7 +90,7 @@ async fn visible(address: SocketAddr, viewer: i64) -> Vec<String> {
 }
 
 async fn service() -> (SocketAddr, PgPool, impl Sized) {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     (start_service(pool.clone()).await, pool, database)
 }

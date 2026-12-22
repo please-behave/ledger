@@ -17,9 +17,8 @@ use sqlx::PgPool;
 use std::net::SocketAddr;
 use support::http_get::get;
 use support::http_post::post;
-use support::migrated::migrated_pool;
+use support::migrated::{migrated_pool, migrated_postgres};
 use support::open_repositories::open_repositories;
-use support::postgres::postgres;
 use support::registered_rules::seed_v2_check;
 use tokio::net::TcpListener;
 
@@ -167,7 +166,7 @@ async fn utc_today(pool: &PgPool) -> String {
 // and distinct execution point, per status, with the durations that are present.
 #[tokio::test]
 async fn ingest_counts_results_per_status_execution_point_and_duration() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_open_service(pool.clone()).await;
 
@@ -246,7 +245,7 @@ async fn ingest_counts_results_per_status_execution_point_and_duration() {
 // @verifies REQ-0125, REQ-0126: the day is the UTC day of receipt whatever the session's time zone.
 #[tokio::test]
 async fn the_day_boundary_is_utc() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_open_service(pool.clone()).await;
     let before = ingest(
@@ -312,7 +311,7 @@ async fn the_day_boundary_is_utc() {
 // @verifies REQ-0125, REQ-0126: the backfill skips legacy empty IDs, adds only missing results, and a rerun adds nothing.
 #[tokio::test]
 async fn the_backfill_counts_each_result_once() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_open_service(pool.clone()).await;
     let other = "github.com/owner/other";
@@ -394,7 +393,7 @@ async fn the_backfill_counts_each_result_once() {
 // point over the visible repositories only, matching either spelling of the version.
 #[tokio::test]
 async fn the_rule_read_counts_runs_in_visible_repositories() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_open_service(pool.clone()).await;
     seed_v2_check(&pool, &rule("1.0"), COMMIT).await;

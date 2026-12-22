@@ -22,10 +22,9 @@ use support::bare_envelope::bare_attestation_envelope as envelope;
 use support::envelope::attestation_with_results;
 use support::http_get::get;
 use support::http_post::post;
-use support::migrated::migrated_pool;
+use support::migrated::{migrated_pool, migrated_postgres};
 use support::open_repositories::open_repositories;
 use support::platform_sync::{access, inventory_entry, post_sync, sync_now, user};
-use support::postgres::postgres;
 use support::rebuilt_current_state::rebuild_current_state;
 use support::registered_checks::{RegisteredCheck, attestation_envelope, check_result};
 use support::registered_rules::{check_digest, seed_v2_check};
@@ -348,7 +347,7 @@ async fn releases_and_deployments_carry_commit_evidence(address: SocketAddr) {
 // @verifies REQ-0040, REQ-0041, REQ-0046, REQ-0048, REQ-0055, REQ-0073: the reads share check evidence.
 #[tokio::test(flavor = "multi_thread")]
 async fn rule_set_compliance_uses_only_the_newest_check_evidence() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_open_service(pool.clone()).await;
     let rules = register_compliance_rules(address, &pool).await;
@@ -492,7 +491,7 @@ async fn rule_set_compliance_uses_only_the_newest_check_evidence() {
 // @verifies REQ-0028, REQ-0029, REQ-0040, REQ-0041, REQ-0042, REQ-0075
 #[tokio::test(flavor = "multi_thread")]
 async fn version_aliases_resolve_in_evidence_and_compliance_orders_versions_numerically() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_open_service(pool.clone()).await;
     let rule = |version| {
@@ -577,7 +576,7 @@ async fn version_aliases_resolve_in_evidence_and_compliance_orders_versions_nume
 // @verifies REQ-0045, REQ-0046: receipt ordering and sender provenance belong to the exact commit.
 #[tokio::test(flavor = "multi_thread")]
 async fn commit_evidence_selects_the_newest_check_for_the_exact_pair() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_open_service(pool.clone()).await;
     let repository = "github.com/example/project";
@@ -664,7 +663,7 @@ async fn commit_evidence_selects_the_newest_check_for_the_exact_pair() {
 // @verifies REQ-0047, REQ-0048: release reads page by receipt and observe late evidence.
 #[tokio::test(flavor = "multi_thread")]
 async fn release_reads_page_by_receipt_and_show_late_evidence() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_open_service(pool.clone()).await;
     let newest_commit = commit('1');
@@ -804,7 +803,7 @@ async fn release_reads_page_by_receipt_and_show_late_evidence() {
 // @verifies REQ-0073: filtering precedes paging and uses the evidence shown in each release.
 #[tokio::test]
 async fn release_filters_apply_across_pages() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_open_service(pool.clone()).await;
     let history = "/v1/releases?repository=github.com%2Fo%2Fproject";
@@ -921,7 +920,7 @@ async fn release_filters_apply_across_pages() {
 // @verifies REQ-0073: invalid release filters return 400 on both endpoints.
 #[tokio::test]
 async fn release_filters_reject_invalid_values() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let address = start_service(migrated_pool(&postgres).await).await;
     let history = "/v1/releases?repository=project";
     let latest = "/v1/releases/latest";
@@ -968,7 +967,7 @@ async fn release_filters_reject_invalid_values() {
 // @verifies REQ-0073: exceeding the query budget fails the page, so its cursor can be retried.
 #[tokio::test]
 async fn release_evidence_filter_times_out_without_returning_a_partial_page() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_open_service(pool.clone()).await;
     record_release(address, "github.com/o/project", "v1", COMMIT).await;
@@ -1022,7 +1021,7 @@ async fn assert_deployment_queries_rejected(
 // @verifies REQ-0019, REQ-0054, REQ-0055: current deployment pages reflect late releases and evidence.
 #[tokio::test(flavor = "multi_thread")]
 async fn deployment_read_pages_current_events_and_resolves_references_at_read_time() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_open_service(pool.clone()).await;
     assert_eq!(
@@ -1172,7 +1171,7 @@ async fn deployment_read_pages_current_events_and_resolves_references_at_read_ti
 // @verifies REQ-0015: the newest attestation of every repository and execution points, in a stable order.
 #[tokio::test(flavor = "multi_thread")]
 async fn latest_selects_the_newest_attestation_of_every_combination_in_order() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_open_service(pool).await;
     let (b, a) = ("github.com/o/b", "github.com/o/a");
@@ -1217,7 +1216,7 @@ async fn latest_selects_the_newest_attestation_of_every_combination_in_order() {
 // @verifies REQ-0015: runs differing by context are separate combinations, the one without context first, the newest of each wins.
 #[tokio::test(flavor = "multi_thread")]
 async fn latest_has_one_entry_per_context_combination() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let address = start_open_service(migrated_pool(&postgres).await).await;
     let repository = "github.com/o/a";
     let with_context = |context: &str, sha: char| {
@@ -1271,7 +1270,7 @@ async fn latest_has_one_entry_per_context_combination() {
 // @verifies REQ-0015: nothing stored is an empty list.
 #[tokio::test(flavor = "multi_thread")]
 async fn latest_is_empty_without_attestations() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let address = start_service(migrated_pool(&postgres).await).await;
 
     assert_eq!(latest(address).await, Vec::<Value>::new());
@@ -1282,7 +1281,7 @@ async fn latest_is_empty_without_attestations() {
 // @verifies REQ-0017: the attestation has the summary fields and its results in stored order.
 #[tokio::test(flavor = "multi_thread")]
 async fn counts_and_results_follow_the_stored_attestation() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let address = start_open_service(migrated_pool(&postgres).await).await;
     let statuses = ["WARN", "PASS", "NOT_RUN", "WARN", "FAIL", "NOT_RUN", "WARN"];
     let id = ingest(
@@ -1342,7 +1341,7 @@ async fn counts_and_results_follow_the_stored_attestation() {
 // @verifies REQ-0061: only matching Rule Set versions contribute their stored descriptions.
 #[tokio::test(flavor = "multi_thread")]
 async fn attestation_detail_returns_the_stored_rule_set_bindings() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let address = start_open_service(migrated_pool(&postgres).await).await;
     let points = ["check", "pre-push", "ci"];
     let baseline = set_binding("baseline", "2.0", &["pre-push", "check"]);
@@ -1393,7 +1392,7 @@ async fn attestation_detail_returns_the_stored_rule_set_bindings() {
 // @verifies REQ-0032: the detail read returns stored identities with optional versions.
 #[tokio::test(flavor = "multi_thread")]
 async fn results_return_the_stored_rule_identity_when_present() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let address = start_open_service(migrated_pool(&postgres).await).await;
     let mut report = envelope("github.com/o/r", &["ci"], COMMIT, &["PASS"; 3]);
     let identity =
@@ -1421,7 +1420,7 @@ async fn results_return_the_stored_rule_identity_when_present() {
 // @verifies REQ-0061: the same version match supplies an optional stored description.
 #[tokio::test(flavor = "multi_thread")]
 async fn verification_reflects_a_registration_that_arrives_after_ingest() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let address = start_open_service(migrated_pool(&postgres).await).await;
     let vectors: Value =
         serde_json::from_str(include_str!("../why/contracts/rule-digest/vectors-v2.json")).unwrap();
@@ -1502,7 +1501,7 @@ async fn verification_reflects_a_registration_that_arrives_after_ingest() {
 // @verifies REQ-0017: its results are an empty list.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_attestation_without_results_has_zero_counts() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let address = start_open_service(migrated_pool(&postgres).await).await;
     let id = ingest(address, envelope("github.com/o/r", &["ci"], COMMIT, &[])).await;
 
@@ -1520,7 +1519,7 @@ async fn an_attestation_without_results_has_zero_counts() {
 // @verifies REQ-0018: an unknown identifier is 404 and a malformed one is 400.
 #[tokio::test(flavor = "multi_thread")]
 async fn unknown_and_malformed_identifiers_are_told_apart() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let address = start_service(migrated_pool(&postgres).await).await;
     ingest(address, envelope("github.com/o/r", &["ci"], COMMIT, &[])).await;
 
@@ -1538,7 +1537,7 @@ async fn unknown_and_malformed_identifiers_are_told_apart() {
 // @verifies REQ-0019: reading, the history included, leaves the stored data as it was.
 #[tokio::test(flavor = "multi_thread")]
 async fn reading_changes_nothing() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
     let id = ingest(
@@ -1606,7 +1605,7 @@ async fn history_ids(address: SocketAddr, query: &str) -> Vec<String> {
 // @verifies REQ-0021: all attestations, newest first, even when they were received at the same instant.
 #[tokio::test(flavor = "multi_thread")]
 async fn history_orders_by_identifier_from_greatest_to_smallest() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_open_service(pool.clone()).await;
     insert_sequential(&pool, 5).await;
@@ -1620,7 +1619,7 @@ async fn history_orders_by_identifier_from_greatest_to_smallest() {
 // @verifies REQ-0021: the summary is the one of the latest read.
 #[tokio::test(flavor = "multi_thread")]
 async fn history_returns_the_summaries_of_the_latest_read() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let address = start_service(migrated_pool(&postgres).await).await;
     ingest(
         address,
@@ -1636,7 +1635,7 @@ async fn history_returns_the_summaries_of_the_latest_read() {
 // @verifies REQ-0021: nothing stored is an empty list.
 #[tokio::test(flavor = "multi_thread")]
 async fn history_is_empty_without_attestations() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let address = start_service(migrated_pool(&postgres).await).await;
 
     assert_eq!(history_ids(address, "").await, Vec::<String>::new());
@@ -1645,7 +1644,7 @@ async fn history_is_empty_without_attestations() {
 // @verifies REQ-0021: the default limit is 100 and the greatest limit is 200.
 #[tokio::test(flavor = "multi_thread")]
 async fn history_defaults_to_100_and_allows_at_most_200() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_open_service(pool.clone()).await;
     insert_sequential(&pool, 250).await;
@@ -1658,7 +1657,7 @@ async fn history_defaults_to_100_and_allows_at_most_200() {
 // @verifies REQ-0021: `before` excludes the given identifier and everything above it.
 #[tokio::test(flavor = "multi_thread")]
 async fn history_before_returns_only_smaller_identifiers() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_open_service(pool.clone()).await;
     insert_sequential(&pool, 5).await;
@@ -1677,7 +1676,7 @@ async fn history_before_returns_only_smaller_identifiers() {
 // @verifies REQ-0021: pages read in sequence return every attestation exactly once, even with arrivals between reads.
 #[tokio::test(flavor = "multi_thread")]
 async fn history_pages_return_every_attestation_once() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_open_service(pool.clone()).await;
     insert_sequential(&pool, 7).await;
@@ -1701,7 +1700,7 @@ async fn history_pages_return_every_attestation_once() {
 // @verifies REQ-0049, REQ-0117: filter by the identity, ignoring case, before taking each page.
 #[tokio::test(flavor = "multi_thread")]
 async fn history_pages_only_through_the_requested_repository() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let address = start_open_service(migrated_pool(&postgres).await).await;
     let repository = "github.com/owner/project";
     let oldest = ingest(address, envelope(repository, &["ci"], COMMIT, &[])).await;
@@ -1738,7 +1737,7 @@ async fn history_pages_only_through_the_requested_repository() {
 // @verifies REQ-0068: OR within each filter, AND across filters, before taking each page.
 #[tokio::test]
 async fn history_filters_apply_across_pages() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let address = start_open_service(migrated_pool(&postgres).await).await;
 
     let mut ids = Vec::new();
@@ -1812,7 +1811,7 @@ async fn history_filters_apply_across_pages() {
 // @verifies REQ-0068: invalid filter values return 400, including within a repeated filter.
 #[tokio::test]
 async fn history_filters_reject_invalid_values() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let address = start_service(migrated_pool(&postgres).await).await;
     for query in [
         "overall=PASS&overall=unknown",
@@ -1863,7 +1862,7 @@ async fn history_filters_reject_invalid_values() {
 // @verifies REQ-0017, REQ-0021, REQ-0064: report fields are returned when present.
 #[tokio::test(flavor = "multi_thread")]
 async fn attestation_reads_return_the_reported_commit_and_agent() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let address = start_open_service(migrated_pool(&postgres).await).await;
     let repository = "github.com/owner/project";
     let old = ingest(address, envelope(repository, &["check"], COMMIT, &[])).await;
@@ -1930,7 +1929,7 @@ async fn attestation_reads_return_the_reported_commit_and_agent() {
 // @verifies REQ-0064, REQ-0068: every attestation read returns the context when present, and the filter selects by it.
 #[tokio::test(flavor = "multi_thread")]
 async fn attestation_reads_return_and_filter_by_context() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let address = start_open_service(migrated_pool(&postgres).await).await;
     let repository = "github.com/owner/project";
     let mut linux = envelope(repository, &["check"], COMMIT, &[]);
@@ -2015,7 +2014,7 @@ async fn attestation_reads_return_and_filter_by_context() {
 // @verifies REQ-0068: invalid context filters return 400.
 #[tokio::test]
 async fn context_filter_rejects_invalid_values() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let address = start_service(migrated_pool(&postgres).await).await;
     for invalid in [String::new(), "a%00".to_owned(), "%C3%A9".repeat(257)] {
         let path = format!("/v1/attestations?context=linux&context={invalid}");
@@ -2030,7 +2029,7 @@ async fn context_filter_rejects_invalid_values() {
 // @verifies REQ-0074: the context changes neither evidence nor the repository overview.
 #[tokio::test(flavor = "multi_thread")]
 async fn context_is_ignored_by_evidence_and_overview() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let address = start_open_service(migrated_pool(&postgres).await).await;
     let repository = "github.com/owner/project";
     ingest(address, envelope(repository, &["check"], COMMIT, &["PASS"])).await;
@@ -2056,7 +2055,7 @@ async fn context_is_ignored_by_evidence_and_overview() {
 // @verifies REQ-0067: both reads resolve only the newest matching link without changing paging or the report.
 #[tokio::test]
 async fn linked_commits_resolve_by_run_repository_and_sender() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let address = start_open_service(migrated_pool(&postgres).await).await;
     let repository = "github.com/owner/project";
     let run_id = "0192f0a0-0000-7000-8000-000000000001";
@@ -2114,7 +2113,7 @@ async fn linked_commits_resolve_by_run_repository_and_sender() {
 // @verifies REQ-0067, REQ-0069: commit detail selects reported and newest linked runs once, with their results.
 #[tokio::test]
 async fn commit_detail_returns_direct_and_linked_attestations_with_results() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let address = start_open_service(migrated_pool(&postgres).await).await;
     let repository = "github.com/owner/project";
     let other_repository = "github.com/owner/other";
@@ -2206,7 +2205,7 @@ async fn commit_detail_returns_direct_and_linked_attestations_with_results() {
 // arrives, and a later push moves it from its earlier commit in detail, history and commit detail.
 #[tokio::test]
 async fn a_run_pushed_again_resolves_to_its_later_commit() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let address = start_open_service(migrated_pool(&postgres).await).await;
     let repository = "github.com/owner/project";
     let run_id = "0192f0a0-0000-7000-8000-000000000001";
@@ -2310,7 +2309,7 @@ fn validate_commit_pushes(page: &Value) {
 // earlier record.
 #[tokio::test]
 async fn commit_pushes_return_the_records_that_contain_a_commit() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let address = start_open_service(migrated_pool(&postgres).await).await;
     let repository = "github.com/owner/project";
     let run = |number: u8| format!("0192f0a0-0000-7000-8000-0000000000{number:02x}");
@@ -2438,7 +2437,7 @@ async fn commit_pushes_return_the_records_that_contain_a_commit() {
 // @verifies REQ-0119: a record stored before the ledger kept the truncation flag returns null.
 #[tokio::test]
 async fn commit_pushes_return_an_unknown_truncation_as_null() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_open_service(pool.clone()).await;
     let repository = "github.com/owner/project";
@@ -2484,7 +2483,7 @@ async fn commit_pushes_return_an_unknown_truncation_as_null() {
 // @verifies REQ-0069: the bound applies after matching and retains the newest rows in order.
 #[tokio::test]
 async fn commit_detail_limits_results_to_the_newest_100_matches() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let address = start_open_service(migrated_pool(&postgres).await).await;
     let repository = "github.com/owner/project";
     let mut expected = Vec::new();
@@ -2517,7 +2516,7 @@ async fn commit_detail_limits_results_to_the_newest_100_matches() {
 // @verifies REQ-0069, REQ-0119: missing, malformed, repeated and unknown parameters return 400.
 #[tokio::test]
 async fn commit_detail_rejects_invalid_parameters() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let address = start_service(migrated_pool(&postgres).await).await;
     for query in [
         "repository=repo".to_owned(),
@@ -2543,7 +2542,7 @@ async fn commit_detail_rejects_invalid_parameters() {
 // @verifies REQ-0022, REQ-0049: every malformed or out-of-range parameter is 400.
 #[tokio::test(flavor = "multi_thread")]
 async fn history_rejects_invalid_paging_parameters() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let address = start_service(migrated_pool(&postgres).await).await;
 
     for query in [
@@ -2687,7 +2686,7 @@ async fn database_now(pool: &PgPool) -> chrono::DateTime<chrono::Utc> {
 // @verifies REQ-0067: those reads work even with the link table unavailable.
 #[tokio::test]
 async fn attestations_without_a_commit_leave_latest_and_evidence_reads_unchanged() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
     let repository = "github.com/owner/project";
@@ -2779,7 +2778,7 @@ async fn attestations_without_a_commit_leave_latest_and_evidence_reads_unchanged
 async fn repository_overview_selects_reports_and_uses_covering_heartbeats() {
     use chrono::TimeDelta;
 
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
     assert_eq!(
@@ -2991,7 +2990,7 @@ async fn repository_overview_selects_reports_and_uses_covering_heartbeats() {
 async fn repository_overview_derives_pending_and_overdue_from_observation_time() {
     use chrono::TimeDelta;
 
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
     let now = database_now(&pool).await;
@@ -3072,7 +3071,7 @@ async fn repository_overview_derives_pending_and_overdue_from_observation_time()
 async fn repository_monitoring_round_trips_through_the_overview() {
     use chrono::TimeDelta;
 
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
     let now = database_now(&pool).await;
@@ -3181,7 +3180,7 @@ async fn monitoring_history(address: SocketAddr, query: &str) -> Vec<Value> {
 // @verifies REQ-0071, REQ-0120: every change and clear is kept as an event, a write that changes nothing is not.
 #[tokio::test]
 async fn monitoring_changes_are_appended_as_events() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
     let repository = "github.com/owner/profile";
@@ -3268,7 +3267,7 @@ async fn monitoring_changes_are_appended_as_events() {
 // @verifies REQ-0120, REQ-0117: the history pages newest first with a cursor, names the repository in any case and rejects invalid parameters.
 #[tokio::test]
 async fn monitoring_history_pages_newest_first() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
     let repository = "github.com/owner/profile";
@@ -3348,7 +3347,7 @@ async fn monitoring_history_pages_newest_first() {
 // @verifies REQ-0071, REQ-0072, REQ-0117: only known repositories, named in any case, and valid writes are accepted.
 #[tokio::test]
 async fn repository_monitoring_validates_the_request_and_the_repository_key() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
     let repository = "github.com/owner/unmanaged";
@@ -3485,7 +3484,7 @@ async fn registry_ids(address: SocketAddr, path: &str) -> Vec<(String, bool)> {
 // @verifies REQ-0029, REQ-0038, REQ-0075: sets nobody binds and their rules are archived.
 #[tokio::test(flavor = "multi_thread")]
 async fn registry_reads_derive_archived_sets_and_rules() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_open_service(pool.clone()).await;
     let rules = register_compliance_rules(address, &pool).await;
@@ -3548,7 +3547,7 @@ async fn registry_reads_derive_archived_sets_and_rules() {
 // @verifies REQ-0029, REQ-0075: the search covers every registered version of a rule.
 #[tokio::test(flavor = "multi_thread")]
 async fn rule_search_finds_old_versions_and_names_the_matching_one() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
     register_retired_rules(address, &pool).await;
@@ -3598,7 +3597,7 @@ async fn rule_search_finds_old_versions_and_names_the_matching_one() {
 // @verifies REQ-0040, REQ-0041: only members that apply at check count toward completeness.
 #[tokio::test(flavor = "multi_thread")]
 async fn rule_set_completeness_counts_only_members_that_apply_at_check() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_open_service(pool.clone()).await;
     let rules = register_compliance_rules(address, &pool).await;
@@ -3750,7 +3749,7 @@ fn entry_keys(entries: &[Value]) -> Vec<(Option<&str>, Option<&str>)> {
 // @verifies REQ-0085: a newer run replaces an older one of the same point and context.
 #[tokio::test(flavor = "multi_thread")]
 async fn newest_by_point_returns_runs_without_a_commit_and_the_newest_of_each() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let address = start_open_service(migrated_pool(&postgres).await).await;
     let repository = "github.com/o/a";
     let older = without_commit(envelope(repository, &["pre-commit"], COMMIT, &[]), None);
@@ -3777,7 +3776,7 @@ async fn newest_by_point_returns_runs_without_a_commit_and_the_newest_of_each() 
 // @verifies REQ-0085: a point reported in two contexts yields two entries, the one without context first.
 #[tokio::test(flavor = "multi_thread")]
 async fn newest_by_point_separates_contexts() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let address = start_open_service(migrated_pool(&postgres).await).await;
     let repository = "github.com/o/a";
     for context in [Some("linux"), Some("windows"), None, Some("linux")] {
@@ -3804,7 +3803,7 @@ async fn newest_by_point_separates_contexts() {
 // @verifies REQ-0085: runs without an execution point form their own group, listed first.
 #[tokio::test(flavor = "multi_thread")]
 async fn newest_by_point_counts_an_attestation_for_each_point_and_groups_runs_without_one() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let address = start_open_service(migrated_pool(&postgres).await).await;
     let repository = "github.com/o/a";
     let both = ingest(
@@ -3830,7 +3829,7 @@ async fn newest_by_point_counts_an_attestation_for_each_point_and_groups_runs_wi
 // @verifies REQ-0080: a repository the viewer cannot see reads as one without attestations.
 #[tokio::test(flavor = "multi_thread")]
 async fn newest_by_point_covers_the_named_visible_repository() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let hidden = start_service(pool.clone()).await;
     ingest(
@@ -3864,7 +3863,7 @@ async fn newest_by_point_covers_the_named_visible_repository() {
 // @verifies REQ-0085: the repository parameter is required and nothing else is accepted.
 #[tokio::test(flavor = "multi_thread")]
 async fn newest_by_point_rejects_invalid_queries() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let address = start_open_service(migrated_pool(&postgres).await).await;
     let base = "/v1/attestations/newest-by-point";
 
@@ -3883,7 +3882,7 @@ async fn newest_by_point_rejects_invalid_queries() {
 // @verifies REQ-0085: the read is served by the index created for it.
 #[tokio::test(flavor = "multi_thread")]
 async fn newest_by_point_plan_uses_the_dedicated_index() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     sqlx::raw_sql(
         "insert into attestations
@@ -3951,7 +3950,7 @@ fn check_rule(id: &str) -> Value {
 // @verifies REQ-0030: a scheme 2 version returns its definition and manifests, a scheme 1 version omits them.
 #[tokio::test(flavor = "multi_thread")]
 async fn rule_versions_expose_definition_and_file_manifest_of_scheme_2() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let rule = check_rule("lint");
     seed_v1_check(&pool, "lint", "0.9").await;
@@ -4011,7 +4010,7 @@ async fn rule_versions_expose_definition_and_file_manifest_of_scheme_2() {
 // @verifies REQ-0028: verification compares digests only within the digest scheme of the registration.
 #[tokio::test(flavor = "multi_thread")]
 async fn verification_ignores_registrations_of_another_digest_scheme() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let v2_rule = check_rule("v2-registered");
     let v2_digest = seed_v2_check(&pool, &v2_rule, COMMIT).await;
@@ -4061,7 +4060,7 @@ async fn verification_ignores_registrations_of_another_digest_scheme() {
 // @verifies REQ-0064: the list, the detail and the commit detail return the stored authentication method of the sender, and null for an attestation that records none.
 #[tokio::test]
 async fn attestation_reads_return_the_authentication_method_of_the_sender() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let address = start_open_service(migrated_pool(&postgres).await).await;
     let repository = "github.com/owner/project";
     let mut stored = Vec::new();
@@ -4102,7 +4101,7 @@ async fn attestation_reads_return_the_authentication_method_of_the_sender() {
 // @verifies REQ-0017: the detail returns the stored address of the CI run, and null without one.
 #[tokio::test]
 async fn attestation_detail_returns_the_ci_run_address() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let address = start_open_service(migrated_pool(&postgres).await).await;
     let repository = "github.com/owner/project";
     let run = "https://ci.example/owner/project/runs/42";
@@ -4180,7 +4179,7 @@ struct ScopedHistory {
 /// acme/pushed and other/pushed are the viewer's, acme/pulled is visible but not the viewer's,
 /// acme/gone was the viewer's until it was marked gone, and hidden/secret is not visible. Each
 /// has one attestation from `ci`, and acme/pushed has one from a hook as well.
-async fn scoped_history(postgres: &support::postgres::Postgres) -> ScopedHistory {
+async fn scoped_history(postgres: &support::migrated::TestDatabase) -> ScopedHistory {
     let pool = migrated_pool(postgres).await;
     let address = start_service(pool.clone()).await;
     let synced = sync_now() - chrono::Duration::minutes(2);
@@ -4253,7 +4252,7 @@ fn all_days() -> String {
 // @verifies REQ-0153: the count equals the number of summaries that all pages return for the same filters.
 #[tokio::test]
 async fn history_filters_by_organization_and_the_viewers_repositories() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let history = scoped_history(&postgres).await;
     let address = history.address;
     let days = all_days();
@@ -4333,7 +4332,7 @@ async fn history_filters_by_organization_and_the_viewers_repositories() {
 // @verifies REQ-0153: the count over a period equals the number of summaries of all pages.
 #[tokio::test]
 async fn history_filters_by_the_days_of_receipt() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let history = scoped_history(&postgres).await;
     let address = history.address;
     let today = chrono::Utc::now().date_naive();
@@ -4390,7 +4389,7 @@ async fn history_filters_by_the_days_of_receipt() {
 // @verifies REQ-0152, REQ-0153: an incomplete organization, another value of mine, an incomplete or invalid period and a repeated parameter answer 400 on both reads; the count also requires the period and takes no paging.
 #[tokio::test]
 async fn history_scope_and_count_reject_invalid_parameters() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let address = start_service(migrated_pool(&postgres).await).await;
     let today = chrono::Utc::now().date_naive();
     let tomorrow = today + chrono::Duration::days(1);

@@ -11,8 +11,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::net::SocketAddr;
 use support::http_post::post;
-use support::migrated::migrated_pool;
-use support::postgres::postgres;
+use support::migrated::{migrated_pool, migrated_postgres};
 use tokio::net::TcpListener;
 use uuid::Uuid;
 
@@ -94,7 +93,7 @@ fn id_of(body: &str) -> Uuid {
 // @verifies REQ-0065, REQ-0066: ingest preserves an optional UUID and appends complete link batches.
 #[tokio::test]
 async fn stores_run_ids_and_rejects_invalid_link_batches() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
     let run_id = "0192F0A0-0000-7000-8000-000000000001";
@@ -228,7 +227,7 @@ async fn assert_no_push_stored(pool: &PgPool) {
 // @verifies REQ-0118: a push is appended with its ref updates, commits and one link per commit and run.
 #[tokio::test]
 async fn a_valid_push_is_stored_with_its_links() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
     let mut record = push_record();
@@ -329,7 +328,7 @@ async fn a_valid_push_is_stored_with_its_links() {
 // @verifies REQ-0118: every bound of a push is rejected with 400 and nothing is stored.
 #[tokio::test]
 async fn invalid_pushes_are_rejected_without_storing_anything() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
     let run = |number: usize| format!("0192f0a0-0000-7000-8000-{number:012x}");
@@ -428,7 +427,7 @@ async fn invalid_pushes_are_rejected_without_storing_anything() {
 // @verifies REQ-0118: a push that cannot be stored returns 500 and leaves nothing behind.
 #[tokio::test]
 async fn a_push_that_cannot_be_stored_leaves_nothing_behind() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
     sqlx::query("alter table commit_links rename to unavailable_commit_links")
@@ -452,7 +451,7 @@ async fn a_push_that_cannot_be_stored_leaves_nothing_behind() {
 // @verifies REQ-0036, REQ-0037: omitted bindings are accepted and stored as an empty list.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_valid_envelope_is_stored_with_its_results() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
 
@@ -506,7 +505,7 @@ async fn a_valid_envelope_is_stored_with_its_results() {
 // @verifies REQ-0005, REQ-0010, REQ-0013: optional reported fields are accepted and preserved.
 #[tokio::test(flavor = "multi_thread")]
 async fn optional_commit_and_agent_are_stored_as_supplied() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
     let validator = ingest_schema();
@@ -561,7 +560,7 @@ fn ingest_schema() -> jsonschema::Validator {
 // @verifies REQ-0011: repository and result ID bounds are enforced before storage.
 #[tokio::test]
 async fn validates_attestation_repository_and_result_id_bounds() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let address = start_service(migrated_pool(&postgres).await).await;
     let validator = ingest_schema();
     for (field, values) in [
@@ -603,7 +602,7 @@ async fn validates_attestation_repository_and_result_id_bounds() {
 // @verifies REQ-0005, REQ-0011: invalid report fields are rejected without storage.
 #[tokio::test(flavor = "multi_thread")]
 async fn invalid_agents_and_missing_check_commits_are_rejected() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
     let validator = ingest_schema();
@@ -642,7 +641,7 @@ async fn invalid_agents_and_missing_check_commits_are_rejected() {
 // @verifies REQ-0005, REQ-0010: an optional context is stored as supplied and rejected when invalid.
 #[tokio::test(flavor = "multi_thread")]
 async fn context_is_stored_as_supplied_and_validated() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
     let validator = ingest_schema();
@@ -704,7 +703,7 @@ async fn context_is_stored_as_supplied_and_validated() {
 // @verifies REQ-0025: result columns preserve the supplied metadata and the run-scoped ID.
 #[tokio::test(flavor = "multi_thread")]
 async fn optional_rule_metadata_is_preserved_in_rows_and_the_document() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
     let mut versioned = rule_metadata();
@@ -753,7 +752,7 @@ async fn optional_rule_metadata_is_preserved_in_rows_and_the_document() {
 // @verifies REQ-0036, REQ-0037: empty and unregistered bindings are stored as supplied.
 #[tokio::test(flavor = "multi_thread")]
 async fn bound_rule_sets_are_stored_with_the_attestation() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
 
@@ -782,7 +781,7 @@ async fn bound_rule_sets_are_stored_with_the_attestation() {
 // @verifies REQ-0011, REQ-0036: invalid bindings are rejected before any evidence is stored.
 #[tokio::test(flavor = "multi_thread")]
 async fn invalid_bound_rule_sets_are_rejected() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
     let mut invalid = vec![
@@ -823,7 +822,7 @@ async fn invalid_bound_rule_sets_are_rejected() {
 // @verifies REQ-0011, REQ-0024: metadata outside the contract is rejected atomically.
 #[tokio::test(flavor = "multi_thread")]
 async fn invalid_rule_metadata_is_rejected_and_leaves_nothing_behind() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
     let mut invalid_rules = vec![Value::Null, json!({})];
@@ -873,7 +872,7 @@ async fn invalid_rule_metadata_is_rejected_and_leaves_nothing_behind() {
 // @verifies REQ-0011: an invalid body is answered with 400 and leaves nothing behind.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_invalid_structure_is_rejected_and_leaves_nothing_behind() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
 
@@ -913,7 +912,7 @@ async fn an_invalid_structure_is_rejected_and_leaves_nothing_behind() {
 // @verifies REQ-0011: a violated database constraint is answered with 400.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_violated_constraint_is_rejected_and_leaves_nothing_behind() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
     let mut invalid_commit = envelope();
@@ -928,7 +927,7 @@ async fn a_violated_constraint_is_rejected_and_leaves_nothing_behind() {
 // @verifies REQ-0012: nothing remains when storing the results fails.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failing_result_leaves_no_attestation_behind() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     sqlx::query(
         "alter table attestation_results add constraint reject_hooks check (rule_id <> 'hooks')",
@@ -949,7 +948,7 @@ async fn a_failing_result_leaves_no_attestation_behind() {
 // @verifies REQ-0014: identifiers are version 7 UUIDs that grow with every attestation.
 #[tokio::test(flavor = "multi_thread")]
 async fn identifiers_are_time_ordered() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool).await;
 
@@ -967,7 +966,7 @@ async fn identifiers_are_time_ordered() {
 // @verifies REQ-0123, REQ-0124: a supplied duration, including both bounds, is stored on its result.
 #[tokio::test(flavor = "multi_thread")]
 async fn result_durations_are_stored_and_absent_ones_stay_unknown() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
     let mut document = envelope();
@@ -989,7 +988,7 @@ async fn result_durations_are_stored_and_absent_ones_stay_unknown() {
 // @verifies REQ-0123: an attestation without durations stays valid and leaves them unknown.
 #[tokio::test(flavor = "multi_thread")]
 async fn attestations_without_durations_are_accepted() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
 
@@ -1007,7 +1006,7 @@ async fn attestations_without_durations_are_accepted() {
 // @verifies REQ-0011, REQ-0123: durations outside the contract are rejected atomically.
 #[tokio::test(flavor = "multi_thread")]
 async fn invalid_result_durations_are_rejected_and_leave_nothing_behind() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
 
@@ -1031,7 +1030,7 @@ async fn invalid_result_durations_are_rejected_and_leave_nothing_behind() {
 // other value than an absolute https address of at most 2,048 characters is refused.
 #[tokio::test]
 async fn ingest_stores_an_optional_ci_run_address() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
     let prefix = "https://ci.example/runs/";

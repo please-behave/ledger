@@ -7,8 +7,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use ledger::config::OverviewConfig;
 use ledger::{backfill, repository_days};
 use sqlx::PgPool;
-use support::migrated::migrated_pool;
-use support::postgres::postgres;
+use support::migrated::{migrated_pool, migrated_postgres};
 
 const CHANGING: &str = "github.com/owner/changing";
 const LATE: &str = "github.com/owner/late";
@@ -73,8 +72,8 @@ fn day(day: &str) -> NaiveDate {
     day.parse().expect("a day")
 }
 
-async fn with_history() -> (support::postgres::Postgres, PgPool) {
-    let postgres = postgres().await;
+async fn with_history() -> (support::migrated::TestDatabase, PgPool) {
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     sqlx::raw_sql(HISTORY)
         .execute(&pool)

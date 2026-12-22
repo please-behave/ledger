@@ -11,11 +11,10 @@ use ledger::http;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::net::SocketAddr;
-use support::migrated::migrated_pool;
+use support::migrated::{migrated_pool, migrated_postgres};
 use support::platform_sync::{
     access, inventory_entry, post_sync, post_sync_body, sync_body, sync_now, user,
 };
-use support::postgres::postgres;
 use tokio::net::TcpListener;
 
 async fn start_service(pool: PgPool) -> SocketAddr {
@@ -80,7 +79,7 @@ async fn history(pool: &PgPool, name: &str) -> Vec<(Value, String, DateTime<Utc>
 // @verifies REQ-0097: first values, a change and an unchanged sync record history only for the change.
 #[tokio::test(flavor = "multi_thread")]
 async fn records_history_only_when_the_mapping_changes() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     let first = sync_now();
@@ -131,7 +130,7 @@ async fn records_history_only_when_the_mapping_changes() {
 // @verifies REQ-0097: a sync that did not complete after the stored values changes nothing, and an omission keeps them.
 #[tokio::test(flavor = "multi_thread")]
 async fn ignores_older_syncs_and_keeps_values_on_omission() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     let now = sync_now();
@@ -161,7 +160,7 @@ async fn ignores_older_syncs_and_keeps_values_on_omission() {
 // @verifies REQ-0097: unknown values replace the mapping with an empty one and are recorded once.
 #[tokio::test(flavor = "multi_thread")]
 async fn records_unknown_values_as_an_empty_mapping() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     let now = sync_now();
@@ -212,7 +211,7 @@ fn text(length: usize) -> String {
 // @verifies REQ-0096: values within the bounds are accepted.
 #[tokio::test(flavor = "multi_thread")]
 async fn accepts_values_at_the_bounds() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     let now = sync_now();
@@ -230,7 +229,7 @@ async fn accepts_values_at_the_bounds() {
 // @verifies REQ-0096: values beyond the bounds, of another type or combined wrongly are rejected.
 #[tokio::test(flavor = "multi_thread")]
 async fn rejects_invalid_properties() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     let now = sync_now();

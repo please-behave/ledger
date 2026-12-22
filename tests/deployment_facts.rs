@@ -10,8 +10,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::net::SocketAddr;
 use support::http_post::post;
-use support::migrated::migrated_pool;
-use support::postgres::postgres;
+use support::migrated::{migrated_pool, migrated_postgres};
 use tokio::net::TcpListener;
 
 const PATH: &str = "/v1/facts/deployments";
@@ -68,7 +67,7 @@ async fn event_count(pool: &PgPool) -> i64 {
 // @verifies REQ-0053: changes and rollbacks append events, retries leave history intact.
 #[tokio::test]
 async fn records_changes_and_rollbacks_without_requiring_release_facts() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     register(address, SENDER, TARGET).await;
@@ -122,7 +121,7 @@ async fn records_changes_and_rollbacks_without_requiring_release_facts() {
 // @verifies REQ-0052: malformed reports and targets outside the sender's registrations are rejected.
 #[tokio::test]
 async fn rejects_invalid_or_unregistered_deployments() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     register(address, SENDER, TARGET).await;
@@ -163,7 +162,7 @@ async fn rejects_invalid_or_unregistered_deployments() {
 // @verifies REQ-0053: concurrent retries create one event per owner, target and subject.
 #[tokio::test]
 async fn scopes_current_deployments_and_serializes_concurrent_retries() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     register(address, SENDER, TARGET).await;

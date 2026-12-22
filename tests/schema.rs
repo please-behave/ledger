@@ -6,7 +6,7 @@ mod support {
 use ledger::viewer_access::Visibility;
 use sqlx::PgPool;
 use sqlx::migrate::Migrator;
-use support::migrated::migrated_pool;
+use support::migrated::{migrated_pool, migrated_postgres};
 use support::postgres::postgres;
 
 const ATTESTATION_ID: &str = "'0192f0a0-0000-7000-8000-000000000001'::uuid";
@@ -86,7 +86,7 @@ async fn migrations_applied(pool: &PgPool) -> i64 {
 // @verifies REQ-0002: migrate creates the complete schema and succeeds again without change.
 #[tokio::test]
 async fn migrate_creates_the_schema_and_is_idempotent() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let applied = migrations_applied(&pool).await;
 
@@ -1155,7 +1155,7 @@ async fn policy_normalization_migrations_preserve_registrations_and_store_proper
 
 #[tokio::test]
 async fn valid_rows_are_accepted() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
 
     insert_attestation(&pool, &[])
@@ -1682,7 +1682,7 @@ async fn ownership_file_migration_preserves_inventory_and_legacy_writes() {
 // @verifies REQ-0070: the table stores only one valid exception with its note, actor and time.
 #[tokio::test]
 async fn repository_monitoring_requires_a_mode_and_bounded_note() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let insert = |repository: &'static str, mode: &'static str, note: Option<&str>| {
         sqlx::query_as::<_, (String, String, String, String, bool)>(
@@ -1746,7 +1746,7 @@ async fn repository_monitoring_requires_a_mode_and_bounded_note() {
 // @verifies REQ-0005: a missing field is rejected.
 #[tokio::test]
 async fn missing_fields_are_rejected() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     insert_attestation(&pool, &[])
         .await
@@ -1768,7 +1768,7 @@ async fn missing_fields_are_rejected() {
 // @verifies REQ-0006: a commit must be 40 or 64 hexadecimal characters.
 #[tokio::test]
 async fn invalid_commits_are_rejected() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
 
     for commit in [
@@ -1789,7 +1789,7 @@ async fn invalid_commits_are_rejected() {
 // @verifies REQ-0007: the overall status is PASS, FAIL or ERROR.
 #[tokio::test]
 async fn invalid_overall_statuses_are_rejected() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
 
     for (index, overall) in ["PASS", "FAIL", "ERROR"].into_iter().enumerate() {
@@ -1807,7 +1807,7 @@ async fn invalid_overall_statuses_are_rejected() {
 // @verifies REQ-0008: a rule result has a known kind and status.
 #[tokio::test]
 async fn invalid_rule_result_values_are_rejected() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     insert_attestation(&pool, &[])
         .await
@@ -1854,7 +1854,7 @@ async fn invalid_rule_result_values_are_rejected() {
 // @verifies REQ-0009: a rule result belongs to a stored attestation and has a unique position.
 #[tokio::test]
 async fn rule_results_keep_their_integrity() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     insert_attestation(&pool, &[])
         .await
@@ -1878,7 +1878,7 @@ async fn rule_results_keep_their_integrity() {
 // 2,048 characters by a validated constraint.
 #[tokio::test]
 async fn the_ci_run_address_of_an_attestation_is_optional_and_bounded() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let validated: bool = sqlx::query_scalar(
         "select convalidated from pg_constraint where conname = 'attestations_ci_run_url_check'",

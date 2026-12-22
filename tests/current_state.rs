@@ -11,9 +11,8 @@ use serde_json::json;
 use sqlx::PgPool;
 use std::net::SocketAddr;
 use support::http_post::post;
-use support::migrated::migrated_pool;
+use support::migrated::{migrated_pool, migrated_postgres};
 use support::platform_sync::{access, inventory_entry, post_sync, sync_now, user};
-use support::postgres::postgres;
 use tokio::net::TcpListener;
 
 const REPOSITORY: &str = "github.com/owner/name";
@@ -77,7 +76,7 @@ async fn current_heads(pool: &PgPool) -> Vec<(String, String)> {
 // @verifies REQ-0103, REQ-0105: the newest release and the current deployment are kept at ingest, an older one does not replace them, and the reads answer from them.
 #[tokio::test(flavor = "multi_thread")]
 async fn ingest_keeps_the_newest_release_and_current_deployment() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
     sqlx::query("insert into deployment_targets (owner, name) values ('ci', 'production')")
@@ -122,7 +121,7 @@ async fn ingest_keeps_the_newest_release_and_current_deployment() {
 // @verifies REQ-0103: the newest head is kept at ingest, and an older observation does not replace it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_sync_keeps_the_newest_head_whatever_the_order_of_observations() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
     let now = sync_now() - chrono::Duration::hours(1);

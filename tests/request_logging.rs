@@ -13,8 +13,7 @@ use serde_json::Value;
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 use support::bare_envelope::bare_attestation_envelope;
-use support::migrated::migrated_pool;
-use support::postgres::postgres;
+use support::migrated::{migrated_pool, migrated_postgres};
 use tower::ServiceExt;
 use tracing::subscriber::DefaultGuard;
 use uuid::Uuid;
@@ -104,7 +103,7 @@ fn request_line<'a>(lines: &'a [(String, Value)], message: &str) -> &'a Value {
 #[tokio::test]
 async fn a_supplied_request_id_covers_reads_writes_and_failures() {
     let (logs, _guard) = LogBuffer::capture();
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let app = http::router(pool.clone());
 
@@ -148,7 +147,7 @@ async fn a_supplied_request_id_covers_reads_writes_and_failures() {
 // @verifies REQ-0011: a storage constraint that rejects an attestation is logged by name at debug level.
 #[tokio::test]
 async fn an_ingest_constraint_failure_logs_the_constraint_name() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     sqlx::query("alter table attestations add constraint reject_test_ingest check (false)")
         .execute(&pool)
@@ -177,7 +176,7 @@ async fn an_ingest_constraint_failure_logs_the_constraint_name() {
 #[tokio::test]
 async fn an_unusable_request_id_is_replaced_without_changing_the_answer() {
     let (logs, _guard) = LogBuffer::capture();
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let app = http::router(migrated_pool(&postgres).await);
     let viewer_access = |request_ids: &[&str]| {
         let mut request = Request::get("/v1/viewer/access").header("x-viewer-id", "1");

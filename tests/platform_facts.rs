@@ -10,8 +10,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::net::SocketAddr;
 use support::http_post::post;
-use support::migrated::migrated_pool;
-use support::postgres::postgres;
+use support::migrated::{migrated_pool, migrated_postgres};
 use tokio::net::TcpListener;
 
 const PATH: &str = "/v1/facts/platform-syncs";
@@ -87,7 +86,7 @@ async fn counts(pool: &PgPool) -> (i64, i64, i64) {
 // @verifies REQ-0057, REQ-0058: retries preserve facts, while new snapshots reconcile inventory.
 #[tokio::test]
 async fn reconciles_inventory_and_records_each_head_observation_once() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
 
@@ -225,7 +224,7 @@ async fn reconciles_inventory_and_records_each_head_observation_once() {
 // @verifies REQ-0058: use the predecessor in observation time, preserving stored successors.
 #[tokio::test]
 async fn deduplicates_late_heads_across_overlapping_scopes() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
 
@@ -273,7 +272,7 @@ async fn deduplicates_late_heads_across_overlapping_scopes() {
 // @verifies REQ-0057, REQ-0058: a scope affects only the repositories it covers.
 #[tokio::test]
 async fn reconciles_overlapping_scopes_by_completion_time() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     let initial = sync("owner/*", THIRD, &[repository("name")], &[]);
@@ -324,7 +323,7 @@ async fn reconciles_overlapping_scopes_by_completion_time() {
 // its entry's default branch rejects the sync.
 #[tokio::test]
 async fn rejects_invalid_platform_syncs() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     let mut entry = repository("name");
@@ -413,7 +412,7 @@ async fn rejects_invalid_platform_syncs() {
 // @verifies REQ-0056: a storage failure rolls back the entire sync and allows retry.
 #[tokio::test]
 async fn rolls_back_inventory_and_heartbeat_if_head_storage_fails() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     sqlx::query(
@@ -468,7 +467,7 @@ async fn stored_access(pool: &PgPool, name: &str) -> (Option<(String, String)>, 
 // @verifies REQ-0077: access is stored, replaced as a whole, kept when omitted and cleared when empty.
 #[tokio::test]
 async fn stores_replaces_keeps_and_clears_repository_access() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     let scope = "owner/*";
@@ -519,7 +518,7 @@ async fn stores_replaces_keeps_and_clears_repository_access() {
 // @verifies REQ-0077: invalid access is rejected like other invalid syncs and nothing is stored.
 #[tokio::test]
 async fn rejects_invalid_repository_access() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     let valid = with_access("name", "all", FIRST, &[user(1, "admin", true)]);
@@ -559,7 +558,7 @@ async fn rejects_invalid_repository_access() {
 // @verifies REQ-0077: a storage failure rolls back the access with the rest of the sync.
 #[tokio::test]
 async fn rolls_back_access_with_the_rest_of_the_sync() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     sqlx::query(
@@ -592,7 +591,7 @@ fn with_public(name: &str, public: bool) -> Value {
 // @verifies REQ-0081: visibility is stored, replaced by a newer report and kept when omitted.
 #[tokio::test]
 async fn stores_replaces_and_keeps_repository_visibility() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     let scope = "owner/*";
@@ -630,7 +629,7 @@ async fn stores_replaces_and_keeps_repository_visibility() {
 // @verifies REQ-0081: a value that is not a boolean is rejected like any other invalid sync.
 #[tokio::test]
 async fn rejects_invalid_repository_visibility() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     let snapshot = sync("owner/name", FIRST, &[with_public("name", true)], &[]);
@@ -662,7 +661,7 @@ fn with_ownership_file(name: &str, path: Value) -> Value {
 // kept when omitted and not touched by an older sighting.
 #[tokio::test]
 async fn stores_replaces_clears_and_keeps_the_ownership_file() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     let scope = "owner/*";
@@ -749,7 +748,7 @@ async fn stores_replaces_clears_and_keeps_the_ownership_file() {
 // @verifies REQ-0139: any other path, an empty string and any other type are rejected.
 #[tokio::test]
 async fn rejects_invalid_ownership_files() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     let snapshot = sync(
@@ -785,7 +784,7 @@ async fn rejects_invalid_ownership_files() {
 // leaves it, and heads are accepted on the default branch the same sync reports.
 #[tokio::test]
 async fn a_newer_sighting_replaces_the_default_branch() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     let default_branch = || async {

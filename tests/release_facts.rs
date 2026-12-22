@@ -10,8 +10,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::net::SocketAddr;
 use support::http_post::post;
-use support::migrated::migrated_pool;
-use support::postgres::postgres;
+use support::migrated::{migrated_pool, migrated_postgres};
 use tokio::net::TcpListener;
 
 const PATH: &str = "/v1/facts/releases";
@@ -63,7 +62,7 @@ async fn stored_fact(pool: &PgPool, repository: &str) -> (String, String, String
 // @verifies REQ-0044: the first fact, its receipt time and its provenance survive retries and conflicts.
 #[tokio::test]
 async fn records_the_first_fact_for_each_repository_and_version() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     let fact = release_fact();
@@ -117,7 +116,7 @@ async fn records_the_first_fact_for_each_repository_and_version() {
 // @verifies REQ-0043: invalid and mismatched sender submissions leave storage empty.
 #[tokio::test]
 async fn rejects_invalid_release_facts() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
 
@@ -158,7 +157,7 @@ async fn rejects_invalid_release_facts() {
 // @verifies REQ-0044: concurrent submissions for one version agree on the winner.
 #[tokio::test]
 async fn concurrent_commits_create_one_fact_and_report_one_conflict() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
     let first = release_fact();

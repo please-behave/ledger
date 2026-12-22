@@ -11,8 +11,7 @@ use sqlx::{AssertSqlSafe, PgPool};
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use support::http_post::post;
-use support::migrated::migrated_pool;
-use support::postgres::postgres;
+use support::migrated::{migrated_pool, migrated_postgres};
 use tokio::net::TcpListener;
 
 const SOURCE: &str = "github.com/example/governance";
@@ -231,7 +230,7 @@ async fn row_count(pool: &PgPool) -> i64 {
 // @verifies REQ-0098: the rows match the document for every class kind and stay with the first registration.
 #[tokio::test]
 async fn a_created_registration_writes_rows_that_match_its_document() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start(pool.clone()).await;
     let first = document("2.7");
@@ -249,7 +248,7 @@ async fn a_created_registration_writes_rows_that_match_its_document() {
 // @verifies REQ-0098: a registration without classes or assignments has no rows.
 #[tokio::test]
 async fn an_empty_registration_writes_no_rows() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start(pool.clone()).await;
     let empty = json!({
@@ -264,7 +263,7 @@ async fn an_empty_registration_writes_no_rows() {
 // @verifies REQ-0098: each waiver is one row with its repository, Rule Set, reason and expiry.
 #[tokio::test]
 async fn a_created_registration_writes_a_row_per_waiver() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start(pool.clone()).await;
     let mut waived = document("2.7");

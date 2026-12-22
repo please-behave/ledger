@@ -6,15 +6,27 @@ use testcontainers::{ContainerAsync, GenericImage, ImageExt};
 
 const PASSWORD: &str = "ledger";
 const START_ATTEMPTS: u32 = 3;
-// 300 attempts of 200 ms: a loaded machine needs up to a minute, a fast start returns at once.
-const CONNECT_ATTEMPTS: u32 = 300;
+// A loaded machine needs up to a minute, a fast start returns at once.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub struct Postgres {
     pub url: String,
     _container: ContainerAsync<GenericImage>,
 }
 
+// Docker occasionally does not forward the port of a running container; only a new container helps.
 pub async fn postgres() -> Postgres {
+    for _ in 0..START_ATTEMPTS {
+        let postgres = start_postgres().await;
+        if is_connectable(&postgres.url).await {
+            return postgres;
+        }
+        eprintln!("the throwaway PostgreSQL does not accept connections, starting another");
+    }
+    panic!("no throwaway PostgreSQL accepts connections");
+}
+
+async fn start_postgres() -> Postgres {
     let container = start_container().await;
     let host = container
         .get_host()
@@ -25,7 +37,6 @@ pub async fn postgres() -> Postgres {
         .await
         .expect("the container maps the PostgreSQL port");
     let url = format!("postgres://postgres:{PASSWORD}@{host}:{port}/postgres");
-    wait_until_connectable(&url).await;
     Postgres {
         url,
         _container: container,
@@ -43,6 +54,7 @@ async fn start_container() -> ContainerAsync<GenericImage> {
                 "database system is ready to accept connections",
             ))
             .with_env_var("POSTGRES_PASSWORD", PASSWORD)
+            .with_cmd(["postgres", "-c", "max_connections=500"])
             .start()
             .await;
         match started {
@@ -57,12 +69,12 @@ async fn start_container() -> ContainerAsync<GenericImage> {
     }
 }
 
-async fn wait_until_connectable(url: &str) {
-    for _ in 0..CONNECT_ATTEMPTS {
-        if database::connect(url).await.is_ok() {
-            return;
+async fn is_connectable(url: &str) -> bool {
+    tokio::time::timeout(CONNECT_TIMEOUT, async {
+        while database::connect(url).await.is_err() {
+            tokio::time::sleep(Duration::from_millis(200)).await;
         }
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
-    panic!("the throwaway PostgreSQL does not accept connections");
+    })
+    .await
+    .is_ok()
 }

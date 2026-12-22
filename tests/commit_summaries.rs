@@ -16,9 +16,8 @@ use sqlx::types::chrono::{DateTime, Utc};
 use std::net::SocketAddr;
 use support::http_get::get;
 use support::http_post::post;
-use support::migrated::migrated_pool;
+use support::migrated::{migrated_pool, migrated_postgres};
 use support::open_repositories::open_repositories;
-use support::postgres::postgres;
 use tokio::net::TcpListener;
 
 const REPOSITORY: &str = "github.com/owner/name";
@@ -212,7 +211,7 @@ fn counted(commit: &str, point: &str, total: i64, not_passed: i64) -> Runs {
 // once per distinct, non-empty execution point.
 #[tokio::test]
 async fn a_push_counts_its_linked_runs() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_open_service(pool.clone()).await;
     run(address, RUN_A, &["pre-commit", "commit-msg"], "PASS").await;
@@ -247,7 +246,7 @@ async fn a_push_counts_its_linked_runs() {
 // the commit of its newest link.
 #[tokio::test]
 async fn a_relinked_run_counts_for_its_newest_link() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_open_service(pool.clone()).await;
     run(address, RUN_A, &["pre-commit"], "FAIL").await;
@@ -283,7 +282,7 @@ async fn a_relinked_run_counts_for_its_newest_link() {
 // commit of its newest link, and one without a link counts nowhere.
 #[tokio::test]
 async fn a_run_arriving_after_the_push_is_counted() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_open_service(pool.clone()).await;
     push(address, &[(FIRST, &[RUN_A, RUN_B])], false).await;
@@ -305,7 +304,7 @@ async fn a_run_arriving_after_the_push_is_counted() {
 // first push, and a later push or check never moves a first time.
 #[tokio::test]
 async fn checks_before_and_after_the_push_record_the_first_check() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_open_service(pool.clone()).await;
     check(address, FIRST, json!([])).await;
@@ -331,7 +330,7 @@ async fn checks_before_and_after_the_push_record_the_first_check() {
 // @verifies REQ-0128: a truncated push records only the commits it carries.
 #[tokio::test]
 async fn a_truncated_push_records_the_commits_it_carries() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_open_service(pool.clone()).await;
     run(address, RUN_A, &["pre-push"], "PASS").await;
@@ -352,7 +351,7 @@ async fn a_truncated_push_records_the_commits_it_carries() {
 // version for `check`; other bindings and other attestations record nothing.
 #[tokio::test]
 async fn a_rule_set_version_seen_twice_keeps_its_first_and_last_time() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_open_service(pool.clone()).await;
     let binding = |id: &str, version: &str, points: &[&str]| {
@@ -397,7 +396,7 @@ async fn a_rule_set_version_seen_twice_keeps_its_first_and_last_time() {
 // the stored records, keeps what ingest recorded, and a rerun changes nothing.
 #[tokio::test]
 async fn the_backfill_derives_summaries_and_versions_once() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_open_service(pool.clone()).await;
     let bindings = json!([{"source": RULES, "path": "sets", "id": "base", "version": "1.0",
@@ -446,7 +445,7 @@ async fn the_backfill_derives_summaries_and_versions_once() {
 // gateway's bound of 2,048, is ingested and kept in the rule result aggregates and commit summaries.
 #[tokio::test]
 async fn a_long_repository_name_is_kept_in_the_report_tables() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_open_service(pool.clone()).await;
     let repository = format!("github.com/owner/{}", "n".repeat(2048 - 17));

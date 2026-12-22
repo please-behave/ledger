@@ -18,11 +18,10 @@ use std::net::SocketAddr;
 use support::envelope::attestation_with_results;
 use support::http_get_as::get_as;
 use support::http_post::post;
-use support::migrated::migrated_pool;
+use support::migrated::{migrated_pool, migrated_postgres};
 use support::platform_sync::{
     access, inventory_entry, post_sync, post_sync_body, sync_body, sync_now, user,
 };
-use support::postgres::postgres;
 use support::registered_checks::{RegisteredCheck, attestation_envelope, check_result};
 use support::registered_rules::check_digest;
 use tokio::net::TcpListener;
@@ -149,8 +148,8 @@ struct World {
 }
 
 impl World {
-    async fn start() -> (Self, support::postgres::Postgres) {
-        let database = postgres().await;
+    async fn start() -> (Self, support::migrated::TestDatabase) {
+        let database = migrated_postgres().await;
         let pool = migrated_pool(&database).await;
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let address = listener.local_addr().expect("address");

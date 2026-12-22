@@ -18,9 +18,8 @@ use std::net::SocketAddr;
 use support::bare_envelope::bare_attestation_envelope;
 use support::http_get_as::get_as;
 use support::http_post::post;
-use support::migrated::migrated_pool;
+use support::migrated::{migrated_pool, migrated_postgres};
 use support::platform_sync::{access as access_with, inventory_entry, post_sync, sync_now, user};
-use support::postgres::postgres;
 use support::registered_checks::{RegisteredCheck, attestation_envelope};
 use tokio::net::TcpListener;
 
@@ -185,7 +184,7 @@ async fn facts(address: SocketAddr, repository: &str, check: &RegisteredCheck) {
 }
 
 async fn scoped_service() -> (SocketAddr, impl Sized, RegisteredCheck) {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
     seed(address).await;
@@ -818,7 +817,7 @@ async fn overview_reports_whether_the_viewer_administers() {
 async fn overview_reports_the_permission_level_of_the_viewer() {
     const VIEWER: i64 = 21;
     const OTHER: i64 = 22;
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let address = start_service(migrated_pool(&postgres).await).await;
     let now = sync_now();
     let stale = now - chrono::TimeDelta::days(3);
@@ -911,7 +910,7 @@ async fn overview_reports_the_permission_level_of_the_viewer() {
 #[tokio::test(flavor = "multi_thread")]
 async fn overview_reports_the_ownership_file() {
     const VIEWER: i64 = 31;
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
     let now = sync_now();

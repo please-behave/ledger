@@ -12,8 +12,7 @@ use sqlx::PgPool;
 use std::net::SocketAddr;
 use support::http_get_as::get_as;
 use support::http_post::post;
-use support::migrated::migrated_pool;
-use support::postgres::postgres;
+use support::migrated::{migrated_pool, migrated_postgres};
 use tokio::net::TcpListener;
 
 const ACCESS: &str = "/v1/viewer/access";
@@ -89,7 +88,7 @@ fn hours_ago(hours: i64) -> String {
 // @verifies REQ-0078: a read without exactly one valid viewer is rejected, any valid viewer is served.
 #[tokio::test]
 async fn rejects_a_read_without_a_valid_viewer() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let address = start_service(migrated_pool(&database).await).await;
 
     for path in ["/v1/attestations/latest", "/v1/rules", ACCESS] {
@@ -122,7 +121,7 @@ async fn rejects_a_read_without_a_valid_viewer() {
 // @verifies REQ-0079: a viewer without stored access is not eligible.
 #[tokio::test]
 async fn an_unknown_viewer_is_not_eligible() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let address = start_service(migrated_pool(&database).await).await;
 
     assert!(!eligible(address, "42").await);
@@ -140,7 +139,7 @@ async fn an_unknown_viewer_is_not_eligible() {
 // @verifies REQ-0079: collaborators of fully covered repositories and administrators are eligible.
 #[tokio::test]
 async fn collaborators_and_administrators_are_eligible() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let address = start_service(migrated_pool(&database).await).await;
 
     let private = [user(1, "pull", false), user(2, "admin", true)];
@@ -161,7 +160,7 @@ async fn collaborators_and_administrators_are_eligible() {
 // @verifies REQ-0079: a listed viewer is eligible whatever the access covers, a public repository grants nothing to others.
 #[tokio::test]
 async fn only_listed_viewers_are_eligible() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let address = start_service(migrated_pool(&database).await).await;
 
     report(
@@ -179,7 +178,7 @@ async fn only_listed_viewers_are_eligible() {
 // @verifies REQ-0079: stale access grants nothing and refreshed access grants again.
 #[tokio::test]
 async fn stale_access_does_not_make_a_viewer_eligible() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let address = start_service(migrated_pool(&database).await).await;
 
     report(
@@ -205,7 +204,7 @@ async fn stale_access_does_not_make_a_viewer_eligible() {
 // @verifies REQ-0079: a viewer needs one fresh repository, however many stale ones list them.
 #[tokio::test]
 async fn one_fresh_repository_is_enough() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let address = start_service(migrated_pool(&database).await).await;
 
     report(
@@ -231,7 +230,7 @@ async fn one_fresh_repository_is_enough() {
 // @verifies REQ-0079: access of a repository the platform no longer lists grants nothing.
 #[tokio::test]
 async fn access_of_a_gone_repository_is_ignored() {
-    let database = postgres().await;
+    let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
     let address = start_service(pool.clone()).await;
 

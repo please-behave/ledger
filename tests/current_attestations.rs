@@ -17,9 +17,8 @@ use std::net::SocketAddr;
 use support::bare_envelope::bare_attestation_envelope as envelope;
 use support::http_get::get;
 use support::http_post::post;
-use support::migrated::migrated_pool;
+use support::migrated::{migrated_pool, migrated_postgres};
 use support::open_repositories::open_repositories;
-use support::postgres::postgres;
 use tokio::net::TcpListener;
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -78,7 +77,7 @@ async fn current(pool: &PgPool) -> Vec<(String, Vec<String>, Option<String>, Str
 // @verifies REQ-0100, REQ-0102: the newest attestation with a commit of each combination is kept at ingest and the latest read answers from it.
 #[tokio::test(flavor = "multi_thread")]
 async fn ingest_keeps_the_newest_attestation_of_each_combination() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
 
@@ -108,7 +107,7 @@ async fn ingest_keeps_the_newest_attestation_of_each_combination() {
 // @verifies REQ-0100: an older attestation does not replace a newer one.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_older_attestation_does_not_replace_a_newer_one() {
-    let postgres = postgres().await;
+    let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
 
