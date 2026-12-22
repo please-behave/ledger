@@ -210,6 +210,7 @@ files:
   - migrations/20261228000004_index_policy_state_assignment_classes_by_class.sql
   - migrations/20261228000005_add_kept_policy_state.sql
   - migrations/20261229000000_drop_version_keyed_policy_tables.sql
+  - migrations/20261230000000_drop_kept_policy_versions.sql
 depends_on:
   - COMP-0001
   - COMP-0003

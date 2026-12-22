@@ -8,6 +8,7 @@ use support::postgres::postgres;
 
 const MIGRATIONS: Migrator = sqlx::migrate!();
 const PREVIOUS_RELEASE: i64 = 20_261_214_000_007;
+const REQUIREMENTS_EXPANSION: i64 = 20_261_214_000_009;
 const REQUIREMENT: &str = "
     insert into repository_policy_requirements
         (repository, rule_set_source, rule_set_path, rule_set_id, evidenced)
@@ -18,6 +19,13 @@ const STAGE: &str = "
          policy_ref, policy_version, assignment, stage_date, minimum_version)
     values ('github.com/owner/name', 'github.com/sets', 'sets', 'base', 'github.com/policies', '.',
             'refs/heads/main', '1.0', 0, '2026-12-14', '2.1')";
+
+const CURRENT_STAGE: &str = "
+    insert into repository_policy_requirement_stages
+        (repository, rule_set_source, rule_set_path, rule_set_id, policy_source, policy_path,
+         policy_ref, assignment, stage_date, minimum_version)
+    values ('github.com/owner/name', 'github.com/sets', 'sets', 'base', 'github.com/policies', '.',
+            'refs/heads/main', 0, '2026-12-14', '2.1')";
 
 // @verifies REQ-0002: migrate applies the policy requirements expansion on the schema of the previous release.
 #[tokio::test]
@@ -31,7 +39,10 @@ async fn the_policy_requirements_expansion_applies_to_the_previous_release_and_a
         .await
         .expect("apply the previous release");
 
-    ledger::database::migrate(&pool).await.expect("expand");
+    MIGRATIONS
+        .run_to(REQUIREMENTS_EXPANSION, &pool)
+        .await
+        .expect("expand");
     sqlx::raw_sql(REQUIREMENT)
         .execute(&pool)
         .await
@@ -65,12 +76,15 @@ async fn a_stage_needs_its_requirement_and_leaves_with_it() {
         .expect("connect");
     ledger::database::migrate(&pool).await.expect("migrate");
 
-    let orphan = sqlx::raw_sql(STAGE).execute(&pool).await;
+    let orphan = sqlx::raw_sql(CURRENT_STAGE).execute(&pool).await;
     sqlx::raw_sql(REQUIREMENT)
         .execute(&pool)
         .await
         .expect("requirement");
-    sqlx::raw_sql(STAGE).execute(&pool).await.expect("stage");
+    sqlx::raw_sql(CURRENT_STAGE)
+        .execute(&pool)
+        .await
+        .expect("stage");
     sqlx::raw_sql("delete from repository_policy_requirements")
         .execute(&pool)
         .await
