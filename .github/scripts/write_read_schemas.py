@@ -1,4 +1,4 @@
-"""Write the JSON schemas of the read API as one self-contained archive with a manifest of contract IDs."""
+"""Write the read API's JSON schemas and contract documents as one archive with a manifest of contract IDs."""
 
 import gzip
 import io
@@ -12,16 +12,19 @@ from typing import cast
 API_DIRECTORY = "read"
 CONTRACT = re.compile(r"^  - id: (CON-\d{4})$")
 SCHEMA = re.compile(r"^    schema: (\S+)$")
+DOCUMENT = re.compile(r"^    document: (\S+)$")
 API_ID = re.compile(r"^id: (API-\d{4})$")
 API_VERSION = re.compile(r"^version: (\d+)$")
 MANIFEST = "manifest.json"
+OVERVIEW = f"{API_DIRECTORY}/README.md"
 ARGUMENT_COUNT = 3
 
 
-def read_index(contracts: Path) -> tuple[str, int, dict[str, str]]:
-    """The API ID, its compatibility version and the schema file of each contract that has one."""
+def read_index(contracts: Path) -> tuple[str, int, dict[str, str], set[str]]:
+    """The API ID, its compatibility version, the schema file of each contract that has one and the contract documents."""
     api_id = version = None
     schemas: dict[str, str] = {}
+    documents: set[str] = set()
     contract = None
     for line in (contracts / API_DIRECTORY / "api.yaml").read_text(encoding="utf-8").splitlines():
         if match := API_ID.match(line):
@@ -32,10 +35,12 @@ def read_index(contracts: Path) -> tuple[str, int, dict[str, str]]:
             contract = match[1]
         elif (match := SCHEMA.match(line)) and contract:
             schemas[contract] = f"{API_DIRECTORY}/{match[1]}"
+        elif match := DOCUMENT.match(line):
+            documents.add(f"{API_DIRECTORY}/{match[1]}")
     if api_id is None or version is None or not schemas:
         message = "The API index has no ID, version or schema"
         raise ValueError(message)
-    return api_id, version, schemas
+    return api_id, version, schemas, documents
 
 
 def references(schema: object) -> set[str]:
@@ -85,8 +90,9 @@ def collect(contracts: Path, roots: set[str]) -> dict[str, bytes]:
 
 
 def archive(contracts: Path) -> bytes:
-    api_id, version, schemas = read_index(contracts)
+    api_id, version, schemas, documents = read_index(contracts)
     files = collect(contracts, set(schemas.values()))
+    files.update({name: (contracts / name).read_bytes() for name in documents | {OVERVIEW}})
     manifest = {"api": api_id, "version": version, "contracts": dict(sorted(schemas.items()))}
     files[MANIFEST] = (json.dumps(manifest, indent=2) + "\n").encode()
     buffer = io.BytesIO()

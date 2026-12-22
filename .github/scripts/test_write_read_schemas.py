@@ -37,11 +37,20 @@ class ReadSchemasArchiveTest(unittest.TestCase):
         self.assertEqual({path.removeprefix("read/") for path in mapped.values()}, declared)
         self.assertTrue(set(mapped.values()) <= set(files))
 
+    def test_archive_holds_every_contract_document_of_the_read_api(self) -> None:
+        index = (CONTRACTS / "read/api.yaml").read_text(encoding="utf-8")
+        contracts = re.findall(r"^  - id: (CON-\d{4})$", index, re.MULTILINE)
+        documents = re.findall(r"^    document: (\S+)$", index, re.MULTILINE)
+        files = unpack(read_schemas.archive(CONTRACTS))
+        self.assertEqual(len(documents), len(contracts))
+        for name in (*documents, "README.md"):
+            self.assertEqual(files[f"read/{name}"], (CONTRACTS / "read" / name).read_bytes())
+
     def test_every_reference_resolves_inside_the_archive(self) -> None:
         files = unpack(read_schemas.archive(CONTRACTS))
         self.assertIn("ingest/release-fact.schema.json", files)
         for name, content in files.items():
-            if name == "manifest.json":
+            if not name.endswith(".schema.json"):
                 continue
             for reference in read_schemas.references(cast("object", json.loads(content))):
                 if reference:
