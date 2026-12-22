@@ -1,0 +1,132 @@
+mod support {
+    pub mod postgres;
+}
+
+use sqlx::AssertSqlSafe;
+use sqlx::migrate::Migrator;
+use support::postgres::postgres;
+
+const MIGRATIONS: Migrator = sqlx::migrate!();
+const PREVIOUS_RELEASE: i64 = 20_261_227_000_001;
+const OLD_POLICY: &str = "
+    insert into policy_registrations (source, path, ref, version, commit_sha, document, digest, sender)
+    values ('github.com/policies', '.', 'refs/heads/main', '{version}.0', repeat('a', 40), '{}',
+            'digest', 'github.com/policies');
+    insert into policy_classes (source, path, ref, version_key, class_id, type)
+    values ('github.com/policies', '.', 'refs/heads/main', '{{version},0,0}', 'every', 'all');
+    insert into policy_assignments
+        (source, path, ref, version_key, position, rule_set_source, rule_set_path, rule_set_id)
+    values ('github.com/policies', '.', 'refs/heads/main', '{{version},0,0}', 0,
+            'github.com/sets', 'sets', 'base');
+    insert into policy_assignment_classes (source, path, ref, version_key, position, class_id)
+    values ('github.com/policies', '.', 'refs/heads/main', '{{version},0,0}', 0, 'every');
+    insert into policy_assignment_stages
+        (source, path, ref, version_key, position, stage_date, minimum_version)
+    values ('github.com/policies', '.', 'refs/heads/main', '{{version},0,0}', 0, '2026-12-14', '2.1');
+    insert into policy_waivers
+        (source, path, ref, version_key, repository, rule_set_source, rule_set_path, rule_set_id,
+         reason, expires)
+    values ('github.com/policies', '.', 'refs/heads/main', '{{version},0,0}',
+            'github.com/owner/name', 'github.com/sets', 'sets', 'base', 'Fork.', '2027-01-01')";
+const OLD_KEPT_ROWS: &str = "
+    delete from repository_policy_requirements;
+    insert into repository_policy_requirements
+        (repository, rule_set_source, rule_set_path, rule_set_id, evidenced)
+    values ('github.com/owner/name', 'github.com/sets', 'sets', 'base', true);
+    insert into repository_policy_requirement_stages
+        (repository, rule_set_source, rule_set_path, rule_set_id, policy_source, policy_path,
+         policy_ref, policy_version, assignment, stage_date, minimum_version)
+    values ('github.com/owner/name', 'github.com/sets', 'sets', 'base', 'github.com/policies', '.',
+            'refs/heads/main', '1.0', 0, '2026-12-14', '2.1');
+    insert into repository_policy_waivers
+        (repository, rule_set_source, rule_set_path, rule_set_id, policy_source, policy_path,
+         policy_ref, policy_version, reason, expires)
+    values ('github.com/owner/name', 'github.com/sets', 'sets', 'base', 'github.com/policies', '.',
+            'refs/heads/main', '1.0', 'Fork.', '2027-01-01')";
+const STATE_WITHOUT_VERSION: &str = "
+    insert into policy_states
+        (source, path, ref, commit_sha, document, digest, sender, became_current)
+    values ('github.com/policies', '.', 'refs/heads/main', repeat('b', 40), '{}', 'digest',
+            'github.com/policies', true);
+    insert into policy_state_classes (state_id, class_id, type, attribute_name)
+    select id, 'tier', 'attribute', 'tier' from policy_states;
+    insert into policy_state_class_values (state_id, class_id, value)
+    select id, 'tier', 'one' from policy_states;
+    insert into policy_state_assignments
+        (state_id, position, rule_set_source, rule_set_path, rule_set_id)
+    select id, 0, 'github.com/sets', 'sets', 'base' from policy_states;
+    insert into policy_state_assignment_classes (state_id, position, class_id)
+    select id, 0, 'tier' from policy_states;
+    insert into policy_state_assignment_stages (state_id, position, stage_date, minimum_version)
+    select id, 0, '2026-12-14', '2.1' from policy_states;
+    insert into policy_state_waivers
+        (state_id, repository, rule_set_source, rule_set_path, rule_set_id, reason, expires)
+    select id, 'github.com/owner/name', 'github.com/sets', 'sets', 'base', 'Fork.', '2027-01-01'
+    from policy_states";
+const KEPT_ROWS_OF_THE_STATE: [&str; 2] = [
+    "update repository_policy_requirement_stages
+     set policy_version = null, policy_state = (select id from policy_states)",
+    "update repository_policy_waivers
+     set policy_version = null, policy_state = (select id from policy_states)",
+];
+
+async fn execute(pool: &sqlx::PgPool, statements: &str) {
+    sqlx::raw_sql(AssertSqlSafe(statements.to_owned()))
+        .execute(pool)
+        .await
+        .unwrap_or_else(|error| panic!("{statements}: {error}"));
+}
+
+// @verifies REQ-0002: migrate applies the policy state expansion on the filled schema of the previous release, which keeps reading and writing.
+#[tokio::test]
+async fn the_policy_state_expansion_keeps_the_previous_release_working() {
+    let database = postgres().await;
+    let pool = ledger::database::connect(&database.url)
+        .await
+        .expect("connect");
+    MIGRATIONS
+        .run_to(PREVIOUS_RELEASE, &pool)
+        .await
+        .expect("apply the previous release");
+    execute(&pool, &OLD_POLICY.replace("{version}", "1")).await;
+    execute(&pool, OLD_KEPT_ROWS).await;
+
+    ledger::database::migrate(&pool).await.expect("expand");
+    execute(&pool, &OLD_POLICY.replace("{version}", "2")).await;
+    execute(&pool, OLD_KEPT_ROWS).await;
+
+    let kept: Vec<(String, String)> = sqlx::query_as(
+        "select s.policy_version, w.policy_version
+         from repository_policy_requirement_stages s
+         join repository_policy_waivers w using (repository, rule_set_source, rule_set_path, rule_set_id)",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("read the kept rows as the previous release");
+    assert_eq!(kept, [("1.0".to_owned(), "1.0".to_owned())]);
+}
+
+#[tokio::test]
+async fn a_state_without_a_version_is_stored_with_all_its_rows() {
+    let database = postgres().await;
+    let pool = ledger::database::connect(&database.url)
+        .await
+        .expect("connect");
+    ledger::database::migrate(&pool).await.expect("migrate");
+
+    execute(&pool, STATE_WITHOUT_VERSION).await;
+    execute(&pool, OLD_KEPT_ROWS).await;
+    for statement in KEPT_ROWS_OF_THE_STATE {
+        execute(&pool, statement).await;
+    }
+
+    let stored: (Option<String>, String) = sqlx::query_as(
+        "select s.version, t.minimum_version_key::text
+         from policy_states s
+         join policy_state_assignment_stages t on t.state_id = s.id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("read the state");
+    assert_eq!(stored, (None, "{2,1,0}".to_owned()));
+}

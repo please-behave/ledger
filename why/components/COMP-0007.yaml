@@ -24,6 +24,8 @@ scope:
   - >-
     Defines the tables for the current and historical property values of repositories and for the normalized classes, assignments, stages and waivers of policy registrations.
   - >-
+    Defines the tables for policy states, which need no policy version, with their classes, assignments, stages and waivers, and the state a kept requirement row can name.
+  - >-
     Defines the tables for state intervals, monitoring events, rule result aggregates, commit summaries and Rule Set versions seen, keyed by repository identities of up to 2,048 characters as the gateway's ingest contracts bound them, and the result duration column.
   - >-
     Defines the tables for the current attestations, deployments, release, head, evidenced head and Rule Set completeness of each repository, the completeness keyed by repository identities of up to 2,048 characters as the gateway's ingest contracts bound them, and the indexes that serve their rebuild.
@@ -201,6 +203,12 @@ files:
   - migrations/20261226000001_add_policy_summary_unmet_since.sql
   - migrations/20261227000000_add_attestation_ci_run_url.sql
   - migrations/20261227000001_validate_attestation_ci_run_url.sql
+  - migrations/20261228000000_create_policy_states.sql
+  - migrations/20261228000001_index_policy_states_by_source.sql
+  - migrations/20261228000002_index_policy_states_by_source_and_time.sql
+  - migrations/20261228000003_index_policy_state_class_values_by_value.sql
+  - migrations/20261228000004_index_policy_state_assignment_classes_by_class.sql
+  - migrations/20261228000005_add_kept_policy_state.sql
 depends_on:
   - COMP-0001
   - COMP-0003
