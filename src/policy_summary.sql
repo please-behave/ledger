@@ -5,15 +5,8 @@
 -- in force, the repositories in its scope, the outcomes against it and the readiness for its next
 -- stage.
 -- The counts are materialized so that each is computed once for all assignments instead of once
--- per bound policy, and the repositories in scope are made distinct by hashing instead of sorting.
-scope_counts as materialized (
-    select policy_source, policy_path, policy_ref, assignment, count(*) as repositories
-    from (
-        select distinct repository, policy_source, policy_path, policy_ref, assignment
-        from assignment_stages
-    ) as s
-    group by policy_source, policy_path, policy_ref, assignment
-), outcome_counts as materialized (
+-- per bound policy.
+outcome_counts as materialized (
     select policy_source, policy_path, policy_ref, assignment,
            count(*) filter (where outcome = 'no_evidence') as no_evidence,
            count(*) filter (where outcome = 'missing') as missing,
@@ -89,7 +82,7 @@ select coalesce(jsonb_agg(jsonb_build_object(
             order by t.stage_date
             limit 1
         ) as next_stage on true
-        left join scope_counts as sc
+        left join stage_days as sc
           on (sc.policy_source, sc.policy_path, sc.policy_ref, sc.assignment) = (a.source, a.path, a.ref, g.position)
         left join outcome_counts as oc
           on (oc.policy_source, oc.policy_path, oc.policy_ref, oc.assignment) = (a.source, a.path, a.ref, g.position)
