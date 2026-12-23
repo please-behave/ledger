@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Where a rule runs",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["total", "versions", "entries"],
+  "properties": {
+    "total": { "type": "integer", "minimum": 0 },
+    "versions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["version", "repositories"],
+        "properties": {
+          "version": { "$ref": "#/$defs/version" },
+          "repositories": { "type": "integer", "minimum": 1 }
+        }
+      }
+    },
+    "entries": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["repository", "version", "status", "verification", "attestation", "received_at"],
+        "properties": {
+          "repository": { "type": "string", "minLength": 1, "maxLength": 256 },
+          "version": { "$ref": "#/$defs/version" },
+          "status": { "enum": ["PASS", "FAIL", "ERROR", "NOT_RUN", "WARN"] },
+          "verification": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["status"],
+                "properties": { "status": { "const": "verified" } }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["status", "reason"],
+                "properties": {
+                  "status": { "const": "unverified" },
+                  "reason": { "enum": ["unregistered", "mismatch"] }
+                }
+              }
+            ]
+          },
+          "attestation": { "type": "string", "format": "uuid" },
+          "received_at": { "type": "string", "format": "date-time" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "version": { "type": "string", "maxLength": 64 }
+  }
+}

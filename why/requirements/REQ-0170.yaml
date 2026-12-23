@@ -1,0 +1,14 @@
+id: REQ-0170
+name: Serve the Repositories That Run a Rule Version
+area: rules
+description: >-
+  For one rule, the ledger must state which versions of it the newest check
+  attestation of each visible repository that is not archived reports, one
+  entry per repository and version with its worst status and verification,
+  with the number of repositories per version.
+rationale: >-
+  A rule author sees who already has a wrong version (P3-W16), where results
+  do not match what was published (P3-W17), who still runs what is to be
+  retired (P3-W21) and whom to tell about a change (P3-W26).
+decisions:
+  - why:DEC-0056

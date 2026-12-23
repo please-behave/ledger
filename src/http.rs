@@ -97,6 +97,7 @@ fn router_with_policy_limits(
         .route("/v1/rules", get(rules))
         .route("/v1/rules/detail", get(rule_detail))
         .route("/v1/rules/failures", get(rule_failures))
+        .route("/v1/rules/usage", get(rule_usage))
         .route("/v1/viewer/access", get(viewer_access))
         .route("/v1/rule-sets", get(rule_sets))
         .route("/v1/rule-sets/detail", get(rule_set_detail))
@@ -1850,6 +1851,46 @@ async fn rule_failures(
         .await
         .map(Json)
         .map_err(|error| read_failure(&error))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RuleUsageQuery {
+    #[serde(rename = "rule_source")]
+    source: String,
+    #[serde(rename = "rule_path")]
+    path: String,
+    #[serde(rename = "rule_id")]
+    id: String,
+    #[serde(rename = "rule_version")]
+    version: Option<String>,
+}
+
+async fn rule_usage(
+    State(pool): State<PgPool>,
+    visible: Visible,
+    Query(query): Query<RuleUsageQuery>,
+) -> Result<Json<Value>, StatusCode> {
+    if !valid_rule_key(
+        &query.source,
+        &query.path,
+        &query.id,
+        query.version.as_deref(),
+        None,
+    ) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    database::rule_usage(
+        &pool,
+        &query.source,
+        &query.path,
+        &query.id,
+        query.version.as_deref(),
+        visible.0,
+    )
+    .await
+    .map(Json)
+    .map_err(|error| read_failure(&error))
 }
 
 async fn hook_friction_report(

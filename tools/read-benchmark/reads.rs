@@ -52,6 +52,14 @@ pub async fn cases(
             scope.into_iter().chain([("version", "v9.0.0")]),
         ),
         uri("/v1/rules/detail", rule),
+        uri(
+            "/v1/rules/usage",
+            [
+                ("rule_source", RULES),
+                ("rule_path", "checks"),
+                ("rule_id", "check-0"),
+            ],
+        ),
         uri("/v1/rule-sets/detail", set),
         uri("/v1/rule-sets/compliance", set),
         uri("/v1/policy-registrations", policy),

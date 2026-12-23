@@ -1513,6 +1513,91 @@ pub(crate) async fn rule_set_compliance(
     .await
 }
 
+const MAX_RULE_USAGE_ENTRIES: i64 = 500;
+
+/// The versions of one rule that the newest check attestation of each visible repository that is
+/// not archived reports, as the response of the rule usage read. The results are read by
+/// attestation, which `offset 0` keeps the planner from turning into a scan of all of them.
+pub(crate) async fn rule_usage(
+    pool: &PgPool,
+    source: &str,
+    path: &str,
+    id: &str,
+    version: Option<&str>,
+    visible: Visibility,
+) -> Result<Value, sqlx::Error> {
+    sqlx::query_scalar(concat!(
+        "with visible as materialized (",
+        visible_repositories_sql!("$5", "$6"),
+        "), latest_check as (
+             select distinct on (c.repository) c.repository, c.attestation_id, c.received_at
+             from repository_current_attestations as c
+             join repository_inventory as i on i.repository = c.repository and not i.archived
+             where 'check' = any(c.execution_points)
+               and c.repository in (select repository from visible)
+             order by c.repository, c.received_at desc, c.attestation_id desc
+         ), found as (
+             select l.repository, l.attestation_id, l.received_at, r.status,
+                    coalesce(r.rule_version, '') as version,
+                    case when coalesce(r.rule_version, '') = '' then array[]::numeric[]
+                         else ",
+        version_key!("r.rule_version"),
+        " end as key,
+                    ",
+        unverified_reason!(),
+        " as reason
+             from latest_check as l
+             cross join lateral (
+                 select * from attestation_results
+                 where attestation_id = l.attestation_id
+                 offset 0
+             ) as r ",
+        join_result_registration!(),
+        " where coalesce(r.rule_source, '') = $1 and coalesce(r.rule_path, '') = $2
+               and coalesce(r.rule_local_id, r.rule_id) = $3
+               and ($4::text is null or coalesce(r.rule_version, '') in ($4, ",
+        alternate_version!("$4::text"),
+        "))
+         ), worst as (
+             select distinct on (repository, key) *
+             from found
+             order by repository, key,
+                      array_position(array['ERROR', 'FAIL', 'WARN', 'NOT_RUN', 'PASS'], status),
+                      reason nulls last
+         ), entries as (
+             select *, min(version) over (partition by key) as spelling from worst
+         )
+         select json_build_object(
+             'total', (select count(*) from entries),
+             'versions', coalesce((
+                 select json_agg(json_build_object('version', version, 'repositories', repositories)
+                                 order by key)
+                 from (select key, min(spelling) as version, count(*) as repositories
+                       from entries group by key) as versions), '[]'),
+             'entries', coalesce((
+                 select json_agg(json_build_object(
+                            'repository', repository, 'version', spelling, 'status', status,
+                            'verification', case when reason is null
+                                then json_build_object('status', 'verified')
+                                else json_build_object('status', 'unverified', 'reason', reason) end,
+                            'attestation', attestation_id,
+                            'received_at', to_char(received_at at time zone 'utc',
+                                                   'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'))
+                        order by key, repository collate \"C\")
+                 from (select * from entries
+                       order by key, repository collate \"C\" limit $7) as listed), '[]'))"
+    ))
+    .bind(source)
+    .bind(path)
+    .bind(id)
+    .bind(version)
+    .bind(visible.viewer)
+    .bind(visible.max_age_seconds)
+    .bind(MAX_RULE_USAGE_ENTRIES)
+    .fetch_one(pool)
+    .await
+}
+
 pub(crate) async fn completed_rule_sets(
     pool: &PgPool,
     visible: Visibility,

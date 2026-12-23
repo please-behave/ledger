@@ -486,3 +486,14 @@ contracts:
       - REQ-0080
       - REQ-0152
       - REQ-0153
+  - id: CON-0056
+    name: Where a Rule Runs
+    document: rule-usage.md
+    schema: rule-usage.schema.json
+    requirements:
+      - REQ-0063
+      - REQ-0156
+      - REQ-0019
+      - REQ-0078
+      - REQ-0080
+      - REQ-0170
