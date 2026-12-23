@@ -1,0 +1,20 @@
+id: REQ-0160
+name: Release Verdict Latency Budget
+area: performance
+description: >-
+  At the scale profile of REQ-0156, the 95th percentile of the latest releases
+  and the release history with the verdict of REQ-0147, requested for a page,
+  must stay within 1 second. Without the verdict, those reads keep the budget
+  of 250 milliseconds of REQ-0063.
+rationale: >-
+  Measured exactly, a page of 100 takes about 0.3 to 0.4 seconds for the
+  latest releases and more for a history that spans many days, and data kept
+  for the verdict is deliberately not added now.
+decisions:
+  - DEC-0008
+  - DEC-0009
+  - DEC-0010
+  - DEC-0012
+test_exemption: >-
+  The on-demand read benchmark of REQ-0116 verifies the budgets against a
+  seeded local database independently of the automated test suite.

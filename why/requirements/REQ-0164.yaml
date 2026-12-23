@@ -1,0 +1,20 @@
+id: REQ-0164
+name: Waivers in the Policy Evaluation
+area: policies
+description: >-
+  In the policy evaluation of REQ-0108, a waiver of a policy bound by the
+  owner of the repository must set the outcome of its repository and Rule Set
+  to `waived` before its expiry date, whichever policy sets the minimum, as
+  why:DEC-0046 decides; of several waivers the one with the latest expiry,
+  then the lowest policy source, directory and branch, must apply, and a
+  waiver for a repository and Rule Set that no applying assignment requires
+  must have no effect. The expiry of a waiver must be previewed as ready or
+  not ready against the minimum in force on its date, merged as for an
+  announced stage.
+rationale: >-
+  An owner can exempt a repository for a limited time and see in advance what
+  the expiry will mean.
+decisions:
+  - why:DEC-0046
+  - why:DEC-0066
+  - why:DEC-0065

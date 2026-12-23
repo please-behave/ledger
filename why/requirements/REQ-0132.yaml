@@ -14,4 +14,4 @@ rationale: >-
   Since when a required Rule Set fails, and for how long it failed within the
   period, is the question of the violation duration report.
 decisions:
-  - why:DEC-0048
+  - why:DEC-0067

@@ -13,5 +13,5 @@ rationale: >-
   Readers can assess the reported evidence for a release and see evidence
   that arrived after its release fact.
 decisions:
-  - why:DEC-0020
+  - why:DEC-0059
   - why:DEC-0021

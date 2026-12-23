@@ -2,7 +2,7 @@
 
 `GET /v1/reports/compliance` counts, for each day of a period, the visible
 repositories of a scope by status and their required Rule Sets by outcome
-(why:DEC-0048). The [response schema](compliance-report.schema.json) defines the
+(why:DEC-0067). The [response schema](compliance-report.schema.json) defines the
 shape and [api.yaml](api.yaml) the compatibility version. The reports read the
 history of status and policy outcomes (REQ-0121, REQ-0122) and the
 [monitoring history](monitoring-history.md); they change no stored data.
@@ -149,7 +149,7 @@ platform, host and owner, with the owner's `repositories`. Each day counts:
   no longer required counts nowhere. For a scope that is a set of
   repositories, no Rule Set of a repository whose monitoring was `ignored` at
   the end of the day counts, with any outcome, `met`, `waived` and
-  `no_evidence` included (why:DEC-0032), so that the outcomes sum to what was
+  `no_evidence` included (why:DEC-0064), so that the outcomes sum to what was
   required of the repositories that count; on the other days its Rule Sets
   count, and `lenient` changes nothing here. `monitoring`, `states` (as
   `exempt`), `statuses`, `verdicts`, `without_history` and `repositories`
@@ -173,7 +173,7 @@ platform, host and owner, with the owner's `repositories`. Each day counts:
   history; those without history count in no state. `exempt` counts exactly
   the repositories whose monitoring was `ignored` at the end of the day. A
   leniently monitored repository counts in the state it would have without the
-  mode, except that an overdue head makes it `in_order` (why:DEC-0032);
+  mode, except that an overdue head makes it `in_order` (why:DEC-0064);
   `monitoring` still counts `lenient` and `ignored` apart. Earlier releases
   counted a leniently monitored repository with an overdue head as `exempt`;
   the mapping changed without a change of the shape, so it keeps the

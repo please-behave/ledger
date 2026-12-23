@@ -12,4 +12,4 @@ rationale: >-
   digests agreeing on the registered definition and files of a rule version.
 decisions:
   - why:DEC-0040
-  - why:DEC-0042
+  - why:DEC-0056

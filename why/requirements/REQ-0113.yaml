@@ -19,7 +19,7 @@ description: >-
   worst outcome and its reasons, also when no Rule Set is in force yet, and
   none when the timeline has no later row.
   The summary must cover only the entries the overview returns under
-  why:DEC-0037 and add no evaluation of the policies of the owner to the
+  why:DEC-0069 and add no evaluation of the policies of the owner to the
   read.
 rationale: >-
   A viewer sees which repositories fall short of their governance policies
@@ -28,6 +28,6 @@ rationale: >-
   latency budget at the scale profile.
 decisions:
   - DEC-0008
-  - why:DEC-0045
+  - why:DEC-0066
   - why:DEC-0046
-  - why:DEC-0037
+  - why:DEC-0069

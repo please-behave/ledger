@@ -15,4 +15,4 @@ rationale: >-
   reported commit independent of that association. A commit rewritten after
   a rejected push and pushed again replaces the stale link.
 decisions:
-  - why:DEC-0047
+  - why:DEC-0068

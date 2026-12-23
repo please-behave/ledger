@@ -10,4 +10,4 @@ rationale: >-
   Readers can discover repositories with releases and load release
   history incrementally using the order in which facts were recorded.
 decisions:
-  - why:DEC-0020
+  - why:DEC-0059

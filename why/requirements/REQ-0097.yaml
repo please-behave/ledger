@@ -15,4 +15,4 @@ rationale: >-
   the current values and their changes over time, while an unchanged, stale
   or failed read cannot add noise to the history or erase what is known.
 decisions:
-  - why:DEC-0045
+  - why:DEC-0066

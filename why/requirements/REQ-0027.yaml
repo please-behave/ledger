@@ -11,4 +11,4 @@ rationale: >-
   rule digests it can compute.
 decisions:
   - why:DEC-0040
-  - why:DEC-0042
+  - why:DEC-0056

@@ -12,5 +12,4 @@ rationale: >-
   The gateway can report which commit followed a group of Git-hook runs, and
   older CLIs still report links this way.
 decisions:
-  - why:DEC-0031
-  - why:DEC-0047
+  - why:DEC-0068

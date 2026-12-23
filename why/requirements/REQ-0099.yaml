@@ -10,5 +10,5 @@ rationale: >-
   Registrations stored before their rows were written have to take part in
   evaluation, and an interrupted or repeated run must be safe.
 decisions:
-  - why:DEC-0044
+  - why:DEC-0065
 obsolete: true

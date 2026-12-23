@@ -2,7 +2,7 @@
 
 `GET /v1/reports/exemptions` lists, for the visible repositories of a scope,
 the intervals in which a repository was monitored leniently or ignored and in
-which a required Rule Set was waived (why:DEC-0048). It takes the scope and the
+which a required Rule Set was waived (why:DEC-0067). It takes the scope and the
 period of the [compliance over time report](compliance-report.md#scope-and-period),
 which also defines `repositories`, the visibility and the errors. The
 [response schema](exemption-report.schema.json) defines the shape and

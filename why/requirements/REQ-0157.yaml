@@ -1,0 +1,20 @@
+id: REQ-0157
+name: Report Read Latency Budget
+area: performance
+description: >-
+  At the scale profile of REQ-0156, the 95th percentile of every report read
+  over a period of up to 400 days with a year of recorded history must stay
+  within 5 seconds, unless REQ-0158 gives it an interim budget. The read of
+  the releases of a scope (REQ-0148) is a report read.
+rationale: >-
+  A report covers a long period, so it may cost more than other reads. The
+  compliance report reads the kept end-of-day state of REQ-0143 and has no
+  interim budget.
+decisions:
+  - DEC-0008
+  - DEC-0009
+  - DEC-0010
+  - DEC-0012
+test_exemption: >-
+  The on-demand read benchmark of REQ-0116 verifies the budgets against a
+  seeded local database independently of the automated test suite.

@@ -13,5 +13,4 @@ rationale: >-
   reordering equivalent declarations does not turn a repeated registration
   into a new state.
 decisions:
-  - why:DEC-0044
-  - why:DEC-0053
+  - why:DEC-0065

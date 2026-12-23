@@ -1,7 +1,7 @@
 # Violation duration report
 
 `GET /v1/reports/violations` lists, for the visible repositories of a scope,
-the intervals in which a required Rule Set was `failing` (why:DEC-0048). It
+the intervals in which a required Rule Set was `failing` (why:DEC-0067). It
 takes the scope and the period of the
 [compliance over time report](compliance-report.md#scope-and-period), which
 also defines `repositories`, the visibility and the errors. The
@@ -55,7 +55,7 @@ repository, the viewer's own repositories or a class or property without an
 organization, a policy and a Rule Set, returns `400`: across the fleet the
 intervals of every unmet outcome over a long period number in the hundreds of
 thousands and do not fit the budgets of
-[REQ-0063](../../requirements/REQ-0063.yaml), and the report has no entry
+[REQ-0157](../../requirements/REQ-0157.yaml), and the report has no entry
 limit.
 
 With another value or a repeated parameter the report returns `400`. The fields

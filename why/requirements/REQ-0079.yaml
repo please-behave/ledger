@@ -11,4 +11,4 @@ rationale: >-
   refreshed stops granting rights, so a viewer without current access data
   gets nothing.
 decisions:
-  - why:DEC-0036
+  - why:DEC-0069

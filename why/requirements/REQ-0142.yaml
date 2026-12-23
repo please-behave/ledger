@@ -16,4 +16,4 @@ rationale: >-
   and looks at the repositories of a business unit, product or team that a
   custom property of the code host names.
 decisions:
-  - why:DEC-0037
+  - why:DEC-0069

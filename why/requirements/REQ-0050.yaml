@@ -8,4 +8,4 @@ rationale: >-
   A malformed or oversized submission must leave existing registrations intact
   and create no targets.
 decisions:
-  - why:DEC-0022
+  - why:DEC-0060

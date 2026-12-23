@@ -2,7 +2,7 @@
 
 At `pre-push` the CLI sends one push record through the gateway, which
 forwards it to the ledger at `POST /v1/pushes` using
-[the push record schema](push.schema.json) (why:DEC-0047). The record carries:
+[the push record schema](push.schema.json) (why:DEC-0068). The record carries:
 
 - `repository`, an identity of 1 to 2,048 Unicode characters without NUL that
   must fit the same limit after lowercasing, and `sender`, the authenticated

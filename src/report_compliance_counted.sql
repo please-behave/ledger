@@ -1,7 +1,7 @@
 -- Requires `repository_day_codes.sql` and the CTE `states` of end-of-day codes per repository and
 -- day. Per index $2 of the owner of each repository $1 and day, the number of repositories with
 -- each status, verdict, monitoring mode and state, and the sums of the Rule Set outcomes of the
--- repositories whose monitoring is not `ignored` at the end of the day (why:DEC-0032). The rows
+-- repositories whose monitoring is not `ignored` at the end of the day (why:DEC-0064). The rows
 -- are grouped by owner, day and one key of their codes, which `keyed` computes alike for the
 -- states, so that the planner hashes the few groups instead of sorting the rows, and only the
 -- groups are named.

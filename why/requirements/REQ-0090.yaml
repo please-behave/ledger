@@ -19,7 +19,6 @@ rationale: >-
   A rejected document must leave no partial policy facts. Bounds give the
   operator control over the resources spent handling a batch.
 decisions:
-  - why:DEC-0044
+  - why:DEC-0065
   - why:DEC-0046
   - DEC-0011
-  - why:DEC-0053

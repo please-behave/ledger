@@ -44,7 +44,7 @@ that differ only in case are duplicates.
   an overlapping scope, the ledger checks the covering heartbeats it
   still has and preserves any earlier omission already on the row.
 - An inventory entry may carry `access`, the users with access to that
-  repository as read from the platform (why:DEC-0036). It holds `coverage`,
+  repository as read from the platform (why:DEC-0069). It holds `coverage`,
   `all` when `users` lists every collaborator and `administrators` when it
   lists only the administrators, the `read_at` time and `users`. Each user
   has a positive integer `id`, a `permission` of `pull`, `triage`, `push`,
@@ -56,7 +56,7 @@ that differ only in case are duplicates.
   repository as a whole and stores its coverage and `read_at`. It ignores
   access whose `read_at` is not later than the stored one.
 - An inventory entry may carry `public`, a boolean saying whether the
-  repository is public (why:DEC-0037). Internal repositories are not public.
+  repository is public (why:DEC-0069). Internal repositories are not public.
   A newer sighting that carries it replaces the stored value. An entry
   without `public` leaves the stored value unchanged, and a repository with
   no stored value is treated as not public. A value that is not a boolean
@@ -80,7 +80,7 @@ that differ only in case are duplicates.
   whole, including an `unknown` one that removes the stored users, and
   ignores a list whose `read_at` is not later than the stored one.
 - An inventory entry may carry `properties`, the repository's custom
-  property values as read from the platform (why:DEC-0045). It maps a
+  property values as read from the platform (why:DEC-0066). It maps a
   property name to a text or a list of texts. Names and texts hold 1 to 75
   characters, a list up to 200 distinct texts and a mapping up to 100
   properties. Leave out a property without a value. An empty mapping states

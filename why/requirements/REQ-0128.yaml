@@ -24,5 +24,5 @@ rationale: >-
   time, and the counts agree with the push records the cockpit shows.
 decisions:
   - DEC-0008
-  - why:DEC-0047
-  - why:DEC-0048
+  - why:DEC-0068
+  - why:DEC-0067

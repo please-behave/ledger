@@ -13,5 +13,5 @@ rationale: >-
   How often developers and agents must retry before a commit passes the local
   hooks, and which rules cause it, is the question of the hook friction report.
 decisions:
-  - why:DEC-0047
-  - why:DEC-0048
+  - why:DEC-0068
+  - why:DEC-0067

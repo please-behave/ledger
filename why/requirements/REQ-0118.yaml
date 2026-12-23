@@ -19,4 +19,4 @@ rationale: >-
   assigned to each, so links follow commits that were rewritten before the
   push.
 decisions:
-  - why:DEC-0047
+  - why:DEC-0068

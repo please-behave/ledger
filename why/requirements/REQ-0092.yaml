@@ -11,5 +11,4 @@ rationale: >-
   A viewer can see what was registered and which state is current while
   private repository histories follow the viewer's access.
 decisions:
-  - why:DEC-0044
-  - why:DEC-0053
+  - why:DEC-0065

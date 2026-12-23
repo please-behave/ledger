@@ -7,8 +7,8 @@ count Unicode characters. The ledger rejects duplicate JSON keys and validates
 the whole batch before writing.
 
 The sender is the owner of each target. The gateway forwards registrations only
-with GitHub OIDC (why:DEC-0030) and supplies the normalized, lowercase repository
-identity as the sender (why:DEC-0015, why:DEC-0022). The ledger uses the supplied
+with GitHub OIDC (why:DEC-0062) and supplies the normalized, lowercase repository
+identity as the sender (why:DEC-0057, why:DEC-0060). The ledger uses the supplied
 sender and target name exactly as provided for the key.
 
 A valid batch returns `200 OK` with an `outcomes` array in request order. Each

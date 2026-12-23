@@ -239,6 +239,9 @@ requirements:
   - REQ-0124
   - REQ-0125
   - REQ-0126
+  - REQ-0167
+  - REQ-0168
+  - REQ-0169
   - REQ-0143
   - REQ-0144
   - REQ-0145
@@ -308,6 +311,10 @@ requirements:
   - REQ-0106
   - REQ-0107
   - REQ-0108
+  - REQ-0161
+  - REQ-0162
+  - REQ-0163
+  - REQ-0164
   - REQ-0109
   - REQ-0114
   - REQ-0118

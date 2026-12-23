@@ -41,7 +41,7 @@ attestation's run ID, repository and sender label, whether it came from a
 The newest matching link by storage order wins, whether it arrived before or
 after the attestation, so a commit rewritten and pushed again replaces the
 earlier link. The field is omitted when no link matches. The reported `commit`
-remains independent, and commit links carry no evidence (why:DEC-0047).
+remains independent, and commit links carry no evidence (why:DEC-0068).
 
 ## Bound Rule Sets
 
@@ -77,7 +77,7 @@ Every result has a `verification` object. The ledger looks up the stored rule so
 The digest scheme is the prefix before the first colon of a digest. A
 registration whose scheme differs from that of the result's digest does not
 count: the result is `unregistered`, never `mismatch`
-([why:DEC-0042](https://github.com/please-behave/why/blob/main/why/decisions/DEC-0042.yaml)).
+([why:DEC-0056](https://github.com/please-behave/why/blob/main/why/decisions/DEC-0056.yaml)).
 
 The ledger computes verification on each read. A later registration can resolve an earlier result while the attestation and its results stay as reported.
 

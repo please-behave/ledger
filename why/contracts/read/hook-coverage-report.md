@@ -2,7 +2,7 @@
 
 `GET /v1/reports/hook-coverage` states, for the visible repositories of a
 scope, the share of the commits checked within a period to which local hook
-runs resolve (why:DEC-0048, why:DEC-0047). It takes the scope and the period of
+runs resolve (why:DEC-0067, why:DEC-0068). It takes the scope and the period of
 the [compliance over time report](compliance-report.md#scope-and-period), which
 also defines `repositories`, the visibility and the errors. The
 [response schema](hook-coverage-report.schema.json) defines the shape and

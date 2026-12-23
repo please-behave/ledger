@@ -9,4 +9,4 @@ rationale: >-
   A stored release fact must identify a commit and preserve the repository
   attribution of its authenticated sender.
 decisions:
-  - why:DEC-0020
+  - why:DEC-0059

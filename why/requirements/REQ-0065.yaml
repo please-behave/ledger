@@ -25,5 +25,4 @@ rationale: >-
   recorded attestation. A push record states which commits a pre-push run sent
   out, so a link can follow a commit that was rewritten and pushed again.
 decisions:
-  - why:DEC-0031
-  - why:DEC-0047
+  - why:DEC-0068

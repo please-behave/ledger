@@ -17,4 +17,4 @@ rationale: >-
   while a sync that does not refresh access cannot erase it and a stale or
   repeated delivery cannot replace newer access.
 decisions:
-  - why:DEC-0036
+  - why:DEC-0069

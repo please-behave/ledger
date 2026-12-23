@@ -12,6 +12,6 @@ description: >-
 rationale: >-
   The cockpit can display the registered content and provenance of any Rule Set version.
 decisions:
-  - why:DEC-0016
-  - why:DEC-0017
+  - why:DEC-0058
+  - why:DEC-0041
   - why:DEC-0039

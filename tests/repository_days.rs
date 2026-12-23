@@ -248,7 +248,7 @@ async fn a_close_keeps_rows_and_closes_a_day_once() {
     assert_eq!(last_closed(&pool).await, Some(day("2026-11-03")));
 }
 
-// @verifies REQ-0126: the backfill of the end-of-day state waits for the first close and resumes
+// @verifies REQ-0126, REQ-0169: the backfill of the end-of-day state waits for the first close and resumes
 // after its last recorded batch.
 #[tokio::test]
 async fn the_day_backfill_waits_for_the_first_close_and_resumes_after_its_last_batch() {

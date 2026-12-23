@@ -12,10 +12,9 @@ rationale: >-
   One read lets consumers see the inventory and latest reports across
   repositories, including repositories that have never reported.
 decisions:
-  - why:DEC-0020
+  - why:DEC-0059
   - why:DEC-0021
-  - why:DEC-0023
+  - why:DEC-0061
   - why:DEC-0024
-  - why:DEC-0025
-  - why:DEC-0033
-  - why:DEC-0048
+  - why:DEC-0063
+  - why:DEC-0067

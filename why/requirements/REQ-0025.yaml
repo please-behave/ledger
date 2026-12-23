@@ -8,4 +8,4 @@ rationale: >-
   The stable identity and version let the ledger look up a registration
   independently of the run-scoped ID.
 decisions:
-  - why:DEC-0013
+  - why:DEC-0056

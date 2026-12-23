@@ -14,7 +14,7 @@ none of them apart ([visibility](viewer-access.md#visibility)).
 
 The read evaluates the repository at the current time in UTC over the active
 bindings of its owner, each policy in its current state
-(why:DEC-0045, why:DEC-0053). A policy bound by several owners applies to each owner's own
+(why:DEC-0066, why:DEC-0065). A policy bound by several owners applies to each owner's own
 repositories only.
 
 An assignment applies to the repository when it belongs to one of the
@@ -52,7 +52,7 @@ beginning with the minimum in force, is reported.
 
 The outcome of a Rule Set with a minimum in force is evaluated against the
 newest attestation containing `check`, with the completeness the ledger keeps
-(why:DEC-0019, why:DEC-0035):
+(why:DEC-0055):
 
 | Outcome | Condition |
 | --- | --- |
@@ -78,7 +78,7 @@ counted as zero. A Rule Set required only by an announced stage has `outcome`,
 `minimum`, `bound_version` and `since` `null`.
 
 `since` is the start of the interval of the history of the Rule Set's outcome
-for the repository in which the outcome holds (why:DEC-0048), or `null` when
+for the repository in which the outcome holds (why:DEC-0067), or `null` when
 the history has no interval for it, which is the case before the ledger first
 recorded one after the history began. The field is optional in the schema, so
 adding it keeps the compatibility version.

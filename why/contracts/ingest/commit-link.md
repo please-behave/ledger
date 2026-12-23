@@ -18,4 +18,4 @@ no NUL characters.
 The ledger appends one row per supplied run ID in a single statement. Repeated
 reports are retained and a link may be stored before its attestation. Links of
 [push records](push.md) are stored alongside and resolve runs on the same terms
-(why:DEC-0047). The [read contract](../read/attestation.md) defines resolution.
+(why:DEC-0068). The [read contract](../read/attestation.md) defines resolution.

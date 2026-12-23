@@ -1,0 +1,21 @@
+id: REQ-0167
+name: Backfilled Aggregates and Summaries
+area: operations
+description: >-
+  For each key of the rule result aggregates, ingest began counting at its
+  first aggregated run, and the backfill of REQ-0126 must add only results
+  received before it. For the commit summaries and the Rule Set versions seen,
+  it must derive the first and last times from the stored push records and
+  check attestations, keeping an earlier first and a later last time, and
+  recount the runs of each commit of the batch under the rules of ingest while
+  ingest of those repositories waits. No result or run may count twice, also
+  when a batch runs again after a backfill by hand of an earlier release.
+  Results that an instance of a release that does not maintain the aggregates
+  stores after ingest began counting their key stay uncounted in the rule
+  result aggregates.
+rationale: >-
+  The backfill runs after start, since each key records where the ingest of
+  the instance that maintains it began counting.
+decisions:
+  - DEC-0003
+  - why:DEC-0067

@@ -9,7 +9,7 @@ The [response](policy-registrations.schema.json) contains `registrations`, the
 states of the source, the one registered last first, each with its
 `registration` identifier, the `version` it declares or `null`, `commit`,
 `digest` and UTC `registered_at`. `current` gives the `registration` of the
-current state (why:DEC-0053). A registration copied from the storage by version
+current state (why:DEC-0065). A registration copied from the storage by version
 that never became current is listed and never named. An unknown source or a
 source in a repository the viewer cannot see returns an empty list and a null
 `current`.

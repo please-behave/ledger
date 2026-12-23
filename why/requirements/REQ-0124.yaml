@@ -8,4 +8,4 @@ rationale: >-
   Durations must accumulate from the first release that accepts them, so that
   reports over them have history.
 decisions:
-  - why:DEC-0048
+  - why:DEC-0067

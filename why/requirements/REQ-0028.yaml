@@ -18,6 +18,5 @@ rationale: >-
   A later registration resolves earlier results while preserving the evidence
   as reported.
 decisions:
-  - why:DEC-0013
+  - why:DEC-0056
   - why:DEC-0039
-  - why:DEC-0042

@@ -17,7 +17,7 @@ rationale: >-
   A registered Rule Set version is a stable record of the membership the owner
   published.
 decisions:
-  - why:DEC-0016
+  - why:DEC-0058
   - why:DEC-0041
-  - why:DEC-0042
+  - why:DEC-0056
   - why:DEC-0039

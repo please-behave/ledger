@@ -16,6 +16,5 @@ rationale: >-
   and stages as rows that can be joined and indexed, while the stored document
   stays the record of what the owner published.
 decisions:
-  - why:DEC-0044
+  - why:DEC-0065
   - DEC-0011
-  - why:DEC-0053

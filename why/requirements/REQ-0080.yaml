@@ -23,4 +23,4 @@ rationale: >-
   Each viewer sees what they can see at the platform and nothing a guessed
   identifier, filter or cursor could reveal beyond it.
 decisions:
-  - why:DEC-0036
+  - why:DEC-0069

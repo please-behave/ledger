@@ -1,0 +1,21 @@
+id: REQ-0158
+name: Interim Budget of the Violation and Exemption Reports
+area: performance
+description: >-
+  Until the ledger keeps daily counts for them, the violation and exemption
+  reports of every visible repository, and of a class or custom property
+  selection across the owners of the fleet, must stay at the scale profile of
+  REQ-0156 within an interim budget of 15 seconds at the 95th percentile. The
+  interim budget must apply to these two reports only and ends with the kept
+  daily counts.
+rationale: >-
+  These reports read the intervals of tens of thousands of series, up to about
+  70,000, which costs more than 5 seconds whatever the period is.
+decisions:
+  - DEC-0008
+  - DEC-0009
+  - DEC-0010
+  - DEC-0012
+test_exemption: >-
+  The on-demand read benchmark of REQ-0116 verifies the budgets against a
+  seeded local database independently of the automated test suite.

@@ -11,13 +11,13 @@ description: >-
   outcome on that day.
 rationale: >-
   Whether compliance improves can be followed day by day, from the kept
-  end-of-day state for closed days (DEC-0013) and the intervals for the
-  rest, so that a report over every visible repository stays within the
-  budget of REQ-0063. An ignored repository is excluded from health
-  aggregation (why:DEC-0032), so its unmet requirements do not stand in the
-  requirements a dashboard counts, while the exemptions report and the reports
-  about one repository still show what the exemption covers.
+  end-of-day state for closed days (DEC-0013) and the intervals for the rest,
+  so that a report over every visible repository stays within the budget of
+  REQ-0157. An ignored repository is excluded from health aggregation
+  (why:DEC-0064), so its unmet requirements do not stand in the requirements a
+  dashboard counts, while the exemptions report and the reports about one
+  repository still show what the exemption covers.
 decisions:
-  - why:DEC-0048
+  - why:DEC-0067
   - DEC-0013
-  - why:DEC-0032
+  - why:DEC-0064

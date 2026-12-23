@@ -242,7 +242,7 @@ async fn ingest_counts_results_per_status_execution_point_and_duration() {
     );
 }
 
-// @verifies REQ-0125, REQ-0126: the day is the UTC day of receipt whatever the session's time zone.
+// @verifies REQ-0125, REQ-0167: the day is the UTC day of receipt whatever the session's time zone.
 #[tokio::test]
 async fn the_day_boundary_is_utc() {
     let postgres = migrated_postgres().await;
@@ -308,7 +308,7 @@ async fn the_day_boundary_is_utc() {
     );
 }
 
-// @verifies REQ-0125, REQ-0126: the backfill skips legacy empty IDs, adds only missing results, and a rerun adds nothing.
+// @verifies REQ-0125, REQ-0167: the backfill skips legacy empty IDs, adds only missing results, and a rerun adds nothing.
 #[tokio::test]
 async fn the_backfill_counts_each_result_once() {
     let postgres = migrated_postgres().await;

@@ -19,4 +19,4 @@ rationale: >-
   local commits and hook runs, the pre-push run and the check at the pushed
   tip.
 decisions:
-  - why:DEC-0047
+  - why:DEC-0068

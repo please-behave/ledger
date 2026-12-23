@@ -11,7 +11,7 @@ description: >-
 rationale: >-
   The cockpit can browse Rule Sets without reading every version.
 decisions:
-  - why:DEC-0016
-  - why:DEC-0017
+  - why:DEC-0058
+  - why:DEC-0041
   - DEC-0005
   - why:DEC-0039

@@ -2,7 +2,7 @@
 
 `GET /v1/reports/hook-friction` states, for the visible repositories of a
 scope, how often the local hooks ran before the commits pushed within a period
-and which rules held them up (why:DEC-0048, why:DEC-0047). It takes the scope
+and which rules held them up (why:DEC-0067, why:DEC-0068). It takes the scope
 and the period of the [compliance over time report](compliance-report.md#scope-and-period),
 which also defines `repositories`, the visibility and the errors. The
 [response schema](hook-friction-report.schema.json) defines the shape and

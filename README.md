@@ -48,7 +48,9 @@ It is released as the container image `ghcr.io/please-behave/ledger`. Each relea
 ## Read benchmark
 
 The benchmark of [REQ-0116](why/requirements/REQ-0116.yaml) checks the latency
-budgets of [REQ-0063](why/requirements/REQ-0063.yaml), which rest on the
+budgets of [REQ-0063](why/requirements/REQ-0063.yaml) and
+[REQ-0157](why/requirements/REQ-0157.yaml) to
+[REQ-0160](why/requirements/REQ-0160.yaml), which rest on the
 decisions [DEC-0008](why/decisions/DEC-0008.yaml) and
 [DEC-0009](why/decisions/DEC-0009.yaml). The budgets give orientation, and
 times depend on the machine. The report is a snapshot: write it outside the
@@ -70,7 +72,7 @@ mise run read-benchmark -- --seed 1 --repositories 1000 --attestations 20000 --r
 ```
 
 These are the default seed, volumes and repeat count, a small run for checking
-the tool. The scale profile of REQ-0063 takes these flags, with seven days of attestations at 50,000 a day. Add
+the tool. The scale profile of REQ-0156 takes these flags, with seven days of attestations at 50,000 a day. Add
 `--access-per-repository 300` for the variant with 3,000,000 access rows.
 
 ```sh

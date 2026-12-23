@@ -32,5 +32,5 @@ rationale: >-
   affordable only when the policy state of each repository and day is
   evaluated once for all of its releases.
 decisions:
-  - why:DEC-0048
-  - why:DEC-0053
+  - why:DEC-0067
+  - why:DEC-0065

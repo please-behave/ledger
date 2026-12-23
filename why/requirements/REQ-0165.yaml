@@ -1,0 +1,24 @@
+id: REQ-0165
+name: Read Benchmark Database
+area: performance
+description: >-
+  The read benchmark of REQ-0116 must run against a PostgreSQL container that
+  it starts and removes with its storage when the run ends, also when the run
+  fails or is interrupted, unless the run is asked to keep it. A kept
+  database, one per checkout, must be measurable again without seeding. It may
+  restore an archived seeded state of the same seed, volumes, PostgreSQL major
+  version and dataset generator instead of seeding again. Before it measures a
+  restored or kept state, it must move the seeded read times that the reads
+  honour only for a limited time, so that the restored state is as fresh as
+  right after seeding. It must stop before it seeds or restores when the
+  database storage has less free space than the profile needs, and say how
+  much it needs.
+rationale: >-
+  Seeding the profile is expensive, and a run must leave nothing behind
+  unasked.
+decisions:
+  - DEC-0008
+  - DEC-0009
+test_exemption: >-
+  The benchmark needs a seeded database of the scale profile and runs on
+  demand, outside the automated test suite.

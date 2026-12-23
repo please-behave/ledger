@@ -25,7 +25,7 @@ the spelling from the first check binding for that version.
 A registered bound version is complete when every member that counts has a
 matching `PASS` result, every matching `PASS` result is verified and no
 matching result has another status
-([why:DEC-0051](https://github.com/please-behave/why/blob/main/why/decisions/DEC-0051.yaml)).
+([why:DEC-0055](https://github.com/please-behave/why/blob/main/why/decisions/DEC-0055.yaml)).
 The ledger matches results by rule source, path and local ID, and verifies each
 result as the [attestation read](attestation.md#result-verification) does, with
 the registrations current at the time the completeness is computed.
@@ -38,7 +38,7 @@ reason, `unregistered` or `mismatch`; entries for other statuses have no
 members count.
 
 A member counts only if its registered `execution_points` contain `check`,
-as [why:DEC-0035](https://github.com/please-behave/why/blob/main/why/decisions/DEC-0035.yaml)
+as [why:DEC-0055](https://github.com/please-behave/why/blob/main/why/decisions/DEC-0055.yaml)
 decides. A member registered with `file_change_triggers` and no matching
 result counts as satisfied, because its review was not selected. An explicit
 `NOT_RUN`, `WARN`, `FAIL` or `ERROR` result stays non-passing. A member of a

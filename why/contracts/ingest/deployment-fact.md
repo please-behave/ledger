@@ -5,12 +5,12 @@ The gateway sends one JSON object to `POST /v1/facts/deployments`. The
 limit is 2 MiB (2,097,152 bytes). The ledger rejects duplicate JSON keys.
 
 The gateway supplies the authenticated sender and authentication method and
-forwards deployment facts only with GitHub OIDC (why:DEC-0030), with the
+forwards deployment facts only with GitHub OIDC (why:DEC-0062), with the
 lowercase repository identity as the sender. The ledger also accepts `api_key`.
 The pair of sender and target name must identify a registered target. The
 subject is the deployed repository and uses the normalized Git identity of
 why:DEC-0010. It may belong to any repository, regardless of who owns the target
-(why:DEC-0022, why:DEC-0023).
+(why:DEC-0060, why:DEC-0061).
 The repository, version and sender each have 1 to 256 Unicode characters
 without NUL.
 

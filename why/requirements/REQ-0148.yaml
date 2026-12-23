@@ -15,4 +15,4 @@ rationale: >-
   one read together with whether each was evidenced in full, instead of paging
   through the history of every repository.
 decisions:
-  - why:DEC-0048
+  - why:DEC-0067

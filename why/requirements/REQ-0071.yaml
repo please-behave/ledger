@@ -20,6 +20,6 @@ rationale: >-
   repository, and nobody else can change it.
 decisions:
   - why:DEC-0007
-  - why:DEC-0032
-  - why:DEC-0036
-  - why:DEC-0048
+  - why:DEC-0064
+  - why:DEC-0069
+  - why:DEC-0067

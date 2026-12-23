@@ -11,12 +11,12 @@ description: >-
   of the owner of the binding, the repositories of every owner that binds the
   registered policy, the repositories whose completeness the rule registration
   recomputes under REQ-0107, and the repositories named in the sync. For each
-  repository and each Rule Set that an active binding requires, as REQ-0108
-  evaluates the scope, the kept requirements must hold every stage of every
+  repository and each Rule Set that an active binding requires, as REQ-0161
+  defines the scope, the kept requirements must hold every stage of every
   assignment that applies, with its date, minimum version and source (policy
   source, directory, branch, policy state with its declared version and
   assignment position), whether the repository has a check attestation, and
-  the waiver that applies under REQ-0108 with its reason, expiry and policy,
+  the waiver that applies under REQ-0164 with its reason, expiry and policy,
   also when it has expired. They must hold no stage in force decision, so that
   a stage turning from announced to in force at its date needs no change, and
   they must equal a fresh evaluation of the scope after each of these changes.
@@ -29,5 +29,5 @@ rationale: >-
   implementation.
 decisions:
   - DEC-0008
-  - why:DEC-0045
-  - why:DEC-0053
+  - why:DEC-0066
+  - why:DEC-0065

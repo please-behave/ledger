@@ -1,0 +1,17 @@
+id: REQ-0168
+name: Backfilled Completeness and Policy State
+area: operations
+description: >-
+  A backfill of REQ-0126 must recompute the kept data that earlier rules left
+  behind, once for every repository it concerns: the kept Rule Set
+  completeness of every repository, under the rules of ingest and with the
+  policy requirements, summaries and outcome history derived from it, so that
+  rows kept before only verified PASS results counted under why:DEC-0055
+  follow it, and the kept policy state of every repository with a kept
+  summary, so that rows kept before the summary dated its unmet Rule Sets get
+  the date. Outcome history already recorded must not be rewritten.
+rationale: >-
+  Kept rows then follow the current rules without an operator step.
+decisions:
+  - why:DEC-0067
+  - why:DEC-0055

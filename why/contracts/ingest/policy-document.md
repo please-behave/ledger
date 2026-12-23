@@ -2,7 +2,7 @@
 
 A `policy.toml` file starts with `kind = "please-behave/policy"`,
 `format = 2`, and may carry a string `version` that has no effect on what applies
-(why:DEC-0053). The
+(why:DEC-0065). The
 [document schema](policy-document.schema.json) describes the parsed TOML in
 JSON form. Versions follow why:DEC-0039 and the Rule Set registration limit
 of 64 characters. Repository sources use the same normalized Git identities

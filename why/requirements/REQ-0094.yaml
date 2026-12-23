@@ -11,4 +11,4 @@ rationale: >-
   Binding history records when and by whom a policy was put into effect or
   withdrawn, while the operator controls the amount of active policy data.
 decisions:
-  - why:DEC-0044
+  - why:DEC-0065

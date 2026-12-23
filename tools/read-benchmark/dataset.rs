@@ -32,7 +32,7 @@ const RUNS_PER_COMMIT: usize = 2;
 const PUSHED_REF: &str = "refs/heads/main";
 
 /// The volumes of a fixture. The default is a small smoke run; the README lists the flags of the
-/// scale profile in ledger:REQ-0063.
+/// scale profile in ledger:REQ-0156.
 #[derive(Clone, Debug)]
 pub struct Scale {
     pub repositories: u32,
@@ -490,7 +490,7 @@ fn class_id(number: u32) -> String {
 }
 
 /// The classes of an owner are narrow, so that a repository falls under the 5 to 10 required Rule
-/// Sets that `ledger:REQ-0063` declares when each class holds ten of the 200 assignments: one
+/// Sets that `ledger:REQ-0156` declares when each class holds ten of the 200 assignments: one
 /// tier, one language, a single team for each other even number and a short list of repositories
 /// for each odd number from 3.
 fn class_of(owner: &str, siblings: &[&Repository], number: u32) -> Class {

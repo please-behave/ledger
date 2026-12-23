@@ -9,4 +9,4 @@ rationale: >-
   An installation that skips the release that copies them would otherwise lose
   its policy registrations for good.
 decisions:
-  - why:DEC-0053
+  - why:DEC-0065

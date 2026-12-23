@@ -1,0 +1,13 @@
+id: REQ-0162
+name: Strictest Minimum Version in Force
+area: policies
+description: >-
+  In the policy evaluation of REQ-0108, for each Rule Set, the highest minimum
+  of the stages in force over the assignments in whose scope the repository
+  lies must apply, with the earliest stage date, then the policy source,
+  directory, branch and assignment position breaking a tie.
+rationale: >-
+  Several assignments of one Rule Set need one defined minimum and source.
+decisions:
+  - why:DEC-0066
+  - why:DEC-0065

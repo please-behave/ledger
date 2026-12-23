@@ -2,7 +2,7 @@
 
 `GET /v1/reports/rule-effectiveness` states, for the visible repositories of a
 scope, how often each rule version ran and failed at each execution point
-within a period, and whether it ever failed then (why:DEC-0048). It takes the
+within a period, and whether it ever failed then (why:DEC-0067). It takes the
 scope and the period of the
 [compliance over time report](compliance-report.md#scope-and-period), which
 also defines `repositories`, the visibility and the errors. The scope selects

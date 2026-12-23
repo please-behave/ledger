@@ -9,6 +9,6 @@ rationale: >-
   A malformed or oversized request must not cause partial writes or unbounded
   verification work.
 decisions:
-  - why:DEC-0016
+  - why:DEC-0058
   - why:DEC-0041
-  - why:DEC-0042
+  - why:DEC-0056

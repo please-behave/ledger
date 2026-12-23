@@ -12,4 +12,4 @@ rationale: >-
   Rule authors need to know whether a rule keeps the pre-commit time budget,
   while existing producers keep reporting results without a duration.
 decisions:
-  - why:DEC-0048
+  - why:DEC-0067

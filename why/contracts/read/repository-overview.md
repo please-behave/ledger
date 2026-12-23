@@ -6,16 +6,15 @@ is in [api.yaml](api.yaml) and the
 [response schema](repository-overview.schema.json) defines the shape.
 Entries are ordered by ascending repository identity, then platform.
 
-Each non-archived inventory row the viewer can see contributes an entry
-with its `repository` key (`host/owner/name`), `platform` and
-`managed: true`. This includes retained inventory rows for repositories
-marked gone. A repository absent from inventory has no stored access, so it
-is not visible and contributes no entry. An archived inventory row
-contributes an entry only when the optional boolean query parameter
-`include_archived` is `true`. It defaults to `false`. A malformed value
-returns `400`. Each entry includes `archived`, which is `true` for archived
-inventory rows and `false` for all other entries (why:DEC-0025,
-why:DEC-0033). Reports join on the repository key as stored.
+Each non-archived inventory row the viewer can see contributes an entry with
+its `repository` key (`host/owner/name`), `platform` and `managed: true`. This
+includes retained inventory rows for repositories marked gone. A repository
+absent from inventory has no stored access, so it is not visible and
+contributes no entry. An archived inventory row contributes an entry only when
+the optional boolean query parameter `include_archived` is `true`. It defaults
+to `false`. A malformed value returns `400`. Each entry includes `archived`,
+which is `true` for archived inventory rows and `false` for all other entries
+(why:DEC-0063). Reports join on the repository key as stored.
 
 Only [visible repositories](viewer-access.md#visibility) contribute entries.
 The heartbeat summary and every count a consumer derives from the entries
@@ -23,7 +22,7 @@ cover only them. A viewer who sees no repository receives an empty list.
 
 ## Monitoring
 
-Every entry includes the current `monitoring` mode (why:DEC-0032). Like the entry, it is visible only to a viewer who can see the repository (why:DEC-0036).
+Every entry includes the current `monitoring` mode (why:DEC-0064). Like the entry, it is visible only to a viewer who can see the repository (why:DEC-0069).
 `monitoring_note` explains the exception. `monitoring_set_by` identifies
 the actor by immutable provider ID, and `monitoring_set_by_name` gives
 their display name. `monitoring_set_at` gives the time the setting changed.
@@ -34,19 +33,19 @@ the setting through the [internal write contract](../ingest/repository-monitorin
 `viewer_administers` is `true` when stored access of that repository, read no
 longer ago than the maximum age (`LEDGER_VIEWER_ACCESS_MAX_AGE_SECONDS`, see
 the [viewer access contract](viewer-access.md)), lists the viewer as an
-administrator, the rule that admits a monitoring write (why:DEC-0036). It is
+administrator, the rule that admits a monitoring write (why:DEC-0069). It is
 `false` otherwise. Access to another repository, including as administrator
 of a public one, does not count.
 
 `viewer_permission` is the permission level the same stored access lists for
 the viewer, one of `pull`, `triage`, `push`, `maintain` and `admin`, the
 highest level the platform reports for them, team access included
-(why:DEC-0036, why:DEC-0037). It is `null` when no stored access of that
-repository lists the viewer, when that access is older than the maximum age,
-and for a repository marked gone, which also makes `viewer_administers`
-`false`. It is `admin` exactly when `viewer_administers` is `true`. Access to
-another repository of the owner, which makes a public repository visible,
-does not count. The field is optional in the schema, so adding it keeps the
+(why:DEC-0069). It is `null` when no stored access of that repository lists
+the viewer, when that access is older than the maximum age, and for a
+repository marked gone, which also makes `viewer_administers` `false`. It is
+`admin` exactly when `viewer_administers` is `true`. Access to another
+repository of the owner, which makes a public repository visible, does not
+count. The field is optional in the schema, so adding it keeps the
 compatibility version.
 
 ## Ownership file
@@ -114,7 +113,7 @@ reached after the grace period. Step 1 starts at zero seconds overdue.
 See the [configuration defaults](../../../README.md#running).
 
 `since` is the start of the interval of the status history in which the
-repository's status holds (why:DEC-0048). The history records the state on
+repository's status holds (why:DEC-0067). The history records the state on
 the ladder without regard to the heartbeat, its overdue step, and the
 `overall` verdict of `latest_check`, and it starts a new interval when any
 of them changes. `since` is `null` when the heartbeat is stale, and when the
@@ -125,7 +124,7 @@ in the schema, so adding it keeps the compatibility version.
 ## Policy
 
 Each entry may include `policy`, the summary of the repository against the
-governance policies bound to its owner (why:DEC-0045). It is `null`
+governance policies bound to its owner (why:DEC-0066). It is `null`
 when no Rule Set is in force for the repository, which includes an archived
 repository. Otherwise `outcome` is the worst outcome of the required Rule
 Sets, the first of `no_evidence`, `missing`, `outdated`, `failing`, `waived`

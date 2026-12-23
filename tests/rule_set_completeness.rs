@@ -388,7 +388,7 @@ async fn the_evidence_of_an_older_commit_counts_only_verified_passes() {
     assert_eq!(sets[0]["non_passing_members"], json!([]));
 }
 
-// @verifies REQ-0126: the backfill recomputes the completeness kept before only verified PASS
+// @verifies REQ-0168: the backfill recomputes the completeness kept before only verified PASS
 // results counted, and runs once.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_backfill_recomputes_completeness_kept_before_verification_counted() {

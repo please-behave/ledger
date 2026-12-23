@@ -14,4 +14,4 @@ rationale: >-
   The cockpit can show the runs associated with a commit, including local
   hook runs recorded before the commit existed.
 decisions:
-  - why:DEC-0047
+  - why:DEC-0068

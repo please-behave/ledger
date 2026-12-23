@@ -15,5 +15,4 @@ rationale: >-
   A consumer can offer the repositories on which the viewer may push without
   holding the access lists itself.
 decisions:
-  - why:DEC-0036
-  - why:DEC-0037
+  - why:DEC-0069

@@ -1,0 +1,15 @@
+id: REQ-0163
+name: Announced Stages
+area: policies
+description: >-
+  In the policy evaluation of REQ-0108, an announced stage must be merged over
+  the assignments: for each date of an announced stage the minimum is the
+  highest over the applying assignments, each at its stage in force on that
+  date, and only a date at which it exceeds the minimum before it, beginning
+  with the minimum in force, must be reported with the date it takes force,
+  its minimum version and whether the set would be met by it.
+rationale: >-
+  An announced stage lets an owner prepare repositories before it takes force.
+decisions:
+  - why:DEC-0066
+  - why:DEC-0065

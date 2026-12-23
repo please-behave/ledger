@@ -12,5 +12,4 @@ rationale: >-
   declared, also for states registered before, while private repository
   contents follow the viewer's access.
 decisions:
-  - why:DEC-0044
-  - why:DEC-0053
+  - why:DEC-0065

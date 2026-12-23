@@ -23,8 +23,8 @@ rationale: >-
   overview, and deriving on read lets the mapping change
   without rewriting kept rows. Only `ignored` makes a repository Exempt:
   `lenient` keeps it on the dashboard, and a head that is overdue only for
-  lack of direct evidence is no finding (why:DEC-0032).
+  lack of direct evidence is no finding (why:DEC-0064).
 decisions:
   - DEC-0013
-  - why:DEC-0032
-  - why:DEC-0048
+  - why:DEC-0064
+  - why:DEC-0067

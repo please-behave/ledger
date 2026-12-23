@@ -11,4 +11,4 @@ rationale: >-
   Reads can be scoped to what the viewer may see, and a consumer cannot
   widen that scope through request parameters.
 decisions:
-  - why:DEC-0036
+  - why:DEC-0069

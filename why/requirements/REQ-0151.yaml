@@ -15,4 +15,4 @@ rationale: >-
   each repository was seen with each version (REQ-0129) and needs no scan of
   the attestations to answer.
 decisions:
-  - why:DEC-0048
+  - why:DEC-0067

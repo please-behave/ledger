@@ -11,4 +11,4 @@ rationale: >-
   A release version must keep its original commit and provenance across
   retries and conflicting submissions.
 decisions:
-  - why:DEC-0020
+  - why:DEC-0059

@@ -102,7 +102,7 @@ intervals as (
       and (r.ends is null or r.ends > i.first_day)
 ), ignored_changes as (
     -- A Rule Set of a repository counts in no outcome on the days on which the monitoring of the
-    -- repository is `ignored` (why:DEC-0032): each overlap takes the count back on its first day
+    -- repository is `ignored` (why:DEC-0064): each overlap takes the count back on its first day
     -- and returns it on the day it ends. The monitoring spans of a repository follow each other,
     -- so the overlaps of one Rule Set span do not overlap.
     select s.platform, s.host, s.owner, 'rule_set' as dimension, o.outcome, o.first_day as day,

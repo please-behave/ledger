@@ -17,5 +17,5 @@ rationale: >-
   was required then, and replaying binding events and registrations belongs to
   the ledger, which already evaluates them for the point in time report.
 decisions:
-  - why:DEC-0048
-  - why:DEC-0053
+  - why:DEC-0067
+  - why:DEC-0065

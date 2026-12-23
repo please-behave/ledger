@@ -12,4 +12,4 @@ rationale: >-
   Readers can assess evidence for what is running even when release facts
   and attestations arrive after deployment reports.
 decisions:
-  - why:DEC-0023
+  - why:DEC-0061

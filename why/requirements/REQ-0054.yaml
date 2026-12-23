@@ -12,4 +12,4 @@ rationale: >-
   Readers can discover what is running across deployment targets and load
   the current facts incrementally in a deterministic order.
 decisions:
-  - why:DEC-0023
+  - why:DEC-0061

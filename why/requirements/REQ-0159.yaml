@@ -1,0 +1,19 @@
+id: REQ-0159
+name: Rule Failure Read Latency Budget
+area: performance
+description: >-
+  At the scale profile of REQ-0156, the 95th percentile of the read of where
+  the rule with the most failures over every visible repository failed within
+  a period of up to 400 days must stay within 2 seconds.
+rationale: >-
+  The read serves one block of a page that loads apart from the rest; it reads
+  the rule's daily results spread over the whole table of kept rule results,
+  and an index over them per rule and day is deliberately not added now.
+decisions:
+  - DEC-0008
+  - DEC-0009
+  - DEC-0010
+  - DEC-0012
+test_exemption: >-
+  The on-demand read benchmark of REQ-0116 verifies the budgets against a
+  seeded local database independently of the automated test suite.

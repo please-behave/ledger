@@ -122,7 +122,7 @@ fn complete_after(repository: &str) -> Recorded {
     .to_vec()
 }
 
-// @verifies REQ-0126: a backfill fills the aggregates from the stored facts and records its
+// @verifies REQ-0126, REQ-0167: a backfill fills the aggregates from the stored facts and records its
 // completion with the last repository it covered.
 #[tokio::test]
 async fn a_backfill_fills_the_aggregates_and_records_its_completion() {
@@ -193,7 +193,7 @@ async fn concurrent_runners_count_each_result_once() {
     assert_eq!(recorded(&pool).await, complete_after(SECOND));
 }
 
-// @verifies REQ-0126: a restart resumes after the last recorded batch and counts nothing twice.
+// @verifies REQ-0126, REQ-0167: a restart resumes after the last recorded batch and counts nothing twice.
 #[tokio::test]
 async fn a_restart_resumes_after_the_last_recorded_batch() {
     let postgres = migrated_postgres().await;
@@ -219,7 +219,7 @@ async fn a_restart_resumes_after_the_last_recorded_batch() {
     assert_eq!(recorded(&pool).await, complete_after(SECOND));
 }
 
-// @verifies REQ-0126: on a database that an earlier release backfilled by hand, which recorded
+// @verifies REQ-0167: on a database that an earlier release backfilled by hand, which recorded
 // no backfill, the backfill counts nothing twice, also what ingest counted since.
 #[tokio::test]
 async fn a_backfill_by_hand_before_counts_nothing_twice() {

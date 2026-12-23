@@ -8,14 +8,14 @@ with a Git host without a port. The ledger rejects duplicate JSON keys at every
 level and validates the entire batch before storing any registrations.
 
 A Rule Set version is keyed by source, directory path, ID and version
-(why:DEC-0016). Rule Set and member versions use A.B or A.B.C under
+(why:DEC-0058). Rule Set and member versions use A.B or A.B.C under
 why:DEC-0039. The ledger treats A.B and A.B.0 as the same version and keeps
 the first registered spelling. It verifies every member, including disabled
 members, using its source, directory path, ID and version to find the
 registered rule digest. A member whose registered version has only a scheme 1
 digest, like one without any registration, fails as `unregistered`. Members can
 come from any source. The request accepts only the scheme 2 shape under
-why:DEC-0041 and why:DEC-0042: every set carries its parsed `definition` and
+why:DEC-0041 and why:DEC-0056: every set carries its parsed `definition` and
 every member digest has the form `v2:sha256:` followed by 64 lowercase
 hexadecimal digits. A request in the earlier shape returns `400`. The ledger
 stores the original membership, the definition, the optional name, description

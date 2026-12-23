@@ -335,7 +335,7 @@ fn everyone() -> Value {
     json!({ "everyone": { "type": "all" } })
 }
 
-// @verifies REQ-0108, REQ-0109: every outcome is evaluated against the newest check attestation and an announced stage reports its readiness.
+// @verifies REQ-0108, REQ-0109, REQ-0163: every outcome is evaluated against the newest check attestation and an announced stage reports its readiness.
 #[tokio::test]
 async fn every_outcome_and_readiness_is_evaluated_against_the_newest_check_attestation() {
     let (mut world, _database) = World::start().await;
@@ -429,7 +429,7 @@ async fn every_outcome_and_readiness_is_evaluated_against_the_newest_check_attes
     );
 }
 
-// @verifies REQ-0108: a stage turns from announced to in force on its date.
+// @verifies REQ-0108, REQ-0163: a stage turns from announced to in force on its date.
 #[tokio::test]
 async fn a_stage_is_in_force_from_its_date_and_announced_before() {
     let (mut world, _database) = World::start().await;
@@ -464,7 +464,7 @@ async fn a_stage_is_in_force_from_its_date_and_announced_before() {
     assert_eq!(in_force["announced"], json!([]));
 }
 
-// @verifies REQ-0108: property, list and all classes select repositories, and forks, archived repositories and unknown properties select nothing unless listed.
+// @verifies REQ-0161: property, list and all classes select repositories, and forks, archived repositories and unknown properties select nothing unless listed.
 #[tokio::test]
 async fn classes_select_repositories_by_property_list_and_all() {
     let (world, _database) = World::start().await;
@@ -553,7 +553,7 @@ async fn classes_select_repositories_by_property_list_and_all() {
     assert_eq!(world.detail("acme/archived", "1").await.len(), 0);
 }
 
-// @verifies REQ-0108, REQ-0109: several assignments and bindings of one set merge to the strictest minimum, the highest registered version applies and an unbound or foreign policy does not.
+// @verifies REQ-0109, REQ-0162: several assignments and bindings of one set merge to the strictest minimum, the highest registered version applies and an unbound or foreign policy does not.
 #[tokio::test]
 async fn several_assignments_and_bindings_merge_to_the_strictest_minimum() {
     let (mut world, _database) = World::start().await;
@@ -1276,7 +1276,7 @@ fn waived(set: &str, reason: &str, expires: &str) -> Value {
     json!({ "set": rule_set(set), "outcome": "waived", "reason": reason, "expires": expires })
 }
 
-// @verifies REQ-0108, REQ-0117: a repositories class and a waiver select the synced repository whatever the case they name it in, entries that differ only in case select it once, and the read finds it in any case.
+// @verifies REQ-0117, REQ-0161, REQ-0164: a repositories class and a waiver select the synced repository whatever the case they name it in, entries that differ only in case select it once, and the read finds it in any case.
 #[tokio::test]
 async fn classes_and_waivers_name_repositories_in_any_case() {
     let (world, _database) = World::start().await;
@@ -1326,7 +1326,7 @@ async fn classes_and_waivers_name_repositories_in_any_case() {
     );
 }
 
-// @verifies REQ-0108, REQ-0109, REQ-0113, REQ-0114, REQ-0115: a waiver in force waives its repository and Rule Set in every read until its expiry, the latest of several applies whichever bound policy declares it, its expiry is previewed, and a waiver without a requirement has no effect.
+// @verifies REQ-0109, REQ-0164, REQ-0113, REQ-0114, REQ-0115: a waiver in force waives its repository and Rule Set in every read until its expiry, the latest of several applies whichever bound policy declares it, its expiry is previewed, and a waiver without a requirement has no effect.
 #[tokio::test]
 async fn a_waiver_in_force_waives_its_repository_and_rule_set_until_it_expires() {
     let (mut world, _database) = World::start().await;
@@ -1772,7 +1772,7 @@ async fn the_overview_dates_since_when_the_policy_is_unmet() {
     assert_eq!((outcome, dated), ("outdated".to_owned(), Some(midnight(2))));
 }
 
-// @verifies REQ-0113, REQ-0126: a summary row kept before the date existed reads `unmet_since` as null until the backfill recomputes it.
+// @verifies REQ-0113, REQ-0168: a summary row kept before the date existed reads `unmet_since` as null until the backfill recomputes it.
 #[tokio::test]
 async fn a_summary_kept_before_the_date_reads_null_until_the_backfill() {
     let (mut world, _database) = World::start().await;

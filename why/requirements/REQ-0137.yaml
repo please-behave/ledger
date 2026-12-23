@@ -13,5 +13,5 @@ rationale: >-
   Missing local evidence can be found per repository and sender without
   claiming intent that the ledger cannot prove.
 decisions:
-  - why:DEC-0047
-  - why:DEC-0048
+  - why:DEC-0068
+  - why:DEC-0067

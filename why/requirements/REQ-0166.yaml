@@ -1,0 +1,17 @@
+id: REQ-0166
+name: Trustworthy Read Benchmark Measurements
+area: performance
+description: >-
+  The read benchmark of REQ-0116 must fail instead of measuring when a read
+  that should return entries returns none. It must measure the code of one
+  build for the whole run and name its commit and whether the tree had
+  uncommitted changes.
+rationale: >-
+  A measurement is only comparable when it read data and can be attributed to
+  one state of the code.
+decisions:
+  - DEC-0008
+  - DEC-0009
+test_exemption: >-
+  The benchmark needs a seeded database of the scale profile and runs on
+  demand, outside the automated test suite.

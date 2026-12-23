@@ -392,7 +392,7 @@ async fn a_rule_set_version_seen_twice_keeps_its_first_and_last_time() {
     );
 }
 
-// @verifies REQ-0126: the backfill derives the commit summaries and Rule Set versions seen from
+// @verifies REQ-0167: the backfill derives the commit summaries and Rule Set versions seen from
 // the stored records, keeps what ingest recorded, and a rerun changes nothing.
 #[tokio::test]
 async fn the_backfill_derives_summaries_and_versions_once() {

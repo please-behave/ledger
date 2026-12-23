@@ -15,4 +15,4 @@ rationale: >-
   comparable, and a collector that could not read the properties can say so
   instead of reporting nothing.
 decisions:
-  - why:DEC-0045
+  - why:DEC-0066

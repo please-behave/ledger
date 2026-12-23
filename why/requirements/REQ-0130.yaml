@@ -21,5 +21,5 @@ rationale: >-
   report's counts next to the overview's under the same words, so both count
   the same repositories by default.
 decisions:
-  - why:DEC-0037
-  - why:DEC-0048
+  - why:DEC-0069
+  - why:DEC-0067

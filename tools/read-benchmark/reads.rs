@@ -182,7 +182,7 @@ fn longest_period() -> (chrono::NaiveDate, chrono::NaiveDate) {
 /// releases of all visible
 /// repositories over the last 90 days of the period. The violation and exemption
 /// reports of all visible repositories and of the gold tier, which spans every owner, are measured
-/// against the interim budget of ledger:REQ-0063.
+/// against the interim budget of ledger:REQ-0158.
 fn report_reads<'a>(
     owner: &[(&'static str, &'a str); 3],
     policy: &[(&str, &'a str); 3],

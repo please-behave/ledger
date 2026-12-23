@@ -1,0 +1,17 @@
+id: REQ-0161
+name: Scope of a Policy Assignment
+area: policies
+description: >-
+  In the policy evaluation of REQ-0108, a repository must be in the scope of
+  an assignment when it belongs to one of its classes: the class `all` selects
+  it unless it is a fork, a property class selects it unless it is a fork when
+  its known property values match exactly in any listed value or, for a list
+  of values, in any common value, and an explicit list selects it also when it
+  is a fork, when it names the normalized repository identity
+  `host/owner/name` of the repository, ignoring case.
+rationale: >-
+  An owner chooses by class which repositories a Rule Set is required of.
+decisions:
+  - why:DEC-0066
+  - DEC-0011
+  - why:DEC-0065

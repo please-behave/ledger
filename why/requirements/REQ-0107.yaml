@@ -15,7 +15,7 @@ description: >-
   whose kept rows rest on a result of that rule version in a set that has the
   rule as a member, together with the policy requirements, summaries and
   outcome history derived from them, since the registration can verify those
-  results under why:DEC-0051; a registration of a version that exists already
+  results under why:DEC-0055; a registration of a version that exists already
   changes nothing. The reads of the compliance of a Rule Set and of the completed
   Rule Sets must be served from these rows and answer exactly as when they
   evaluate the newest check attestations, whichever of attestation and
@@ -26,5 +26,4 @@ rationale: >-
   completeness, while the contracts stay unchanged.
 decisions:
   - DEC-0008
-  - why:DEC-0035
-  - why:DEC-0051
+  - why:DEC-0055

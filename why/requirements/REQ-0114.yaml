@@ -2,7 +2,7 @@ id: REQ-0114
 name: Summarize Policy Compliance per Owner and Assignment
 area: policies
 description: >-
-  For an owner whose repositories the viewer can see under why:DEC-0037, the
+  For an owner whose repositories the viewer can see under why:DEC-0069, the
   ledger must return the policies the owner binds in their current states.
   For each policy it must return its classes, each with the number of visible
   repositories that belong to it, so that a class that selects nothing is
@@ -29,6 +29,6 @@ rationale: >-
   budget at the scale profile.
 decisions:
   - DEC-0008
-  - why:DEC-0045
-  - why:DEC-0037
-  - why:DEC-0053
+  - why:DEC-0066
+  - why:DEC-0069
+  - why:DEC-0065

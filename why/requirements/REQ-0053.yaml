@@ -12,4 +12,4 @@ rationale: >-
   A history of reported changes preserves rollbacks without duplicating
   retries or depending on the delivery order of release facts.
 decisions:
-  - why:DEC-0023
+  - why:DEC-0061

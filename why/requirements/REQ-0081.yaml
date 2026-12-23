@@ -14,4 +14,4 @@ rationale: >-
   earlier one reported and an unknown visibility never widens what a viewer
   sees.
 decisions:
-  - why:DEC-0037
+  - why:DEC-0069

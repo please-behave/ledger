@@ -10,20 +10,20 @@ entry carries `source`, which must equal `sender`, the relative directory
 `path` (`.` for the root), `commit`, optionally `version` and the complete parsed
 [policy document](policy-document.md). The entry and the document both carry a
 version that identifies the same numeric version, or neither does. The version
-has no effect on what applies (why:DEC-0053).
+has no effect on what applies (why:DEC-0065).
 
-A policy source is the repository, directory and full ref (why:DEC-0044), and
-its current state is the one registered last (why:DEC-0053). Registrations of one
-source are applied one after another. A successful request returns HTTP 200 and
-a [receipt](policy-registration-receipt.schema.json) with one outcome in request
+A policy source is the repository, directory and full ref, and its current
+state is the one registered last (why:DEC-0065). Registrations of one source
+are applied one after another. A successful request returns HTTP 200 and a
+[receipt](policy-registration-receipt.schema.json) with one outcome in request
 order. Each outcome contains the submitted document's computed digest.
-`unchanged` means that the current state has the same digest; nothing is stored,
-so the current state keeps its commit and registration time. `created` appends a
-new current state, also when its content or commit was registered before. The
-ledger stores the classes, assignments, stages and waivers of a created state as
-rows in the same transaction, so that policies can be evaluated without parsing
-the document. Invalid batches return HTTP 400, or 413 for a body above the byte
-limit.
+`unchanged` means that the current state has the same digest; nothing is
+stored, so the current state keeps its commit and registration time. `created`
+appends a new current state, also when its content or commit was registered
+before. The ledger stores the classes, assignments, stages and waivers of a
+created state as rows in the same transaction, so that policies can be
+evaluated without parsing the document. Invalid batches return HTTP 400, or
+413 for a body above the byte limit.
 
 The operator can override these defaults with positive whole numbers. The
 body limit still applies.

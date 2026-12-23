@@ -13,4 +13,4 @@ rationale: >-
   Whether a rule ever fails, and which rules fail most, can be read from the
   rule result aggregates within the viewer's visibility.
 decisions:
-  - why:DEC-0048
+  - why:DEC-0067

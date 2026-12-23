@@ -1,7 +1,7 @@
 # Point in time report
 
 `GET /v1/reports/point-in-time?repository=…&date=…` states what applied to one
-repository at the end of a day and its state then (why:DEC-0048). `repository`
+repository at the end of a day and its state then (why:DEC-0067). `repository`
 and `date` follow the rules of the
 [compliance over time report](compliance-report.md#scope-and-period) for a
 repository scope and for `to`. The [response schema](point-in-time-report.schema.json)

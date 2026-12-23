@@ -19,6 +19,6 @@ rationale: >-
   be answered for a period after the exception was cleared, and the cockpit and
   the exemptions report read the same history within the viewer's visibility.
 decisions:
-  - why:DEC-0032
-  - why:DEC-0036
-  - why:DEC-0048
+  - why:DEC-0064
+  - why:DEC-0069
+  - why:DEC-0067

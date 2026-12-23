@@ -1,0 +1,13 @@
+id: REQ-0169
+name: Backfilled End-of-Day State
+area: operations
+description: >-
+  A backfill of REQ-0126 must write the end-of-day state of REQ-0143 of every
+  repository with a state interval or a monitoring event for its closed days
+  before the first close, once a close has run.
+rationale: >-
+  Reports then cover the days that were closed before the release that keeps
+  their state.
+decisions:
+  - why:DEC-0067
+  - DEC-0013

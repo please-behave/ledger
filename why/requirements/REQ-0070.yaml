@@ -11,4 +11,4 @@ rationale: >-
   Operators can explain a repository's monitoring exception and attribute it to
   the viewer who set it.
 decisions:
-  - why:DEC-0032
+  - why:DEC-0064

@@ -17,4 +17,4 @@ rationale: >-
   fails and to a failing run there, without searching the attestation list by
   hand, and a viewer learns nothing about repositories they cannot see.
 decisions:
-  - why:DEC-0048
+  - why:DEC-0067
