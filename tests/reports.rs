@@ -1355,7 +1355,7 @@ async fn a_report_takes_one_scope_and_a_bounded_period() {
                 period(-2, -1)
             ),
             format!("class_id=gold&{}", period(-2, -1)),
-            format!("{}&{}", class("bad id"), period(-2, -1)),
+            format!("{}&{}", class("bad%20id"), period(-2, -1)),
             format!("{}&{}", class(&"x".repeat(129)), period(-2, -1)),
             format!(
                 "class_source=no-source&class_path=.&class_ref={REF}&class_id=gold&{}",
