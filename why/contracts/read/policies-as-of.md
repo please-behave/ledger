@@ -29,10 +29,11 @@ are no policies.
 end of the day, as the [point in time](point-in-time-report.md) report decides
 them: the newest binding event before then is a binding, and each policy is at
 the state that was current then. They are ordered by source, path and
-ref, with the `source`, `path`, `ref` and `version` of the
-[summary](policy-summary.md).
+ref, with the `source`, `path` and `ref` of the
+[summary](policy-summary.md) and the
+[state](policy-registrations.md#policy-states-in-other-reads) that names it.
 
-`classes` are the class definitions of that version, ordered by identifier,
+`classes` are the class definitions of that state, ordered by identifier,
 with `id` and `type`; an attribute class also has the property `name` and its
 `values`, and a class of type `repositories` its `repositories`.
 
@@ -40,11 +41,11 @@ with `id` and `type`; an attribute class also has the property `name` and its
 identifiers of its `classes`, as on the summary. `required_since` is the date
 of its first stage. `stage` is the stage in force on the day, with `date` and
 `minimum_version`, or `null` before the first; it is the summary's `stage` as
-of that day. `stages` lists every stage of the version in date order, each with
+of that day. `stages` lists every stage of the state in date order, each with
 `started` true when it had started by that day and false when it was still
 ahead; the first not started is the summary's `next` without its counts.
 
-`waivers` are the waivers declared in that version, ordered by repository and
+`waivers` are the waivers declared in that state, ordered by repository and
 Rule Set, with `reason`, `expires` and `in_force`, which is true while the
 waiver had not yet expired on the day.
 

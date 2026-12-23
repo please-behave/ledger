@@ -86,9 +86,10 @@ adding it keeps the compatibility version.
 ## Sets
 
 `sets` is ordered by source, path and ID of the Rule Set. `minimum` gives the
-version in force, the date of its stage, and its source: the policy
-repository, directory, branch and version, and the position of the assignment in
-the policy. `bound_version` is the version the outcome rests on: the highest
+version of the Rule Set in force, the date of its stage, and its source: the
+policy repository, directory, branch and
+[state](policy-registrations.md#policy-states-in-other-reads), and the position
+of the assignment in the policy. `bound_version` is the version the outcome rests on: the highest
 bound version that reaches the minimum and, failing that, the highest bound
 version, or `null` when none is bound. `non_passing_members` are those of the
 [compliance contract](rule-set-compliance.md) for that version. Each announced
@@ -97,7 +98,7 @@ when a registered, complete version of the Rule Set at least as high as its
 minimum is bound at `check`.
 
 `waiver` is the waiver in force for the Rule Set, or `null`: its `reason`, its
-`expires` date, the policy repository, directory, branch and version that
+`expires` date, the policy repository, directory, branch and state that
 declares it, and whether the repository is `ready` for its expiry, which is
 previewed like an announced stage against the minimum in force on the expiry
 date, merged over the applying assignments. Without a stage in force on that

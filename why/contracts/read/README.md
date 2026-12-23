@@ -13,24 +13,4 @@ Each release of the ledger carries the JSON schemas of the read API (API-0002) a
 
 Within one API version, a release only adds optional fields and never removes, renames or narrows a field, in line with the expand and contract rule for the database. A consumer that pins a ledger release therefore validates the responses of that release and of every later release of the same API version. A breaking change raises the `version` in the manifest and in `api.yaml`.
 
-Version 2 allows history and detail responses to omit `commit` for
-attestations that report none. Consumers must use the version 2 schemas to
-validate those responses. The HTTP paths still start with `/v1/`.
-
-Version 3 adds required monitoring fields to every repository overview
-entry. Consumers that validate the overview must use the version 3 schema.
-
-Version 4 adds the required `archived` field to every repository overview
-entry. Consumers that validate the overview must use the version 4 schema.
-
-Version 5 adds the required `archived` field to every registered rule and Rule Set entry. Consumers that validate these reads must use the version 5 schemas.
-
-Version 7 requires the `X-Viewer-Id` header on every read and adds the viewer access read. Consumers must name the viewer to read at all.
-
-Version 8 adds the required `viewer_administers` field to every repository overview entry. Consumers that validate the overview must use the version 8 schema.
-
-Version 9 adds the outcome `waived` to the repository policy, the policy summary of the overview and the policy compliance summary, and the required `waiver` field to every Rule Set of the repository policy. Consumers that validate these reads must use the version 9 schemas.
-
-Version 10 names every policy state by the required `registration`, `commit` and `registered_at` beside its `version`, which can be `null`, and replaces `highest_version` of the policy registration history with `current`. Consumers that read policies must use the version 10 schemas.
-
-Version 11 reads one policy state by its `registration` alone and no longer by `version`. Consumers must take the identifier from a read that names the state.
+The HTTP paths start with `/v1/`; the compatibility version is not part of them.

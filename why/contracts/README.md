@@ -2,11 +2,7 @@
 
 An API is a compatibility boundary between a producer and its consumers. A contract defines one part of that boundary; contracts in the same API share one compatibility version.
 
-| API | Contract |
-|---|---|
-| Ingest | [Attestation Envelope](ingest/attestation.md), [Rule Registration](ingest/rule-registration.md), [Release Fact](ingest/release-fact.md), [Deployment Target Registration](ingest/target-registration.md), [Deployment Fact](ingest/deployment-fact.md), [Repository Monitoring Writes](ingest/repository-monitoring.md), [Request Correlation](ingest/request-correlation.md), [Policy Registration](ingest/policy-registration.md), [Policy Document](ingest/policy-document.md), [Policy Binding Writes](ingest/policy-bindings.md) |
-| Read | [Latest Attestations](read/latest.md), [Attestation](read/attestation.md), [Attestation History](read/history.md), [Attestation Count](read/attestation-count.md), [Registered Rules](read/rules.md), [Registered Rule Versions](read/rule.md), [Where a Rule Runs](read/rule-usage.md), [Latest Releases](read/latest-releases.md), [Release History](read/releases.md), [Release Detail](read/release.md), [Commit Verdict](read/commit-verdict.md), [Policy Registration History](read/policy-registrations.md), [Registered Policy Version](read/policy-registration.md), [Policy Bindings and History](read/policy-bindings.md), [Compliance Over Time Report](read/compliance-report.md), [Violation Duration Report](read/violation-report.md), [Exemptions Report](read/exemption-report.md), [Point in Time Report](read/point-in-time-report.md), [Rule Effectiveness Report](read/rule-effectiveness-report.md), [Hook Friction Report](read/hook-friction-report.md), [Hook Coverage Report](read/hook-coverage-report.md) |
-| Rule Digest | [Canonical Rule Digest](rule-digest/digest.md), [Canonical Policy Digest](rule-digest/policy-digest.md) |
+The APIs and their contracts are listed in their indexes: [Ingest](ingest/api.yaml), [Read](read/api.yaml) and [Rule Digest](rule-digest/api.yaml).
 
 ## Representation
 
