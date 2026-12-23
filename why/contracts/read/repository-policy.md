@@ -78,7 +78,7 @@ counted as zero. A Rule Set required only by an announced stage has `outcome`,
 `minimum`, `bound_version` and `since` `null`.
 
 `since` is the start of the interval of the history of the Rule Set's outcome
-for the repository in which the outcome holds (why:DEC-0067), or `null` when
+for the repository in which the outcome holds (why:DEC-0072), or `null` when
 the history has no interval for it, which is the case before the ledger first
 recorded one after the history began. The field is optional in the schema, so
 adding it keeps the compatibility version.

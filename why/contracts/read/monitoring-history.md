@@ -1,7 +1,7 @@
 # Repository monitoring history
 
 `GET /v1/repositories/monitoring-history` returns a JSON array with the changes
-of the monitoring mode of one repository, newest first (why:DEC-0067). The
+of the monitoring mode of one repository, newest first (why:DEC-0072). The
 [response schema](monitoring-history.schema.json) defines the entries and
 [api.yaml](api.yaml) the compatibility version. The ledger appends an event
 for each [monitoring write](../ingest/repository-monitoring.md) that changes

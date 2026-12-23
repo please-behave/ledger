@@ -15,4 +15,4 @@ rationale: >-
   a request across them into the ledger without the header ever turning a
   valid request into a rejected one.
 decisions:
-  - why:DEC-0038
+  - why:DEC-0070

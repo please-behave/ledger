@@ -2,7 +2,7 @@
 
 Every request of the Ingest API and the [Read API](../read/api.yaml) may carry
 the request header `X-Request-Id` with the ID its caller assigned to the
-request (why:DEC-0038). The health probes take no request ID.
+request (why:DEC-0070). The health probes take no request ID.
 
 The value is valid when the request carries exactly one such header and its
 value is a UUID in hyphenated hexadecimal form, of any version. The ledger then

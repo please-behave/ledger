@@ -12,4 +12,4 @@ rationale: >-
   An announced stage lets an owner prepare repositories before it takes force.
 decisions:
   - why:DEC-0066
-  - why:DEC-0065
+  - why:DEC-0071

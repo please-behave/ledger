@@ -113,7 +113,7 @@ reached after the grace period. Step 1 starts at zero seconds overdue.
 See the [configuration defaults](../../../README.md#running).
 
 `since` is the start of the interval of the status history in which the
-repository's status holds (why:DEC-0067). The history records the state on
+repository's status holds (why:DEC-0072). The history records the state on
 the ladder without regard to the heartbeat, its overdue step, and the
 `overall` verdict of `latest_check`, and it starts a new interval when any
 of them changes. `since` is `null` when the heartbeat is stale, and when the

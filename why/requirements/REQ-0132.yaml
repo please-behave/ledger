@@ -15,3 +15,4 @@ rationale: >-
   period, is the question of the violation duration report.
 decisions:
   - why:DEC-0067
+  - why:DEC-0072

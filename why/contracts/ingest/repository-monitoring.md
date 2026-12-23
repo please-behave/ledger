@@ -20,7 +20,7 @@ fields, preserves the existing timestamp. Clearing removes the current
 setting and succeeds even if the repository already has full monitoring.
 Each setting that changes the current state and each clearing that removes
 it also appends an event to the monitoring history in the same transaction
-(why:DEC-0067). A write that changes nothing appends none. The
+(why:DEC-0072). A write that changes nothing appends none. The
 [monitoring history read](../read/monitoring-history.md) serves the events.
 The [repository overview](../read/repository-overview.md) exposes the result.
 Consumers must escape the note and actor fields when displaying them.

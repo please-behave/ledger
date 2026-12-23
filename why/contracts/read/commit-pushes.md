@@ -33,6 +33,6 @@ Each record has:
   execution points counts once for each.
 
 A record states which commits a pre-push run sent out, not that the remote
-accepted them (why:DEC-0068). The read changes nothing. The
+accepted them ([push contract](../ingest/push.md)). The read changes nothing. The
 [response schema](commit-pushes.schema.json) defines the response, and
 [api.yaml](api.yaml) declares the compatibility version.

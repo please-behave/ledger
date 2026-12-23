@@ -13,5 +13,5 @@ description: >-
 rationale: >-
   Kept rows then follow the current rules without an operator step.
 decisions:
-  - why:DEC-0067
+  - why:DEC-0072
   - why:DEC-0055
