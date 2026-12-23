@@ -5,8 +5,8 @@ description: >-
   While the removal of the version-keyed policy tables is pending and a policy
   registration without a policy state remains, `migrate` must apply nothing
   and state once that the `migrate` of ledger 2 has to run first, with its
-  image version, and that instances of ledger 1 must be stopped before ledger
-  3 migrates.
+  image version, and that instances of ledger 1 and ledger 2 must be stopped
+  before ledger 3 migrates.
 rationale: >-
   A failure halfway through, repeated inside a database error, leaves the
   operator without the way forward.

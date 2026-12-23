@@ -192,7 +192,7 @@ async fn unconverted_registrations_refuse_every_migration_until_converted() {
         let message = String::from_utf8_lossy(&refused.stderr);
         for part in [
             "ghcr.io/please-behave/ledger:v2.0.0",
-            "stop all instances of ledger 1 before ledger 3 migrates",
+            "stop all instances of ledger 1 and ledger 2 before ledger 3 migrates",
         ] {
             assert_eq!(message.matches(part).count(), 1, "{message}");
         }
