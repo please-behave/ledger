@@ -1,0 +1,32 @@
+id: COMP-0009
+name: Kept Policy State
+purpose: >-
+  Keeps what the policy evaluation yields for each repository, so that reads need no evaluation.
+scope:
+  - >-
+    Keeps the requirements, waivers and check evidence of each repository when an input of the evaluation changes.
+  - >-
+    Keeps the policy summary of each repository as a timeline.
+  - >-
+    Records the changes of each repository's status and Rule Set outcomes as dated intervals, with forecasts for those that follow from dates.
+out_of_scope:
+  - description: Defining the evaluation and its reads.
+    owner: COMP-0008
+  - description: Reading the kept summary with the overview.
+    owner: COMP-0006
+must_not:
+  - >-
+    Store which stage is in force; it is decided when the rows are read.
+files:
+  - src/policy_requirements.rs
+  - src/policy_timeline.sql
+  - src/rule_set_intervals.sql
+depends_on:
+  - COMP-0001
+  - COMP-0006
+requirements:
+  - REQ-0108
+  - REQ-0110
+  - REQ-0112
+  - REQ-0121
+  - REQ-0122

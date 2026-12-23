@@ -1,0 +1,39 @@
+id: COMP-0011
+name: Report Aggregates and Backfills
+purpose: >-
+  Maintains the kept data that the reports read and backfills what ingest has not maintained.
+scope:
+  - >-
+    Adds the results of attestations to the rule result aggregates and keeps commit summaries and Rule Set versions seen.
+  - >-
+    Closes each day with one end-of-day state per repository.
+  - >-
+    Runs the backfills after start.
+out_of_scope:
+  - description: Serving the reports.
+    owner: COMP-0010
+  - description: Starting the background tasks.
+    owner: COMP-0002
+must_not:
+  - >-
+    Change the schema in a backfill.
+files:
+  - src/rule_results.rs
+  - src/commit_summaries.rs
+  - src/backfill.rs
+  - src/repository_days.rs
+  - src/repository_days.sql
+  - src/repository_day_codes.sql
+depends_on:
+  - COMP-0001
+  - COMP-0007
+  - COMP-0009
+requirements:
+  - REQ-0125
+  - REQ-0126
+  - REQ-0128
+  - REQ-0129
+  - REQ-0143
+  - REQ-0167
+  - REQ-0168
+  - REQ-0169

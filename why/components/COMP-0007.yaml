@@ -1,56 +1,18 @@
 id: COMP-0007
 name: Persistence
 purpose: >-
-  Owns the database schema and every statement that stores or reads attestations, registrations and facts.
+  Owns the database schema and the statements that store and read attestations, registrations and facts.
 scope:
   - >-
-    Applies the forward-only migrations and reports whether the schema the build requires is present.
+    Applies the forward-only migrations, previews and checks the pending ones and reports whether the schema the build requires is present.
   - >-
-    Appends attestations with their results and rule set bindings in one transaction and never updates them, recording each as the current attestation of its combination unless a newer one is.
+    Appends attestations, commit links and push records and serves the reads of them.
   - >-
-    Serves the newest attestation of each combination to the latest, compliance and overview reads from them.
+    Stores rule, Rule Set and policy registrations append-only and keeps the completeness of bound Rule Sets.
   - >-
-    Appends commit links and push records with their links and resolves runs to their newest link for attestation history, attestation detail, commit detail and the push records of a commit.
+    Stores release facts, deployment targets and deployment events and serves them with their verdicts.
   - >-
-    Stores rule and Rule Set registrations append-only and verifies Rule Set members against stored rules.
-  - >-
-    Stores release facts, deployment targets and deployment events, and resolves deployed versions through release facts at read time. Records each release, deployment event and head observation as the current state of its repository, and each check attestation or head observation as its newest evidenced head, unless a newer one is, with the observation gap behind it and serves the deployment lists, the latest releases and the overview from it.
-  - >-
-    Defines the table for the observation gap of each repository, the head observations since its evidenced head.
-  - >-
-    Defines the table for current repository monitoring settings.
-  - >-
-    Defines the tables for owner administrator snapshots, policy registrations and policy binding events.
-  - >-
-    Defines the tables for the current and historical property values of repositories.
-  - >-
-    Defines the tables for policy states, which need no policy version, with their classes, assignments, stages and waivers, and the state a kept requirement row can name.
-  - >-
-    Defines the tables for state intervals, monitoring events, rule result aggregates, commit summaries and Rule Set versions seen, keyed by repository identities of up to 2,048 characters as the gateway's ingest contracts bound them, and the result duration column.
-  - >-
-    Defines the tables for the current attestations, deployments, release, head, evidenced head and Rule Set completeness of each repository, the completeness keyed by repository identities of up to 2,048 characters as the gateway's ingest contracts bound them, and the indexes that serve their rebuild.
-  - >-
-    Defines the tables for the kept policy requirements and summaries, keyed by repository identities of up to 2,048 characters, which exceeds the 511 characters a platform sync can compose.
-  - >-
-    Keeps the completeness of the Rule Sets bound in the newest check attestation of each repository, counting only verified PASS results, at ingest, at Rule Set registration and at rule registration and serves the Rule Set compliance and the completed Rule Sets from it.
-  - >-
-    Appends a policy state with its normalized classes, assignments, stages and waivers in one transaction when it differs from the current one, one registration of a source after another, and reads the states by source. Removes the storage of policy registrations by version once each of them has a state.
-  - >-
-    Appends owner-authorized policy binding changes and reads the active bindings and event history for a visible owner.
-  - >-
-    Summarizes, per assignment of the policies an owner binds, the visible repositories in scope, the outcomes against the stage in force and the readiness for the next stage from the kept requirements, with the member count of each class.
-  - >-
-    Evaluates the repositories visible to a viewer against the active policy bindings of their owners from the stored classes, assignments, stages, waivers, property values and Rule Set completeness, and serves the policy read of one repository from it, with the start of the interval in force of each outcome.
-  - >-
-    Adds the results of each stored attestation to the daily and total rule result aggregates of its repository in the ingest transaction, backfills the results, commit summaries, Rule Set versions and end-of-day states ingest has not maintained and recomputes the kept Rule Set completeness once, in resumable batches of repositories under one runner, recording each completed backfill, and serves the run counts of the rule version read from the totals of the visible repositories.
-  - >-
-    Keeps the end-of-day state of each repository for each closed day, written once by a background close and by a backfill from the state intervals and monitoring events.
-  - >-
-    Records the first push and first check of each commit, recounts the runs and runs not passed per execution point that resolve to it through a push record's link under the newest-link rule at push, link and run ingest, and records the first and last time each repository's check attestations bind a Rule Set version.
-  - >-
-    Serves the paged and filtered reads of attestations, rules, Rule Sets, releases, deployments and commit evidence.
-  - >-
-    Serves the reports over a period from the state intervals, monitoring events, kept end-of-day states, waivers, policy histories, rule result aggregates and commit summaries of the visible repositories of a scope, and evaluates the policies of one repository as they stood at the end of a day.
+    Keeps the current state of each repository at ingest and serves reads from it.
   - >-
     Plans every statement of every pool connection with its actual parameter values.
 out_of_scope:
@@ -60,6 +22,12 @@ out_of_scope:
     owner: COMP-0006
   - description: Routing and status codes.
     owner: COMP-0002
+  - description: Evaluating repositories against policies.
+    owner: COMP-0008
+  - description: Serving the reports over a period.
+    owner: COMP-0010
+  - description: Maintaining the report aggregates and backfills.
+    owner: COMP-0011
 must_not:
   - >-
     Migrate when a connection is opened.
@@ -71,54 +39,8 @@ files:
   - src/database.rs
   - src/migration_checks.rs
   - migrations/contracting.txt
-  - src/rule_results.rs
-  - src/commit_summaries.rs
-  - src/backfill.rs
-  - src/repository_days.rs
-  - src/repository_days.sql
-  - src/repository_day_codes.sql
-  - src/report_compliance_kept.sql
-  - src/report_compliance_open.sql
-  - src/report_compliance_counted.sql
-  - src/report_scoped.sql
-  - src/policy_bindings.rs
-  - src/policy_evaluation.rs
-  - src/policy_members.sql
-  - src/policy_scope.sql
-  - src/policy_evaluation.sql
-  - src/policy_evaluation_detail.sql
-  - src/policies_as_of.rs
-  - src/policies_as_of.sql
-  - src/policy_summary.rs
-  - src/policy_summary.sql
-  - src/policy_assignment_state.sql
-  - src/policy_outcome.sql
   - src/policy_normalization.rs
-  - src/reports.rs
-  - src/report_scope.sql
-  - src/report_series.sql
-  - src/report_compliance.sql
-  - src/report_compliance_select.sql
-  - src/report_rule_set_versions.sql
-  - src/report_state_changes.sql
-  - src/report_state_changes_kept.sql
-  - src/report_violations.sql
-  - src/report_exemptions.sql
-  - src/report_releases.sql
-  - src/report_count.sql
-  - src/report_recorded_since_checks.sql
-  - src/report_recorded_since_pushes.sql
-  - src/report_recorded_since_rule_results.sql
-  - src/report_recorded_since_state_intervals.sql
   - src/release_verdict.sql
-  - src/report_point_in_time.sql
-  - src/report_point_in_time_select.sql
-  - src/report_rule_effectiveness.sql
-  - src/report_rule_series.sql
-  - src/report_hook_friction.sql
-  - src/report_hook_friction_rules.sql
-  - src/report_hook_coverage.sql
-  - src/rule_failures.sql
   - migrations/20261121000000_create_attestations.sql
   - migrations/20261122000000_add_rule_identity.sql
   - migrations/20261122000001_index_rule_identity_version.sql
@@ -219,6 +141,8 @@ depends_on:
   - COMP-0004
   - COMP-0005
   - COMP-0006
+  - COMP-0009
+  - COMP-0011
 requirements:
   - REQ-0001
   - REQ-0002
@@ -242,28 +166,14 @@ requirements:
   - REQ-0021
   - REQ-0025
   - REQ-0124
-  - REQ-0125
-  - REQ-0126
-  - REQ-0167
-  - REQ-0168
-  - REQ-0169
   - REQ-0170
   - REQ-0171
-  - REQ-0143
-  - REQ-0144
-  - REQ-0145
   - REQ-0146
   - REQ-0147
-  - REQ-0148
-  - REQ-0149
-  - REQ-0150
-  - REQ-0151
   - REQ-0152
   - REQ-0153
   - REQ-0155
   - REQ-0127
-  - REQ-0128
-  - REQ-0129
   - REQ-0026
   - REQ-0028
   - REQ-0029
@@ -307,9 +217,6 @@ requirements:
   - REQ-0089
   - REQ-0092
   - REQ-0141
-  - REQ-0093
-  - REQ-0094
-  - REQ-0095
   - REQ-0098
   - REQ-0100
   - REQ-0102
@@ -317,21 +224,6 @@ requirements:
   - REQ-0105
   - REQ-0106
   - REQ-0107
-  - REQ-0108
-  - REQ-0161
-  - REQ-0162
-  - REQ-0163
-  - REQ-0164
-  - REQ-0109
-  - REQ-0114
   - REQ-0118
   - REQ-0119
   - REQ-0120
-  - REQ-0130
-  - REQ-0131
-  - REQ-0132
-  - REQ-0133
-  - REQ-0134
-  - REQ-0135
-  - REQ-0136
-  - REQ-0137

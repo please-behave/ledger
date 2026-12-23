@@ -1,0 +1,53 @@
+id: COMP-0008
+name: Policy Bindings and Evaluation
+purpose: >-
+  Binds governance policies to owners and evaluates repositories against them.
+scope:
+  - >-
+    Appends owner-authorized binding changes and reads the active bindings and their history.
+  - >-
+    Evaluates the repositories visible to a viewer against the bound policies and serves the policy read of one repository.
+  - >-
+    Summarizes compliance per owner and assignment.
+  - >-
+    Reads the policies of an organization as they stood at the end of a day.
+out_of_scope:
+  - description: Storing policy states.
+    owner: COMP-0007
+  - description: Keeping the requirements that an evaluation yields.
+    owner: COMP-0009
+must_not:
+  - >-
+    Build a statement from request values other than through bound parameters.
+files:
+  - src/policy_bindings.rs
+  - src/policy_evaluation.rs
+  - src/policy_members.sql
+  - src/policy_scope.sql
+  - src/policy_evaluation.sql
+  - src/policy_evaluation_detail.sql
+  - src/policies_as_of.rs
+  - src/policies_as_of.sql
+  - src/policy_summary.rs
+  - src/policy_summary.sql
+  - src/policy_assignment_state.sql
+  - src/policy_outcome.sql
+depends_on:
+  - COMP-0001
+  - COMP-0003
+  - COMP-0004
+  - COMP-0006
+  - COMP-0009
+requirements:
+  - REQ-0080
+  - REQ-0093
+  - REQ-0094
+  - REQ-0095
+  - REQ-0108
+  - REQ-0109
+  - REQ-0114
+  - REQ-0150
+  - REQ-0161
+  - REQ-0162
+  - REQ-0163
+  - REQ-0164

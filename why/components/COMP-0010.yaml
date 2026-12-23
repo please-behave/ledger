@@ -1,0 +1,66 @@
+id: COMP-0010
+name: Reports
+purpose: >-
+  Serves the reports over a period for the visible repositories of a scope.
+scope:
+  - >-
+    Reads the reports from the kept history, aggregates, summaries, waivers and policy states.
+  - >-
+    Evaluates the policies of one repository as they stood at the end of a day.
+out_of_scope:
+  - description: Writing the aggregates and end-of-day states the reports read.
+    owner: COMP-0011
+  - description: Routing and parsing report requests.
+    owner: COMP-0002
+must_not:
+  - >-
+    Change stored data while serving a report.
+  - >-
+    Build a statement from request values other than through bound parameters.
+files:
+  - src/report_compliance_kept.sql
+  - src/report_compliance_open.sql
+  - src/report_compliance_counted.sql
+  - src/report_scoped.sql
+  - src/reports.rs
+  - src/report_scope.sql
+  - src/report_series.sql
+  - src/report_compliance.sql
+  - src/report_compliance_select.sql
+  - src/report_rule_set_versions.sql
+  - src/report_state_changes.sql
+  - src/report_state_changes_kept.sql
+  - src/report_violations.sql
+  - src/report_exemptions.sql
+  - src/report_releases.sql
+  - src/report_count.sql
+  - src/report_recorded_since_checks.sql
+  - src/report_recorded_since_pushes.sql
+  - src/report_recorded_since_rule_results.sql
+  - src/report_recorded_since_state_intervals.sql
+  - src/report_point_in_time.sql
+  - src/report_point_in_time_select.sql
+  - src/report_rule_effectiveness.sql
+  - src/report_rule_series.sql
+  - src/report_hook_friction.sql
+  - src/report_hook_friction_rules.sql
+  - src/report_hook_coverage.sql
+  - src/rule_failures.sql
+depends_on:
+  - COMP-0006
+  - COMP-0007
+requirements:
+  - REQ-0080
+  - REQ-0130
+  - REQ-0131
+  - REQ-0132
+  - REQ-0133
+  - REQ-0134
+  - REQ-0135
+  - REQ-0136
+  - REQ-0137
+  - REQ-0144
+  - REQ-0145
+  - REQ-0148
+  - REQ-0149
+  - REQ-0151

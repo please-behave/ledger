@@ -16,7 +16,7 @@ source in a repository the viewer cannot see returns an empty list and a null
 
 ## Policy states in other reads
 
-Every read that names a policy version also carries `registration`, the
-identifier of the state, its `commit` and its `registered_at`, and its `version`
-is `null` when the state declares none. The commit is the one that first
+Every read that names a policy state carries `registration`, the
+identifier of the state, its `commit`, its `registered_at` and its declared
+`version`, which is `null` when the state declares none. The commit is the one that first
 registered the content in force.

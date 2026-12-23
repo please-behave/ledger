@@ -4,38 +4,22 @@ purpose: >-
   Records platform syncs and derives the repository overview from them and from attestations.
 scope:
   - >-
-    Validates and stores complete platform syncs atomically, keeping the inventory, heartbeats, distinct default-branch heads, the access and the visibility of each repository.
+    Validates and stores complete platform syncs atomically.
   - >-
-    Reads one overview entry per visible inventory repository.
+    Reads one overview entry per visible inventory repository, with its derived status and policy summary.
   - >-
-    Stores current repository monitoring settings and reads them alongside inventory and evidence.
+    Narrows the overview to a policy assignment and outcome, and selects the repositories of a policy class or custom property value for the overview and the reports.
   - >-
-    Appends each change of a monitoring setting as an event in the transaction of the change and reads the events of one visible repository, newest first and paged.
+    Stores repository monitoring settings and the events of their changes.
   - >-
-    Decides from stored, fresh repository access whether a viewer may sign in.
-  - >-
-    Stores the administrators of an owner from owner-scope syncs and decides from the fresh, known list whether a viewer administers the owner.
-  - >-
-    Stores the current property values of each repository from platform syncs and appends their history when they change.
-  - >-
-    Keeps the requirements of each repository and Rule Set that an active policy binding makes, every stage of the applying assignments, the check evidence and the waiver that applies, at the ingest of a check attestation, at a change of a binding, at the registration of a policy state, at a rule registration that recomputes the kept completeness and at a platform sync, with the scope of the evaluation.
-  - >-
-    Keeps the summary of each repository as a timeline of the dates at which its requirements or waivers change, in the transaction of the kept requirements.
-  - >-
-    Records the changes of each repository's status and of the outcome of each required Rule Set as dated intervals in the transaction of the kept requirements, with forecasts for the changes that follow from dates, and reads the start of the status interval in force with each overview entry.
-  - >-
-    Reads the policy summary of each overview entry from the kept timeline.
-  - >-
-    Narrows the overview to the repositories of one policy assignment and outcome against it, from the kept requirements.
-  - >-
-    Selects the visible repositories of a class of a policy, with the membership rules of the policy evaluation, and of a stored custom property value, for the overview and the report selections.
-  - >-
-    Derives each repository's status on read from heartbeats, sampled heads and check evidence.
+    Decides from stored repository access and owner administrators whether a viewer may sign in or administers an owner.
 out_of_scope:
   - description: Reading the thresholds from the environment.
     owner: COMP-0001
   - description: Routing and status codes of the overview, monitoring and sync endpoints.
     owner: COMP-0002
+  - description: Keeping the policy requirements, summaries and outcome history.
+    owner: COMP-0009
 must_not:
   - >-
     Read the current status from a stored one; the status history only dates it.
@@ -43,9 +27,6 @@ must_not:
     Store a platform sync partially.
 files:
   - src/platform_facts.rs
-  - src/policy_requirements.rs
-  - src/policy_timeline.sql
-  - src/rule_set_intervals.sql
   - src/repository_overview.rs
   - src/repository_overview.sql
   - src/repository_selection.rs
@@ -56,6 +37,7 @@ files:
 depends_on:
   - COMP-0001
   - COMP-0003
+  - COMP-0009
 requirements:
   - REQ-0056
   - REQ-0057
@@ -75,11 +57,7 @@ requirements:
   - REQ-0097
   - REQ-0079
   - REQ-0080
-  - REQ-0110
-  - REQ-0112
   - REQ-0113
   - REQ-0115
   - REQ-0142
   - REQ-0120
-  - REQ-0121
-  - REQ-0122

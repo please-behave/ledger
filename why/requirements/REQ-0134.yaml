@@ -13,8 +13,8 @@ description: >-
   is the rule by which the repository overview selects the latest check now
   and is exact for the past because attestations are only appended, or none.
   Each policy it names must carry the registration identifier, commit and
-  registration time of its state, and its version or none, as must every other
-  read that names a policy version. Any other repository, including an unknown
+  registration time of its state, and its declared version or none, as must
+  every other read that names a policy state. Any other repository, including an unknown
   one, must return a report without repositories.
 rationale: >-
   What applied to a repository at a past date can be told without
