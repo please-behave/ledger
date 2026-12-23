@@ -38,31 +38,8 @@ struct Args {
     schema: Option<String>,
     #[arg(long, default_value_t = 1)]
     seed: u64,
-    #[arg(long, default_value_t = Scale::DEFAULT.repositories, value_parser = at_least_one())]
-    repositories: u32,
-    #[arg(long, default_value_t = Scale::DEFAULT.attestations, value_parser = at_least_one())]
-    attestations: u32,
-    /// Owners that share the repositories evenly.
-    #[arg(long, default_value_t = Scale::DEFAULT.owners, value_parser = at_least_one())]
-    owners: u32,
-    /// Viewers 1 to N. Viewer 1 is listed on every repository and issues the timed reads.
-    #[arg(long, default_value_t = Scale::DEFAULT.viewers, value_parser = at_least_one())]
-    viewers: u32,
-    /// Access rows per repository, the listed viewers included.
-    #[arg(long, default_value_t = Scale::DEFAULT.access_per_repository, value_parser = at_least_one())]
-    access_per_repository: u32,
-    /// Bound policies per owner.
-    #[arg(long, default_value_t = Scale::DEFAULT.bindings_per_owner, value_parser = at_least_one())]
-    bindings: u32,
-    /// Policy assignments per owner.
-    #[arg(long, default_value_t = Scale::DEFAULT.assignments_per_owner, value_parser = at_least_one())]
-    assignments: u32,
-    /// Policy classes per owner.
-    #[arg(long, default_value_t = Scale::DEFAULT.classes_per_owner, value_parser = at_least_one())]
-    classes: u32,
-    /// Results per attestation, half from each of its two Rule Sets.
-    #[arg(long, default_value_t = Scale::DEFAULT.results_per_attestation, value_parser = at_least_one())]
-    results: u32,
+    #[command(flatten)]
+    volumes: Volumes,
     #[arg(long, default_value = "20")]
     repeats: NonZeroU32,
     /// Cancels a read that runs longer and reports it as over budget instead of timing it.
@@ -82,6 +59,39 @@ struct Args {
     /// Prints the seed and volumes as flags, defaults included, and exits.
     #[arg(long)]
     print_profile: bool,
+}
+
+#[derive(clap::Args)]
+struct Volumes {
+    /// Selects the volumes of the scale profile instead of the default ones. A volume flag
+    /// overrides that one volume.
+    #[arg(long)]
+    scale: bool,
+    #[arg(long, value_parser = at_least_one())]
+    repositories: Option<u32>,
+    #[arg(long, value_parser = at_least_one())]
+    attestations: Option<u32>,
+    /// Owners that share the repositories evenly.
+    #[arg(long, value_parser = at_least_one())]
+    owners: Option<u32>,
+    /// Viewers 1 to N. Viewer 1 is listed on every repository and issues the timed reads.
+    #[arg(long, value_parser = at_least_one())]
+    viewers: Option<u32>,
+    /// Access rows per repository, the listed viewers included.
+    #[arg(long, value_parser = at_least_one())]
+    access_per_repository: Option<u32>,
+    /// Bound policies per owner.
+    #[arg(long, value_parser = at_least_one())]
+    bindings: Option<u32>,
+    /// Policy assignments per owner.
+    #[arg(long, value_parser = at_least_one())]
+    assignments: Option<u32>,
+    /// Policy classes per owner.
+    #[arg(long, value_parser = at_least_one())]
+    classes: Option<u32>,
+    /// Results per attestation, half from each of its two Rule Sets.
+    #[arg(long, value_parser = at_least_one())]
+    results: Option<u32>,
 }
 
 const OVERVIEW_BUDGET: Duration = Duration::from_millis(500);
@@ -136,36 +146,46 @@ fn at_least_one() -> clap::builder::RangedI64ValueParser<u32> {
     clap::value_parser!(u32).range(1..)
 }
 
-impl Args {
+impl Volumes {
     fn scale(&self) -> Scale {
+        let base = if self.scale {
+            Scale::PROFILE
+        } else {
+            Scale::DEFAULT
+        };
         Scale {
-            repositories: self.repositories,
-            attestations: self.attestations,
-            owners: self.owners,
-            viewers: self.viewers,
-            access_per_repository: self.access_per_repository,
-            bindings_per_owner: self.bindings,
-            assignments_per_owner: self.assignments,
-            classes_per_owner: self.classes,
-            results_per_attestation: self.results,
+            repositories: self.repositories.unwrap_or(base.repositories),
+            attestations: self.attestations.unwrap_or(base.attestations),
+            owners: self.owners.unwrap_or(base.owners),
+            viewers: self.viewers.unwrap_or(base.viewers),
+            access_per_repository: self
+                .access_per_repository
+                .unwrap_or(base.access_per_repository),
+            bindings_per_owner: self.bindings.unwrap_or(base.bindings_per_owner),
+            assignments_per_owner: self.assignments.unwrap_or(base.assignments_per_owner),
+            classes_per_owner: self.classes.unwrap_or(base.classes_per_owner),
+            results_per_attestation: self.results.unwrap_or(base.results_per_attestation),
         }
     }
+}
 
+impl Args {
     /// The flags that determine the seeded data, each with its value, in a fixed order.
     fn profile(&self) -> String {
+        let volumes = self.volumes.scale();
         format!(
             "--seed {} --repositories {} --attestations {} --results {} --owners {} --viewers {} \
              --access-per-repository {} --bindings {} --assignments {} --classes {}",
             self.seed,
-            self.repositories,
-            self.attestations,
-            self.results,
-            self.owners,
-            self.viewers,
-            self.access_per_repository,
-            self.bindings,
-            self.assignments,
-            self.classes,
+            volumes.repositories,
+            volumes.attestations,
+            volumes.results_per_attestation,
+            volumes.owners,
+            volumes.viewers,
+            volumes.access_per_repository,
+            volumes.bindings_per_owner,
+            volumes.assignments_per_owner,
+            volumes.classes_per_owner,
         )
     }
 }
@@ -173,7 +193,7 @@ impl Args {
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = Args::parse();
-    let scale = args.scale();
+    let scale = args.volumes.scale();
     scale.validate().map_err(anyhow::Error::msg)?;
     if args.print_profile {
         println!("{}", args.profile());
@@ -425,7 +445,7 @@ async fn write_operations(
     for operation in writes::operations(
         data,
         bound,
-        args.scale().results_per_attestation,
+        args.volumes.scale().results_per_attestation,
         args.repeats.get() as usize,
     ) {
         let mut requests = operation.requests.iter();

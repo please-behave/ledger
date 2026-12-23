@@ -31,8 +31,7 @@ const RUNS_PER_PUSH: u32 = 6;
 const RUNS_PER_COMMIT: usize = 2;
 const PUSHED_REF: &str = "refs/heads/main";
 
-/// The volumes of a fixture. The default is a small smoke run; the README lists the flags of the
-/// scale profile in ledger:REQ-0156.
+/// The volumes of a fixture. The default is a small smoke run.
 #[derive(Clone, Debug)]
 pub struct Scale {
     pub repositories: u32,
@@ -57,6 +56,19 @@ impl Scale {
         assignments_per_owner: 200,
         classes_per_owner: 20,
         results_per_attestation: 4,
+    };
+
+    /// The scale profile of ledger:REQ-0156, with two days of attestations.
+    pub const PROFILE: Self = Self {
+        repositories: 10_000,
+        attestations: 100_000,
+        owners: 20,
+        viewers: 200,
+        access_per_repository: 30,
+        bindings_per_owner: 50,
+        assignments_per_owner: 200,
+        classes_per_owner: 20,
+        results_per_attestation: 20,
     };
 
     pub fn validate(&self) -> Result<(), &'static str> {

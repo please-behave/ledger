@@ -63,7 +63,7 @@ the commit and says whether the tree had uncommitted changes. It then starts a
 PostgreSQL 17 container with its default settings, runs the benchmark against
 it and removes the container with its volume when the run ends, also when it
 fails or is interrupted. Before it seeds or restores, it checks the free space
-of the Docker volume: 15 GB from 10,000 repositories, otherwise 2 GB. When less
+of the Docker volume: 10 GB from 10,000 repositories, otherwise 2 GB. When less
 is free, it stops with the space needed and lists leftover `ledger-benchmark`
 volumes.
 
@@ -72,21 +72,25 @@ mise run read-benchmark -- --seed 1 --repositories 1000 --attestations 20000 --r
 ```
 
 These are the default seed, volumes and repeat count, a small run for checking
-the tool. The scale profile of REQ-0156 takes these flags, with seven days of attestations at 50,000 a day. Add
-`--access-per-repository 300` for the variant with 3,000,000 access rows.
+the tool. `--scale` selects the scale profile of REQ-0156, with two days of
+attestations at 50,000 a day; a volume flag given with it overrides that one
+volume. Add `--access-per-repository 300` for the variant with 3,000,000 access
+rows.
 
 ```sh
-mise run read-benchmark -- \
-  --repositories 10000 --attestations 350000 --results 20 --owners 20 \
-  --viewers 200 --access-per-repository 30
+mise run read-benchmark -- --scale
 ```
 
-Seeding the scale profile takes 10 to 20 minutes. The task archives the
+The default dataset is the normal check for a change to a read or its SQL. Use
+`--scale` for a change to the schema, to indexes or to SQL that reads across all
+repositories of an owner.
+
+Seeding the scale profile takes 16 to 20 minutes. The task archives the
 seeded data directory with `zstd` before the first measurement, in
 `ledger-benchmark` under the XDG cache home (`~/.cache` unless
 `XDG_CACHE_HOME` is set), or in the directory outside the repository that
 `LEDGER_BENCHMARK_CACHE` names. An archive of the scale profile takes about
-650 MB. Its name is made of the profile with all defaults, however the flags
+530 MB. Its name is made of the profile with all defaults, however the flags
 are spelled, the PostgreSQL major version and a hash of the contents of the
 dataset generator (`dataset.rs` and `seed.sql`), also of uncommitted changes.
 A later run with the same name restores the archive instead of seeding, and a
@@ -138,8 +142,7 @@ repositories holds more than one row and the overview carries a next change.
 Further flags set the bound policies (`--bindings`), assignments
 (`--assignments`) and classes (`--classes`) per owner. With
 `--timeout-seconds` a read that runs longer is cancelled and reported as
-`over` instead of being timed, which keeps a run at the profile finite; use it
-at the profile, for example with 30. Run directly, the tool applies the
+`over` instead of being timed. Run directly, the tool applies the
 ledger migrations in a new schema and keeps that schema for inspection. The
 same seed and volume settings produce the same records and timestamps. With
 `--schema` and the name that an earlier run printed, the tool benchmarks that

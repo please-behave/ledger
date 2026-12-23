@@ -88,13 +88,8 @@ fn benchmark_fixture_honors_small_counts_and_preserves_attestation_order() {
 
 fn profile() -> Scale {
     Scale {
-        repositories: 10_000,
         attestations: 1,
-        owners: 20,
-        viewers: 200,
-        access_per_repository: 30,
-        results_per_attestation: 20,
-        ..Scale::default()
+        ..Scale::PROFILE
     }
 }
 

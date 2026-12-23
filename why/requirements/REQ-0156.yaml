@@ -6,7 +6,7 @@ description: >-
   instance: 20 owners and 10,000 repositories, all visible to one viewer, with
   an average of 30 collaborators per repository (300,000 access rows) and a
   variant with 3,000,000 access rows, 200 active viewers, and 50,000
-  attestations per day with 20 results each, of which the database holds seven
+  attestations per day with 20 results each, of which the database holds two
   days. 60 percent of the daily attestations are Git-hook runs with a run
   identifier, linked to their commits through push records that average three
   commits and two runs per commit, and one busy repository receives 1,000 hook

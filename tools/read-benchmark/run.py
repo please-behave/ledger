@@ -40,6 +40,7 @@ PROFILE_FLAGS = (
 TASK_FLAGS = ("--database-url", "--schema", "--setup-only", "--print-profile")
 KEEP = "--keep"
 REUSE = "--reuse"
+SCALE = "--scale"
 PROFILE_LABEL = "ledger-benchmark.profile"
 SCHEMA = re.compile(r"ledger_benchmark_[0-9a-f]{32}")
 READY_SECONDS = 120
@@ -47,7 +48,7 @@ GB = 1_000_000_000
 # The free space that seeding or restoring needs in the Docker volume: at the scale profile, from
 # 10,000 repositories, and below it.
 SCALE_REPOSITORIES = 10_000
-SCALE_SPACE = 15 * GB
+SCALE_SPACE = 10 * GB
 SMALL_SPACE = 2 * GB
 
 
@@ -327,7 +328,7 @@ def reuse(binaries: Build, container: Container, arguments: list[str]) -> None:
         message = "this checkout has no kept database; seed one with --keep first"
         raise BenchmarkError(message)
     profile = container.profile()
-    if any(profile_value(name, arguments) for name in PROFILE_FLAGS):
+    if SCALE in arguments or any(profile_value(name, arguments) for name in PROFILE_FLAGS):
         if normalized_profile(binaries, arguments) != profile:
             message = f"the kept database has the profile {profile}; give no profile flags or these"
             raise BenchmarkError(message)
