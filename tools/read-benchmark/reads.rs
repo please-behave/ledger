@@ -65,6 +65,7 @@ pub async fn cases(
         uri("/v1/policy-registrations", policy),
         "/v1/repositories/completed-rule-sets".to_owned(),
     ];
+    reads.push(commit_verdict_read(router).await?);
     let binding_query = [
         ("platform", "github"),
         ("host", "github.com"),
@@ -487,6 +488,28 @@ fn renamed<'a>(
 
 /// The first repository of the overview with a policy summary, so that the policy read of one
 /// repository evaluates Rule Sets in force.
+/// The verdict of the commit of the newest check of a repository of which its policies require Rule
+/// Sets today.
+async fn commit_verdict_read(router: &Router) -> Result<String> {
+    let overview: Value = serde_json::from_slice(&get(router, "/v1/repositories/overview").await?)?;
+    let (repository, commit) = overview["repositories"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|entry| !entry["policy"].is_null())
+        .find_map(|entry| {
+            Some((
+                entry["repository"].as_str()?,
+                entry["latest_check"]["commit"].as_str()?,
+            ))
+        })
+        .context("no repository with a policy summary has a check attestation")?;
+    Ok(uri(
+        "/v1/repositories/commit-verdict",
+        [("repository", repository), ("commit", commit)],
+    ))
+}
+
 async fn required_repository(router: &Router) -> Result<String> {
     let overview: Value = serde_json::from_slice(&get(router, "/v1/repositories/overview").await?)?;
     overview["repositories"]

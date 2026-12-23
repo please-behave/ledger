@@ -497,3 +497,15 @@ contracts:
       - REQ-0078
       - REQ-0080
       - REQ-0170
+  - id: CON-0057
+    name: Commit Verdict
+    document: commit-verdict.md
+    schema: commit-verdict.schema.json
+    requirements:
+      - REQ-0063
+      - REQ-0156
+      - REQ-0019
+      - REQ-0078
+      - REQ-0080
+      - REQ-0117
+      - REQ-0171

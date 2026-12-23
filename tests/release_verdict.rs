@@ -265,6 +265,7 @@ impl World {
         let schema = match path.split('?').next().unwrap() {
             "/v1/reports/releases" => Some("releases-report"),
             "/v1/releases/detail" => Some("release"),
+            "/v1/repositories/commit-verdict" => Some("commit-verdict"),
             "/v1/releases" | "/v1/releases/latest" => Some("releases"),
             _ => None,
         };
@@ -939,4 +940,218 @@ async fn the_release_detail_lists_the_required_rule_sets_behind_the_verdict() {
         )]),
         "an incomplete Rule Set"
     );
+}
+
+impl World {
+    async fn commit_verdict(&self, repository: &str, commit: &str) -> Value {
+        self.read(format!(
+            "/v1/repositories/commit-verdict?repository={repository}&commit={commit}"
+        ))
+        .await
+    }
+
+    /// The commit verdict, after a release of the commit today got the same one, without the
+    /// day and the members of failing sets, which the release detail does not state.
+    async fn verdict_of_both(&self, repository: &str, commit: &str) -> Value {
+        let version = format!("v-{commit}");
+        self.release(repository, &version, commit, sync_now()).await;
+        let detail = self
+            .read(format!(
+                "/v1/releases/detail?repository={repository}&version={version}"
+            ))
+            .await;
+        let read = self.commit_verdict(repository, commit).await;
+        let mut comparable = read.clone();
+        comparable.as_object_mut().expect("a verdict").remove("day");
+        if let Some(sets) = comparable["sets"].as_array_mut() {
+            for set in sets {
+                set.as_object_mut()
+                    .expect("a set")
+                    .remove("non_passing_members");
+            }
+        }
+        assert_eq!(comparable, detail["verdict"], "{repository} {commit}");
+        assert_eq!(read["day"], day(0).to_string());
+        read
+    }
+}
+
+/// The ID of each set and, when it is failing, the statuses of its members that do not pass.
+fn judged(verdict: &Value) -> Vec<(String, bool, Option<Vec<String>>)> {
+    verdict["sets"]
+        .as_array()
+        .expect("sets")
+        .iter()
+        .map(|entry| {
+            let members = entry.get("non_passing_members").map(|members| {
+                members
+                    .as_array()
+                    .expect("members")
+                    .iter()
+                    .map(|member| member["status"].as_str().expect("a status").to_owned())
+                    .collect()
+            });
+            (
+                entry["set"]["id"].as_str().expect("an ID").to_owned(),
+                entry["met"].as_bool().expect("met"),
+                members,
+            )
+        })
+        .collect()
+}
+
+/// The repositories acme/a, which the gold policy selects, and acme/b with a waiver in force, and
+/// other/c, of whose owner nothing is required.
+async fn commit_world() -> World {
+    let world = World::start().await;
+    world
+        .sync(
+            "acme",
+            &[
+                ("a", &[(VIEWER, "push")], json!({ "tier": "gold" })),
+                ("b", &[(VIEWER, "pull")], json!({})),
+            ],
+        )
+        .await;
+    world
+        .sync("other", &[("c", &[(VIEWER, "pull")], json!({}))])
+        .await;
+    world
+        .register_sets(&[("base", "1.0"), ("base", "2.0"), ("gold", "1.0")])
+        .await;
+    world
+        .register_policy(json!({
+            "classes": {
+                "everyone": { "type": "all" },
+                "gold": { "type": "attribute", "name": "tier", "values": ["gold"] }
+            },
+            "assignments": [
+                { "rule_set": set("base"), "classes": ["everyone"],
+                  "stages": [{ "date": day(-30).to_string(), "minimum_version": "2.0" }] },
+                { "rule_set": set("gold"), "classes": ["gold"],
+                  "stages": [{ "date": day(-30).to_string(), "minimum_version": "1.0" }] }
+            ],
+            "waivers": [{
+                "repository": "github.com/acme/b", "rule_set": set("base"),
+                "reason": "Replaced next quarter.", "expires": day(5).to_string()
+            }]
+        }))
+        .await;
+    for repository in ["acme/a", "acme/b", "other/c"] {
+        world
+            .recorded(&format!("github.com/{repository}"), at(-25, 0))
+            .await;
+    }
+    world
+}
+
+const A: &str = "github.com/acme/a";
+
+/// A check attestation: its repository, commit, bound sets and whether the check passed.
+type Check = (
+    &'static str,
+    char,
+    &'static [(&'static str, &'static str)],
+    bool,
+);
+
+// @verifies REQ-0171: a commit gets the verdict that a release of it gets the same day, full, not
+// full with a missing, an outdated and a failing set, which names its members, with a waiver and
+// with nothing required.
+#[tokio::test]
+async fn a_commit_gets_the_verdict_of_a_release_of_it_today() {
+    let world = commit_world().await;
+    let checks: [Check; 6] = [
+        (A, '2', &[("base", "2.0"), ("gold", "1.0")], true),
+        (A, '6', &[("base", "2.0")], true),
+        (A, '1', &[("base", "1.0"), ("gold", "1.0")], true),
+        (A, '7', &[("base", "2.0"), ("gold", "3.0")], false),
+        ("github.com/acme/b", '3', &[], true),
+        ("github.com/other/c", '4', &[], true),
+    ];
+    for (repository, commit, sets, passing) in checks {
+        world.check(repository, &sha(commit), sets, passing).await;
+    }
+
+    let full = world.verdict_of_both(A, &sha('2')).await;
+    assert_eq!(full["state"], "full");
+    assert_eq!(
+        judged(&full),
+        [("base".into(), true, None), ("gold".into(), true, None)]
+    );
+    let missing = world.verdict_of_both(A, &sha('6')).await;
+    assert_eq!(missing["state"], "not_full");
+    assert_eq!(
+        judged(&missing),
+        [("base".into(), true, None), ("gold".into(), false, None)]
+    );
+    let outdated = world.verdict_of_both(A, &sha('1')).await;
+    assert_eq!(outdated["state"], "not_full");
+    assert_eq!(
+        judged(&outdated),
+        [("base".into(), false, None), ("gold".into(), true, None)]
+    );
+    let failing = world.verdict_of_both(A, &sha('7')).await;
+    assert_eq!(failing["state"], "not_full");
+    assert_eq!(
+        judged(&failing),
+        [
+            ("base".into(), false, Some(vec!["FAIL".into()])),
+            ("gold".into(), false, Some(vec![])),
+        ],
+        "an unregistered version is failing without members"
+    );
+    let waived = world.verdict_of_both("github.com/acme/b", &sha('3')).await;
+    assert_eq!(
+        (&waived["state"], &waived["waived"]),
+        (&json!("full"), &json!(1))
+    );
+    let nothing = world.verdict_of_both("github.com/other/c", &sha('4')).await;
+    assert_eq!(
+        (&nothing["state"], &nothing["required"], &nothing["sets"]),
+        (&json!("full"), &json!(0), &json!([]))
+    );
+}
+
+// @verifies REQ-0171: a commit without a check attestation is not knowable, also with hook runs
+// or a newer check of another commit, and so is a repository the viewer cannot see or that is
+// unknown.
+#[tokio::test]
+async fn a_commit_without_a_visible_check_is_not_knowable() {
+    let world = commit_world().await;
+    world
+        .submit(
+            "/v1/attestations",
+            attestation_envelope(
+                A,
+                &["pre-commit"],
+                &sha('8'),
+                std::slice::from_ref(&world.check),
+                &["PASS"],
+            ),
+        )
+        .await;
+    world
+        .check(A, &sha('2'), &[("base", "2.0"), ("gold", "1.0")], true)
+        .await;
+
+    let nothing = json!({
+        "day": day(0).to_string(), "state": "not_knowable", "required": null, "met": null,
+        "waived": null, "sets": null
+    });
+    for (repository, commit) in [(A, '9'), (A, '8'), ("github.com/acme/unknown", '2')] {
+        assert_eq!(
+            world.commit_verdict(repository, &sha(commit)).await,
+            nothing,
+            "{repository} {commit}"
+        );
+    }
+    let path =
+        |commit: &str| format!("/v1/repositories/commit-verdict?repository={A}&commit={commit}");
+    assert_eq!(
+        world.read_as(STRANGER, path(&sha('2'))).await,
+        (200, nothing)
+    );
+    assert_eq!(world.read(path(&sha('2'))).await["state"], "full");
+    assert_eq!(world.read_as(VIEWER, path("abc")).await.0, 400);
 }

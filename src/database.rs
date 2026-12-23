@@ -1999,6 +1999,61 @@ impl VerdictRow {
         }
         verdict
     }
+
+    /// The verdict of a release, whose sets do not name their members.
+    fn release_verdict(&self, with_sets: bool) -> Value {
+        let mut verdict = self.verdict(with_sets);
+        if let Some(sets) = verdict.get_mut("sets").and_then(Value::as_array_mut) {
+            for set in sets.iter_mut().filter_map(Value::as_object_mut) {
+                set.remove("non_passing_members");
+            }
+        }
+        verdict
+    }
+}
+
+/// The verdict that a release of the commit would get if the ledger received it on `day`, or
+/// without a repository the verdict that says nothing.
+pub(crate) async fn commit_verdict(
+    pool: &PgPool,
+    repository: Option<&str>,
+    commit: &str,
+    day: chrono::NaiveDate,
+) -> Result<Value, sqlx::Error> {
+    let row = match repository {
+        Some(repository) => {
+            verdict_rows(pool, &[repository.to_owned()], &[commit.to_owned()], &[day])
+                .await?
+                .pop()
+        }
+        None => None,
+    };
+    let mut verdict = row.map_or_else(
+        || {
+            serde_json::json!({
+                "state": "not_knowable", "required": null, "met": null, "waived": null,
+                "sets": null
+            })
+        },
+        |row| row.verdict(true),
+    );
+    verdict["day"] = day.to_string().into();
+    Ok(verdict)
+}
+
+/// The verdict of each `(repository, commit, day)`, evaluated for all of them together.
+async fn verdict_rows(
+    pool: &PgPool,
+    repositories: &[String],
+    commits: &[String],
+    days: &[chrono::NaiveDate],
+) -> Result<Vec<VerdictRow>, sqlx::Error> {
+    sqlx::query_as(RELEASE_VERDICTS)
+        .bind(repositories)
+        .bind(commits)
+        .bind(days)
+        .fetch_all(pool)
+        .await
 }
 
 /// States the verdict of every given release, evaluating each repository and day once, with the
@@ -2020,18 +2075,13 @@ pub(crate) async fn add_release_verdicts<'a>(
         commits.push(release.commit.clone());
         days.push(day);
     }
-    let verdicts: Vec<VerdictRow> = sqlx::query_as(RELEASE_VERDICTS)
-        .bind(&repositories)
-        .bind(&commits)
-        .bind(&days)
-        .fetch_all(pool)
-        .await?;
+    let verdicts = verdict_rows(pool, &repositories, &commits, &days).await?;
     let verdicts: HashMap<(&str, &str, chrono::NaiveDate), Value> = verdicts
         .iter()
         .map(|row| {
             (
                 (row.repository.as_str(), row.commit_sha.as_str(), row.day),
-                row.verdict(with_sets),
+                row.release_verdict(with_sets),
             )
         })
         .collect();

@@ -78,6 +78,7 @@ fn router_with_policy_limits(
         .route("/v1/commits/detail", get(commit_detail))
         .route("/v1/commits/pushes", get(commit_pushes))
         .route("/v1/repositories/commit-evidence", get(commit_evidence))
+        .route("/v1/repositories/commit-verdict", get(commit_verdict))
         .route("/v1/repositories/policy", get(repository_policy))
         .route(
             "/v1/repositories/monitoring-history",
@@ -1180,6 +1181,31 @@ async fn commit_evidence(
         None
     };
     Ok(Json(json!({ "evidence": evidence })))
+}
+
+async fn commit_verdict(
+    State(pool): State<PgPool>,
+    visible: Visible,
+    Query(query): Query<CommitQuery>,
+) -> Result<Json<Value>, StatusCode> {
+    if query.repository.contains('\0') || !valid_commit(&query.commit) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let seen = visible
+        .0
+        .includes(&pool, &query.repository)
+        .await
+        .map_err(|error| read_failure(&error))?;
+    let repository: Option<&str> = seen.then_some(&query.repository);
+    database::commit_verdict(
+        &pool,
+        repository,
+        &query.commit,
+        chrono::Utc::now().date_naive(),
+    )
+    .await
+    .map(Json)
+    .map_err(|error| read_failure(&error))
 }
 
 #[derive(Deserialize)]

@@ -4,7 +4,8 @@
 -- `policy_evaluation.sql` as they stood at the end of each day, once per repository and day for all
 -- releases together, and states per release the Rule Sets required then, those of them waived
 -- and those met by the compliance of exactly the release commit, the minimum version included,
--- with the list of the required Rule Sets behind the counts.
+-- with the list of the required Rule Sets behind the counts, a failing one with its members that
+-- do not pass.
 day_repositories as (
     select distinct v.repository, v.day, (v.day + 1)::timestamp at time zone 'utc' as day_end,
            i.platform, i.host, i.owner, i.name, i.archived, i.fork
@@ -128,6 +129,9 @@ day_repositories as (
            s.rule_set_id, s.minimum_version, s.policy_source, s.policy_path, s.policy_ref,
            s.policy_state, w.reason as waiver_reason, w.expires as waiver_expires,
            bound.version as bound_version, bound.complete as bound_complete,
+           case when w.repository is null and not bound.complete
+                     and bound.version_key >= s.minimum_version_key
+                then bound.non_passing_members::jsonb end as failing_members,
            coalesce(w.repository is null and bound.complete
                     and bound.version_key >= s.minimum_version_key, false) as met
     from verdict_releases as v
@@ -137,7 +141,7 @@ day_repositories as (
       on (w.day, w.repository, w.rule_set_source, w.rule_set_path, w.rule_set_id)
          = (s.day, s.repository, s.rule_set_source, s.rule_set_path, s.rule_set_id)
     left join lateral (
-        select m.version, m.complete, k.version_key
+        select m.version, m.complete, m.non_passing_members, k.version_key
         from compliance as m
         cross join lateral (
             select array[split_part(m.version, '.', 1)::numeric,
@@ -175,6 +179,8 @@ select v.repository, v.commit_sha, v.day,
            'met', j.met,
            'bound', case when j.bound_version is null then null else jsonb_build_object(
                'version', j.bound_version, 'complete', j.bound_complete) end)
+           || case when j.failing_members is null then '{}'::jsonb
+                   else jsonb_build_object('non_passing_members', j.failing_members) end
            order by j.rule_set_source, j.rule_set_path, j.rule_set_id)
            filter (where j.repository is not null), '[]'::jsonb) as sets
 from verdict_releases as v

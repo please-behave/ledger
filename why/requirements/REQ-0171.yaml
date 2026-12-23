@@ -1,0 +1,18 @@
+id: REQ-0171
+name: Serve the Verdict a Commit Would Get Today
+area: releases
+description: >-
+  For a repository and a commit, the ledger must state the verdict that a
+  release of exactly this commit would get if it were received today, as
+  REQ-0147 states it, and name for each failing Rule Set the members that do
+  not pass. For a repository the viewer cannot see or an unknown one, the
+  verdict must be that of a commit nothing is known about.
+rationale: >-
+  A release approver learns before a version ships whether it may (P5-W01),
+  what is required of the repository and met for exactly that commit (P5-W02)
+  and what is missing, failing or excused (P5-W03). The answer informs people
+  and gates nothing.
+decisions:
+  - why:DEC-0050
+  - why:DEC-0055
+  - why:DEC-0066

@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Commit verdict",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["day", "state", "required", "met", "waived", "sets"],
+  "properties": {
+    "day": { "type": "string", "format": "date" },
+    "state": { "$ref": "release.schema.json#/properties/verdict/properties/state" },
+    "required": { "$ref": "release.schema.json#/properties/verdict/properties/required" },
+    "met": { "$ref": "release.schema.json#/properties/verdict/properties/met" },
+    "waived": { "$ref": "release.schema.json#/properties/verdict/properties/waived" },
+    "sets": {
+      "type": ["array", "null"],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["set", "minimum_version", "policy", "waiver", "met", "bound"],
+        "properties": {
+          "set": { "$ref": "release.schema.json#/properties/verdict/properties/sets/items/properties/set" },
+          "minimum_version": { "$ref": "release.schema.json#/properties/verdict/properties/sets/items/properties/minimum_version" },
+          "policy": { "$ref": "release.schema.json#/properties/verdict/properties/sets/items/properties/policy" },
+          "waiver": { "$ref": "release.schema.json#/properties/verdict/properties/sets/items/properties/waiver" },
+          "met": { "$ref": "release.schema.json#/properties/verdict/properties/sets/items/properties/met" },
+          "bound": { "$ref": "release.schema.json#/properties/verdict/properties/sets/items/properties/bound" },
+          "non_passing_members": {
+            "$ref": "rule-set-compliance.schema.json#/items/properties/non_passing_members"
+          }
+        }
+      }
+    }
+  }
+}
