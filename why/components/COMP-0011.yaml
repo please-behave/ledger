@@ -9,6 +9,8 @@ scope:
     Closes each day with one end-of-day state per repository.
   - >-
     Runs the backfills after start.
+  - >-
+    Carries the kept data over a change of the time zone.
 out_of_scope:
   - description: Serving the reports.
     owner: COMP-0010
@@ -37,3 +39,4 @@ requirements:
   - REQ-0167
   - REQ-0168
   - REQ-0169
+  - REQ-0176

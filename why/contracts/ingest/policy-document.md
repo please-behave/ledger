@@ -18,8 +18,9 @@ as Rule Set registrations, including a Git host without a port.
 
 Each entry in `assignments` carries a `rule_set` table with `source`, `path`
 and `id`, a nonempty list of distinct declared class IDs in `classes`, and
-one or more `stages`. A stage has a string `date` in UTC calendar-date form
-(`YYYY-MM-DD`, also accepting a TOML local date mapped to this string) and a
+one or more `stages`. A stage has a string `date`, a calendar date in the
+[time zone of the ledger](../read/viewer-access.md#time-zone) (`YYYY-MM-DD`,
+also accepting a TOML local date mapped to this string) and a
 string `minimum_version`. Dates are unique within each assignment. When
 ordered by date, the minimum version stays the same or increases numerically.
 Empty `assignments` declares a policy without assignments. A document with

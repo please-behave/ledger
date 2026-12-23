@@ -104,7 +104,9 @@ async fn migrate() -> Result<()> {
 }
 
 async fn serve() -> Result<()> {
-    let pool = database::connect_lazily(&config::database_url()?)?;
+    let database_url = config::database_url()?;
+    let time_zone = config::TimeZone::from_env()?;
+    let pool = database::connect_lazily_in(&database_url, &time_zone)?;
     let address = config::listen_address()?;
     let overview = config::OverviewConfig::from_env()?;
     let viewer = config::ViewerConfig::from_env()?;
@@ -115,7 +117,17 @@ async fn serve() -> Result<()> {
     tracing::info!(%address, "the ledger is listening");
     tokio::spawn(backfill::run_in_background(pool.clone(), overview.clone()));
     tokio::spawn(repository_days::close_in_background(pool.clone()));
-    http::run_with_policy_limits(listener, pool, overview, viewer, policy)
-        .await
-        .context("the server failed")
+    let server = async {
+        http::run_with_policy_limits(listener, pool, overview, viewer, policy)
+            .await
+            .context("the server failed")
+    };
+    let unknown_time_zone = async {
+        database::verify_time_zone(&database_url, &time_zone).await?;
+        std::future::pending().await
+    };
+    tokio::select! {
+        result = server => result,
+        result = unknown_time_zone => result,
+    }
 }

@@ -12,7 +12,7 @@ none of them apart ([visibility](viewer-access.md#visibility)).
 
 ## Evaluation
 
-The read evaluates the repository at the current time in UTC over the active
+The read evaluates the repository at the current time over the active
 bindings of its owner, each policy in its current state
 (why:DEC-0066, why:DEC-0065). A policy bound by several owners applies to each owner's own
 repositories only.
@@ -26,15 +26,16 @@ ones. Comparison is exact. A repository whose values are unknown matches no
 property class. A list selects the repositories whose normalized identity
 (`host/owner/name`, the repository key) it names, ignoring case, forks included. An archived repository is in no scope.
 
-A stage is in force from the day of its date, counted in UTC, and the stage of
+A stage is in force from the day of its date, counted in the
+[time zone of the ledger](viewer-access.md#time-zone), and the stage of
 an assignment with the latest date in force applies. For each Rule Set the
 highest minimum version over the applying assignments is the minimum in force.
 Among equal minimums the earliest stage date, then the lowest policy source,
 directory, branch and assignment position name the source.
 
 Waivers of the active policy states of the owner apply to the owner's own
-repositories. A waiver is in force until the day before its `expires` date, in
-UTC, and only for a repository and Rule Set that an applying assignment
+repositories. A waiver is in force until the day before its `expires` date,
+and only for a repository and Rule Set that an applying assignment
 requires; a waiver for a repository outside every class, or for a Rule Set
 that no applying assignment requires of it, has no effect. A waiver in any of
 these policies waives the repository and Rule Set as a whole, whichever

@@ -1,0 +1,25 @@
+id: DEC-0014
+name: Take the Day from the Time Zone of the Database Connection
+context: >-
+  Calendar days follow one configured time zone (why:DEC-0027). About 30
+  statements turn instants into days or days into instants, and the database
+  keeps days of the end-of-day state and the rule results that were cut in the
+  zone of their time.
+decision: >-
+  Every database connection of the ledger runs in the configured time zone,
+  and SQL takes a day from an instant by casting it to a date. The process
+  computes no day itself, and formats instants in UTC explicitly. A day starts
+  one microsecond after the last microsecond of the day before, because midnight is
+  missing or occurs twice in zones that change their clocks at midnight. The
+  table that records the backfills also records the zone in which the last day was
+  closed and the zone for which forecasts were computed, both only when it is
+  not UTC. Reads continue from the instant at which the last closed day ended
+  in its own zone. Kept days are not rewritten.
+rationale: >-
+  One setting of the connection is a single definition that no statement can
+  miss, while a parameter in each statement could be forgotten in one. The
+  database knows every time zone, so no dependency is needed, and a day still
+  becomes a range of instants that uses the indexes. Storing the zone per
+  kept day would need a migration and serve only the few hours around a
+  change. Cutting kept days anew would change numbers already reported, and
+  rule results keep no instants to cut again.

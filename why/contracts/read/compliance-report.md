@@ -63,8 +63,9 @@ both; a class or property value outside its format; and a class or property
 filter together with `all` or a single-object group.
 
 The period runs from the day `from` to the day `to`, both included, as calendar
-dates `YYYY-MM-DD` in UTC (why:DEC-0027). `to` is not before `from` and not
-after today, and the period has at most 400 days.
+dates `YYYY-MM-DD` in the [time zone of the ledger](viewer-access.md#time-zone).
+`to` is not before `from` and not after today, and the period has at most 400
+days.
 
 A report sums only over the repositories in scope that the viewer can see
 ([visibility](viewer-access.md#visibility)), and `repositories` states how many
@@ -102,8 +103,8 @@ never reconstructed. Times before it are reported as without history.
 ### Recorded since
 
 Each report states in the optional field `recorded_since` the first day
-recorded for the history it reads, as a calendar date in UTC, or `null` when
-nothing is recorded for the repositories it counts. It is the UTC day of the
+recorded for the history it reads, as a calendar date, or `null` when
+nothing is recorded for the repositories it counts. It is the day of the
 earliest record over the visible repositories in scope, and it does not depend
 on the period except through the repositories in scope, which for a policy or
 Rule Set scope depend on it. It may lie before, inside or after the period.

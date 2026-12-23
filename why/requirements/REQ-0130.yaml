@@ -5,8 +5,8 @@ description: >-
   Every report read must take as its scope a single repository, policy or Rule
   Set, or a selection of the visible repositories by every visible repository,
   owner, the viewer's push access, class of a policy and custom property,
-  combined, and a period from one UTC
-  calendar date to another of at most 400 days that ends no later than today,
+  combined, and a period from one
+  calendar date to another (REQ-0176) of at most 400 days that ends no later than today,
   and must return `400` for a missing, repeated, unknown or invalid scope or
   period. It must sum only over the repositories in scope that the viewer can
   see, leave out the repositories archived today, also for past days, unless

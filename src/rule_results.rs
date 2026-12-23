@@ -37,7 +37,7 @@ macro_rules! add_to_aggregates {
                      (repository, day, rule_source, rule_path, rule_local_id, rule_version,
                       execution_point, runs, pass_count, fail_count, error_count, not_run_count,
                       warn_count, duration_sum_ms, duration_count, duration_max_ms)
-                 select repository, (received_at at time zone 'UTC')::date, rule_source, rule_path,
+                 select repository, received_at::date, rule_source, rule_path,
                         rule_local_id, rule_version, execution_point, count(*),
                         count(*) filter (where status = 'PASS'),
                         count(*) filter (where status = 'FAIL'),

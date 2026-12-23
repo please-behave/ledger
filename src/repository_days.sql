@@ -3,10 +3,12 @@
 -- has ended had begun when it was written, or is a forecast whose time has come, which no later
 -- write deletes. An entry of a series holds
 -- from its start until the next entry of its series begins. At the end of a day the entry that
--- holds is the newest one begun before the next midnight UTC, as the compliance report counts it,
+-- holds is the newest one begun before the next midnight, as the compliance report counts it,
 -- so that an entry replaced on the day it began counts on no day; `seen` marks the outcomes and
 -- modes that held at any moment of the day. A repository has a row for each day from the first day
--- of its first entry. A row written before is kept as it is. Requires `repository_day_codes.sql`.
+-- of its first entry. $4 is when the last closed day ended, or null: it lies before the start of $2
+-- when that day was closed in a time zone further east, and what held only in between is marked as
+-- seen on $2. A row written before is kept as it is. Requires `repository_day_codes.sql`.
 series as (
     select i.repository, i.dimension, i.outcome, i.valid_from,
            lead(i.valid_from) over (
@@ -15,22 +17,25 @@ series as (
                order by i.valid_from, i.id) as valid_until
     from repository_state_intervals as i
     where i.repository = any($1::text[])
-      and i.valid_from < ($3::date + 1)::timestamp at time zone 'utc'
+      and i.valid_from < ($3::date + 1 - interval '1 microsecond')::timestamptz
+                         + interval '1 microsecond'
     union all
     select e.repository, 'monitoring', e.mode, e.occurred_at,
            lead(e.occurred_at) over (partition by e.repository order by e.occurred_at, e.id)
     from repository_monitoring_events as e
     where e.repository = any($1::text[])
-      and e.occurred_at < ($3::date + 1)::timestamp at time zone 'utc'
+      and e.occurred_at < ($3::date + 1 - interval '1 microsecond')::timestamptz
+                         + interval '1 microsecond'
 ), held as (
     select s.repository, held.day::date as day, s.dimension, s.outcome,
-           s.valid_until is null or (s.valid_until at time zone 'utc')::date > held.day::date
+           s.valid_until is null or s.valid_until::date > held.day::date
                as at_end
     from series as s
     cross join lateral generate_series(
-        greatest((s.valid_from at time zone 'utc')::date, $2::date),
-        least($3::date, coalesce(((s.valid_until - interval '1 microsecond') at time zone 'utc')::date,
-                                 $3::date)),
+        greatest(s.valid_from::date, $2::date)::timestamp,
+        greatest(least($3::date, coalesce((s.valid_until - interval '1 microsecond')::date,
+                                          $3::date)),
+                 case when s.valid_until > $4::timestamptz then $2::date end)::timestamp,
         interval '1 day') as held(day)
     where s.valid_until is null or s.valid_until > s.valid_from
 )

@@ -30,7 +30,7 @@ pub(crate) async fn read(
         include_str!("policy_members.sql"),
         ", ",
         include_str!("policy_scope.sql"),
-        ", evaluation_date as (select (statement_timestamp() at time zone 'utc')::date as day), ",
+        ", evaluation_date as (select statement_timestamp()::date as day), ",
         include_str!("policy_evaluation.sql"),
         ", ",
         include_str!("policy_outcome.sql"),

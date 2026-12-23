@@ -80,25 +80,25 @@ repositories as (
     left join (
         select newest.repository, newest.outcome, newest.reasons, newest.unmet_since
         from repository_policy_summaries newest
-        where newest.applies_from <= (statement_timestamp() at time zone 'utc')::date
+        where newest.applies_from <= statement_timestamp()::date
           and not exists (
               select 1
               from repository_policy_summaries newer
               where newer.repository = newest.repository
                 and newer.applies_from > newest.applies_from
-                and newer.applies_from <= (statement_timestamp() at time zone 'utc')::date
+                and newer.applies_from <= statement_timestamp()::date
           )
     ) policy on policy.repository = r.repository
     left join (
         select soonest.repository, soonest.applies_from, soonest.outcome, soonest.reasons
         from repository_policy_summaries soonest
-        where soonest.applies_from > (statement_timestamp() at time zone 'utc')::date
+        where soonest.applies_from > statement_timestamp()::date
           and not exists (
               select 1
               from repository_policy_summaries sooner
               where sooner.repository = soonest.repository
                 and sooner.applies_from < soonest.applies_from
-                and sooner.applies_from > (statement_timestamp() at time zone 'utc')::date
+                and sooner.applies_from > statement_timestamp()::date
           )
     ) policy_next on policy_next.repository = r.repository
     left join repository_current_observation_gaps gap

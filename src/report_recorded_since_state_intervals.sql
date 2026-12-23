@@ -1,7 +1,7 @@
--- Requires the CTEs of `report_scope.sql`. The UTC day of the earliest state interval that has begun of the repositories in
+-- Requires the CTEs of `report_scope.sql`. The day of the earliest state interval that has begun of the repositories in
 -- scope, per owner, for the owners that have one.
 recorded as (
-    select s.platform, s.host, s.owner, min((earliest.moment at time zone 'utc')::date) as recorded_since
+    select s.platform, s.host, s.owner, min(earliest.moment::date) as recorded_since
     from scoped as s
     cross join lateral (
         select i.valid_from as moment

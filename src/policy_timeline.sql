@@ -3,7 +3,7 @@
 -- waiver expires, and from today. The CTE `requirements` then holds, per such date, repository and Rule Set, the
 -- strictest minimum in force, as the evaluation decides it, so that `policy_outcome.sql` follows.
 today as (
-    select (statement_timestamp() at time zone 'utc')::date as day
+    select statement_timestamp()::date as day
 ), applying as materialized (
     select r.repository, d.applies_from
     from repositories as r

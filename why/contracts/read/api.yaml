@@ -255,6 +255,7 @@ contracts:
       - REQ-0079
       - REQ-0080
       - REQ-0087
+      - REQ-0176
   - id: CON-0030
     name: Newest Attestations by Execution Point
     document: newest-by-point.md

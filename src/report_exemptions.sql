@@ -21,7 +21,7 @@ history as (
       on w.repository = i.repository
      and (w.rule_set_source, w.rule_set_path, w.rule_set_id)
          = (i.rule_set_source, i.rule_set_path, i.rule_set_id)
-     and w.expires > (i.valid_from at time zone 'utc')::date
+     and w.expires > i.valid_from::date
     join policy_states as p on p.id = w.state_id and p.registered_at <= i.valid_from
     where i.outcome = 'waived'
       and i.valid_from < (select ends from period)

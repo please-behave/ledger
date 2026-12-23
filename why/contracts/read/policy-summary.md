@@ -33,7 +33,7 @@ of the owner. Other classes have no `unknown`.
 `assignments` is ordered by position. Each has its `position` in the policy,
 its Rule Set `set` and the identifiers of its `classes`.
 
-`stage` is the stage of the assignment in force today in UTC, with its `date`
+`stage` is the stage of the assignment in force today, with its `date`
 and `minimum_version`, or `null` when none is yet. `repositories` is the number
 of visible, non-archived repositories in the scope of the assignment. `outcomes`
 counts those repositories per outcome of the

@@ -143,7 +143,7 @@ of their starts, where the start of a Rule Set is its `since` in the
 [repository policy read](repository-policy.md), the newest state interval of
 the Rule Set that has begun, when it records that outcome. The date is kept
 with the summary row: for a row that takes force later, the start of a Rule
-Set is the interval begun at the start of its date in UTC. It is `null` when
+Set is the interval begun at the start of its date. It is `null` when
 no reason has one of these outcomes, for `met` or only `waived` and
 `no_evidence` reasons, when one of these reasons has no such interval, so
 that the age is unknown rather than too small, and for a row kept before the

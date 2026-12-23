@@ -1,11 +1,11 @@
 -- Requires the CTEs of `report_scope.sql`. The commits of the repositories in scope first checked
 -- within the period, and whether runs resolve to them through a push record's link (REQ-0128),
--- counted per UTC day of the first check (`kind` 'day'), per repository and per repository,
+-- counted per day of the first check (`kind` 'day'), per repository and per repository,
 -- sender and agent of the check attestation that first reported the commit. The repositories and
 -- senders are ranked from the lowest share of covered commits, then by most commits, with their
 -- number; only the first `$17` of each are returned.
 checked as materialized (
-    select c.repository, (c.first_check_at at time zone 'utc')::date as day, first.sender,
+    select c.repository, c.first_check_at::date as day, first.sender,
            first.agent,
            exists (select 1 from commit_summary_runs as r
                    where (r.repository, r.commit_sha) = (c.repository, c.commit_sha)

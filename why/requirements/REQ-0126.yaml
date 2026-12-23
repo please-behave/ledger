@@ -6,12 +6,14 @@ description: >-
   the background each backfill that the database does not record as complete,
   without delaying readiness or ingest. The backfills add what ingest has not
   maintained to the rule result aggregates, the commit summaries, the Rule Set
-  versions seen and the kept end-of-day state, a batch of repositories per
+  versions seen and the kept end-of-day state, and recompute the kept policy
+  state after a change of the time zone (REQ-0176), a batch of repositories per
   transaction that also records where to resume, log their progress and record
   their completion. Only one instance runs a backfill at a time, a restart
   resumes after the last recorded batch, a backfill held by another instance
   or failed is retried, and a backfill recorded as complete does not run
-  again. A backfill changes no schema, and an aggregate added later registers
+  again, except that each change of the time zone starts its backfill anew. A
+  backfill changes no schema, and an aggregate added later registers
   its backfill the same way.
 rationale: >-
   The aggregates then cover the history stored before the release that

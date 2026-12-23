@@ -4,7 +4,7 @@ area: attestations
 description: >-
   In the transaction that stores an attestation, the ledger must add each of
   its results, with one statement per table, to two aggregates keyed per
-  repository, rule source, path, ID and version, and execution point: per UTC
+  repository, rule source, path, ID and version, and execution point: per
   day of the receipt time the runs, the count of each status and the sum,
   count and maximum of the durations that are present; and over all time the
   first and last run, the last failure, the runs and the failures, where a

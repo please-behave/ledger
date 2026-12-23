@@ -44,7 +44,10 @@ async fn eligible(address: SocketAddr, viewer: &str) -> bool {
     let (status, body) = read(address, ACCESS, &[("X-Viewer-Id", viewer)]).await;
     assert_eq!(status, 200);
     let body: Value = serde_json::from_str(&body).expect("a JSON body");
-    assert_eq!(body.as_object().map(serde_json::Map::len), Some(1));
+    assert_eq!(
+        body,
+        json!({ "eligible": body["eligible"], "time_zone": "UTC" })
+    );
     body["eligible"].as_bool().expect("a boolean")
 }
 

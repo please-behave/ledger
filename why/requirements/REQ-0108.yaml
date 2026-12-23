@@ -2,7 +2,7 @@ id: REQ-0108
 name: Evaluate Repositories Against Governance Policies
 area: policies
 description: >-
-  At the current time in UTC, the ledger must evaluate each repository that is
+  At the current time, by the day of REQ-0176, the ledger must evaluate each repository that is
   not archived against the active bindings of its owner, each policy in its
   current state, as why:DEC-0066 decides. The outcome of each required Rule
   Set must be `no_evidence` without a check attestation, otherwise `missing`

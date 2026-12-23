@@ -7,13 +7,13 @@
 -- scope that is a set of them, and the number of repositories per owner.
 intervals as (
     select platform, host, owner, dimension, outcome,
-           (valid_from at time zone 'utc')::date as starts,
-           (valid_until at time zone 'utc')::date as ends
+           valid_from::date as starts,
+           valid_until::date as ends
     from (select * from status_intervals union all select * from rule_set_intervals) as i
     where valid_from < (select ends from period)
     union all
-    select platform, host, owner, 'monitoring', mode, (occurred_at at time zone 'utc')::date,
-           (valid_until at time zone 'utc')::date
+    select platform, host, owner, 'monitoring', mode, occurred_at::date,
+           valid_until::date
     from monitoring_events
     where occurred_at < (select ends from period)
 ), spans as (
@@ -31,13 +31,13 @@ intervals as (
     -- `repository_states` is derived on each day at which one of its series changes.
     select repository, dimension, outcome, greatest(starts, $7::date) as first_day, ends
     from (
-        select repository, dimension, outcome, (valid_from at time zone 'utc')::date as starts,
-               (valid_until at time zone 'utc')::date as ends
+        select repository, dimension, outcome, valid_from::date as starts,
+               valid_until::date as ends
         from (select * from status_intervals union all select * from rule_set_intervals) as i
         where valid_from < (select ends from period)
         union all
-        select repository, 'monitoring', mode, (occurred_at at time zone 'utc')::date,
-               (valid_until at time zone 'utc')::date
+        select repository, 'monitoring', mode, occurred_at::date,
+               valid_until::date
         from monitoring_events
         where occurred_at < (select ends from period)
     ) as i

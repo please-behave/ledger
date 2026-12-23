@@ -16,7 +16,7 @@ repository marked gone counts as on the repository overview
 repositories in scope
 ([recorded since](compliance-report.md#recorded-since)).
 
-The report reads the commit summaries (REQ-0128): a commit counts on the UTC
+The report reads the commit summaries (REQ-0128): a commit counts on the
 day on which the ledger received the first check attestation that reports it,
 when that day lies in the period. It is `covered` when at least one run
 resolves to it through a link of a push record under the newest-link rule of

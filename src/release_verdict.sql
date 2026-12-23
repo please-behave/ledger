@@ -1,4 +1,4 @@
--- Requires the CTEs `verdict_releases` (repository, commit_sha, day: the UTC day of a release),
+-- Requires the CTEs `verdict_releases` (repository, commit_sha, day: the day of a release),
 -- `latest_check` and `compliance` of `rule_set_compliance_query!` for the newest check attestation
 -- of each release commit. It evaluates the policies of `report_point_in_time.sql` and
 -- `policy_evaluation.sql` as they stood at the end of each day, once per repository and day for all
@@ -7,7 +7,8 @@
 -- with the list of the required Rule Sets behind the counts, a failing one with its members that
 -- do not pass.
 day_repositories as (
-    select distinct v.repository, v.day, (v.day + 1)::timestamp at time zone 'utc' as day_end,
+    select distinct v.repository, v.day,
+           (v.day + 1 - interval '1 microsecond')::timestamptz + interval '1 microsecond' as day_end,
            i.platform, i.host, i.owner, i.name, i.archived, i.fork
     from verdict_releases as v
     join repository_inventory as i on i.repository = v.repository
@@ -159,7 +160,8 @@ select v.repository, v.commit_sha, v.day,
        c.id is null or not exists (
            select 1 from repository_state_intervals as i
            where i.repository = v.repository
-             and i.valid_from < (v.day + 1)::timestamp at time zone 'utc'
+             and i.valid_from < (v.day + 1 - interval '1 microsecond')::timestamptz
+                                + interval '1 microsecond'
              and i.valid_from <= now()
        ) as not_knowable,
        count(j.repository) as required,

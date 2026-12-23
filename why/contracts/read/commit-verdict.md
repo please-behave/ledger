@@ -14,7 +14,8 @@ the matching of the [commit evidence](commit-evidence.md).
 | `200` | The verdict. |
 | `400` | A parameter is missing, repeated or unknown, the commit ID is malformed, or the repository contains a NUL character. |
 
-The response holds `day`, the current UTC day, and the `state`, `required`,
+The response holds `day`, the current day in the
+[time zone of the ledger](viewer-access.md#time-zone), and the `state`, `required`,
 `met`, `waived` and `sets` of the `verdict` of the
 [release detail](release.md), evaluated as
 [the releases of a scope state it](releases-report.md#verdict), with the

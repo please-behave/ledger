@@ -20,15 +20,17 @@ enum Backfill {
     VerifiedRuleSetCompleteness,
     RepositoryDays,
     PolicySummaryDates,
+    TimeZoneDates,
 }
 
 /// Every backfill, in the order in which the ledger runs them.
-const BACKFILLS: [Backfill; 5] = [
+const BACKFILLS: [Backfill; 6] = [
     Backfill::RuleResultAggregates,
     Backfill::CommitSummaries,
     Backfill::VerifiedRuleSetCompleteness,
     Backfill::RepositoryDays,
     Backfill::PolicySummaryDates,
+    Backfill::TimeZoneDates,
 ];
 
 /// The repositories after `after` with an attestation or a push record, in order.
@@ -51,6 +53,7 @@ impl Backfill {
             Self::VerifiedRuleSetCompleteness => "verified-rule-set-completeness",
             Self::RepositoryDays => "repository-days",
             Self::PolicySummaryDates => "policy-summary-dates",
+            Self::TimeZoneDates => "time-zone-dates",
         }
     }
 
@@ -58,7 +61,7 @@ impl Backfill {
     fn repositories(self) -> &'static str {
         match self {
             Self::RepositoryDays => repository_days::REPOSITORIES_WITH_HISTORY,
-            Self::PolicySummaryDates => REPOSITORIES_WITH_SUMMARIES,
+            Self::PolicySummaryDates | Self::TimeZoneDates => REPOSITORIES_WITH_SUMMARIES,
             _ => REPOSITORIES_WITH_FACTS,
         }
     }
@@ -70,6 +73,37 @@ impl Backfill {
             Self::RepositoryDays => Ok(repository_days::last_closed(connection).await?.is_some()),
             _ => Ok(true),
         }
+    }
+
+    /// The name under which the database records the backfill, or none when it has nothing to do.
+    /// The kept policy state dates stages and waivers by the start of a day, so a changed time zone
+    /// recomputes it: its record names the zone, replaces that of the zone before, and is missing
+    /// while the zone has always been UTC.
+    async fn record(self, connection: &mut PgConnection) -> Result<Option<String>, sqlx::Error> {
+        if !matches!(self, Self::TimeZoneDates) {
+            return Ok(Some(self.name().to_owned()));
+        }
+        let name: Option<String> = sqlx::query_scalar(
+            "select $1 || '/' || current_setting('TimeZone')
+             where current_setting('TimeZone') <> 'UTC'
+                or exists (select 1 from backfills where name like $1 || '/%')",
+        )
+        .bind(self.name())
+        .fetch_optional(&mut *connection)
+        .await?;
+        if let Some(name) = &name {
+            sqlx::query(
+                "with replaced as (
+                     delete from backfills where name like $1 || '/%' and name <> $2
+                 )
+                 insert into backfills (name) values ($2) on conflict (name) do nothing",
+            )
+            .bind(self.name())
+            .bind(name)
+            .execute(connection)
+            .await?;
+        }
+        Ok(name)
     }
 
     async fn add(
@@ -91,7 +125,7 @@ impl Backfill {
                 .await
             }
             Self::RepositoryDays => repository_days::backfill(connection, repositories).await,
-            Self::PolicySummaryDates => {
+            Self::PolicySummaryDates | Self::TimeZoneDates => {
                 policy_requirements::keep(
                     connection,
                     &policy_requirements::Selection::Repositories(repositories),
@@ -147,10 +181,13 @@ async fn run(
     if !locked {
         return Ok(false);
     }
+    let Some(record) = backfill.record(&mut connection).await? else {
+        return Ok(true);
+    };
     let recorded: Option<(String, bool)> = sqlx::query_as(
         "select resume_after, completed_at is not null from backfills where name = $1",
     )
-    .bind(name)
+    .bind(&record)
     .fetch_optional(&mut *connection)
     .await?;
     let mut after = match recorded {
@@ -174,7 +211,7 @@ async fn run(
                 "insert into backfills (name, resume_after, completed_at) values ($1, $2, now())
                  on conflict (name) do update set completed_at = excluded.completed_at",
             )
-            .bind(name)
+            .bind(&record)
             .bind(&after)
             .execute(&mut *connection)
             .await?;
@@ -193,7 +230,7 @@ async fn run(
             "insert into backfills (name, resume_after) values ($1, $2)
              on conflict (name) do update set resume_after = excluded.resume_after",
         )
-        .bind(name)
+        .bind(&record)
         .bind(&last)
         .execute(&mut *transaction)
         .await?;

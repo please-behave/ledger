@@ -1,4 +1,5 @@
 use crate::database;
+use crate::repository_days::{self, Closed};
 use crate::repository_selection::{SelectionFilters, repository_selection_sql};
 use crate::viewer_access::{Visibility, pushable_repositories_sql, visible_repositories_sql};
 use chrono::NaiveDate;
@@ -98,7 +99,7 @@ impl Scope {
     }
 }
 
-/// A period of whole UTC days, from the first to the last one, and whether the repositories that
+/// A period of whole days, from the first to the last one, and whether the repositories that
 /// are archived today count in it, as on the repository overview.
 pub(crate) struct Period {
     pub first: NaiveDate,
@@ -355,7 +356,7 @@ pub(crate) async fn compliance(
         .collect();
     let states = scope.names_repositories();
     let owners = match kept_until(pool, scope).await? {
-        Some(closed) => kept_counts(pool, scope, period, visible, &dates, closed).await?,
+        Some(closed) => kept_counts(pool, scope, period, visible, &dates, &closed).await?,
         None => interval_counts(pool, scope, period, visible, &dates, states).await?,
     };
     let recorded = recorded_by_owner(pool, scope, period, History::StateIntervals, visible).await?;
@@ -387,17 +388,46 @@ pub(crate) async fn compliance(
 
 /// The last closed day of the kept end-of-day state, when a scope that is a set of repositories can
 /// read it: once its backfill has completed.
-async fn kept_until(pool: &PgPool, scope: &Scope) -> Result<Option<NaiveDate>, sqlx::Error> {
+async fn kept_until(pool: &PgPool, scope: &Scope) -> Result<Option<Closed>, sqlx::Error> {
     if !scope.names_repositories() {
         return Ok(None);
     }
-    sqlx::query_scalar(
-        "select c.last_day from repository_days_closed as c
-         where exists (select 1 from backfills
-                       where name = 'repository-days' and completed_at is not null)",
+    let backfilled: bool = sqlx::query_scalar(
+        "select exists (select 1 from backfills
+                        where name = 'repository-days' and completed_at is not null)",
     )
-    .fetch_optional(pool)
-    .await
+    .fetch_one(pool)
+    .await?;
+    if backfilled {
+        repository_days::last_closed(pool).await
+    } else {
+        Ok(None)
+    }
+}
+
+/// Binds the repositories, the index of the owner of each and the days from `first` to `last` to a
+/// statement over the kept rows, or over the days after them when `open`.
+fn bind_days<'q>(
+    statement: &'static str,
+    repositories: &'q [String],
+    owners: Option<&'q [i32]>,
+    (first, last): (NaiveDate, NaiveDate),
+    closed: &Closed,
+    open: bool,
+) -> Query<'q, sqlx::Postgres, PgArguments> {
+    let query = sqlx::query(statement)
+        .bind(repositories)
+        .bind(owners)
+        .bind(first)
+        .bind(last);
+    if open {
+        query
+            .bind(closed.last_day)
+            .bind(closed.ended_at)
+            .bind(closed.last_ended)
+    } else {
+        query.bind(closed.last_ended)
+    }
 }
 
 /// A day without counts for each date, with the states of the repositories when `states`.
@@ -416,7 +446,7 @@ async fn kept_counts(
     period: &Period,
     visible: Visibility,
     dates: &[NaiveDate],
-    closed: NaiveDate,
+    closed: &Closed,
 ) -> Result<OwnerDays, sqlx::Error> {
     let scoped = bind_report(
         report_statement!("report_scoped.sql"),
@@ -445,17 +475,13 @@ async fn kept_counts(
         repositories.push(row.try_get::<String, _>("repository")?);
         indexes.push(i32::try_from(keys.len() - 1).unwrap_or(i32::MAX));
     }
-    let mut statements = vec![KEPT_DAYS];
-    if period.last > closed {
-        statements.push(OPEN_DAYS);
+    let mut statements = vec![(KEPT_DAYS, false)];
+    if period.last > closed.last_ended {
+        statements.push((OPEN_DAYS, true));
     }
-    for statement in statements {
-        let rows = sqlx::query(statement)
-            .bind(&repositories)
-            .bind(&indexes)
-            .bind(period.first)
-            .bind(period.last)
-            .bind(closed)
+    for (statement, open) in statements {
+        let days = (period.first, period.last);
+        let rows = bind_days(statement, &repositories, Some(&indexes), days, closed, open)
             .fetch_all(pool)
             .await?;
         for row in &rows {
@@ -793,7 +819,7 @@ impl History {
     }
 }
 
-/// The UTC day of the earliest record of `history` of the repositories in scope, per owner that
+/// The day of the earliest record of `history` of the repositories in scope, per owner that
 /// has one.
 async fn recorded_by_owner(
     pool: &PgPool,
@@ -819,7 +845,7 @@ async fn recorded_by_owner(
         .collect()
 }
 
-/// The UTC day of the earliest record of `history` of the repositories in scope, or `None`
+/// The day of the earliest record of `history` of the repositories in scope, or `None`
 /// without one.
 async fn recorded_since(
     pool: &PgPool,
@@ -953,19 +979,13 @@ async fn states_on_both_days(
     .await?;
     let mut states = Vec::with_capacity(2);
     for day in [period.first, period.last] {
-        let statement = if day <= closed {
-            KEPT_STATES
-        } else {
-            OPEN_STATES
-        };
-        let rows: Vec<(String, String)> = sqlx::query_as(statement)
-            .bind(&scoped)
-            .bind(None::<Vec<i32>>)
-            .bind(day)
-            .bind(day)
-            .bind(closed)
-            .fetch_all(pool)
-            .await?;
+        let open = day > closed.last_ended;
+        let statement = if open { OPEN_STATES } else { KEPT_STATES };
+        let rows: Vec<(String, String)> =
+            bind_days(statement, &scoped, None, (day, day), &closed, open)
+                .try_map(|row| <(String, String)>::from_row(&row))
+                .fetch_all(pool)
+                .await?;
         states.push(
             rows.into_iter()
                 .collect::<std::collections::HashMap<_, _>>(),

@@ -5,7 +5,7 @@ sets as (
     from scoped as s
     join policy_state_assignment_stages as t
       on (t.state_id, t.position) = (s.state_id, s.position)
-    where t.stage_date > (statement_timestamp() at time zone 'utc')::date
+    where t.stage_date > statement_timestamp()::date
 ), effective as (
     select f.*, merged.minimum_version, merged.minimum_version_key
     from future as f

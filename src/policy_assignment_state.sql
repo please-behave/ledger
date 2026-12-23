@@ -11,7 +11,7 @@
 -- intermediate results, so they are aggregated by hashing instead of sorted, and the evidence of a
 -- repository is looked up in a hashed set instead of joined.
 assignment_today as (
-    select (statement_timestamp() at time zone 'utc')::date as day
+    select statement_timestamp()::date as day
 ), stage_counts as materialized (
     select policy_source, policy_path, policy_ref, assignment, stage_date, count(*) as repositories
     from assignment_stages

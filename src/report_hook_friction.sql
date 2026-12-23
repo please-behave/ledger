@@ -1,8 +1,8 @@
 -- Requires the CTEs of `report_scope.sql`. The commits of the repositories in scope first pushed
--- within the period, counted per UTC day of their first push (`point` null), and per day and
+-- within the period, counted per day of their first push (`point` null), and per day and
 -- execution point those with runs, with more than one run, and their runs and runs not passed.
 pushed as materialized (
-    select c.repository, c.commit_sha, (c.first_push_at at time zone 'utc')::date as day
+    select c.repository, c.commit_sha, c.first_push_at::date as day
     from commit_summaries as c
     where c.repository in (select repository from scoped)
       and c.first_push_at >= (select starts from period)

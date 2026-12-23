@@ -9,7 +9,7 @@ listed as (
 )
 select repository, version, commit_sha as commit, sender, auth_method,
        to_char(received_at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as received_at,
-       count(*) over () as total
+       received_at::date as day, count(*) over () as total
 from listed
 order by listed.received_at desc, repository desc, version desc
 limit $17

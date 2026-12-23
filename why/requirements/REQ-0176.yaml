@@ -1,0 +1,21 @@
+id: REQ-0176
+name: Calendar Days in One Configured Time Zone
+area: operations
+description: >-
+  Every calendar day the ledger computes, compares or accepts must be a day in
+  one time zone, the IANA name in `LEDGER_TIME_ZONE`, or UTC without one: the
+  periods, series and as-of days of the reports, the day of a fact, the first
+  recorded day, stage dates, waiver expiries, forecasts and closed days. A day
+  runs from its first instant in that zone to the first instant of the next, so
+  that it has 23, 24 or 25 hours around a clock change. Instants stay in UTC.
+  A name that is no IANA time zone must stop the ledger at start with a
+  message that names the setting; while the database is unreachable the check
+  waits. After a change, days kept before must stay as they are, no fact may
+  be lost or counted twice in the state of the days after them, and forecasts
+  must move to the new zone.
+rationale: >-
+  A report shows the same numbers to every viewer and a stage starts for
+  everyone at the same moment, on the day the organization lives by.
+decisions:
+  - why:DEC-0027
+  - DEC-0014

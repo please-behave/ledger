@@ -9,7 +9,7 @@ description: >-
   with exactly `true`, matching the attestations of the repositories that are
   the viewer's by the rule of the report selection; and `from` and `to`
   together, a period of the reports, matching the attestations received on
-  one of its UTC days. It must answer `400` for an incomplete organization
+  one of its days. It must answer `400` for an incomplete organization
   filter, another value of `mine`, one of `from` and `to` without the other,
   an invalid date or period and a repeated parameter.
 rationale: >-

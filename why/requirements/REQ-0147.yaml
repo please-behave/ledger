@@ -5,7 +5,7 @@ description: >-
   The verdict of a release must count apart the Rule Sets required of its
   repository, the waived ones among them and the non-waived ones met, as the
   policy evaluation of the point-in-time report (REQ-0134) states them at the
-  end of the UTC day on which the ledger received the release, minimum version
+  end of the day on which the ledger received the release, minimum version
   included. A Rule Set is met when the newest check attestation of exactly the
   release commit binds a version of it at or above the minimum and that
   version is complete. The verdict is `full` when every required non-waived

@@ -1,14 +1,18 @@
 -- Requires `repository_day_codes.sql`, and `report_compliance_counted.sql` follows. The end-of-day
--- state of the repositories $1 on each day from $3 to $4 after the last closed day $5 up to today,
--- from their rows of $5 adjusted by every series with an entry begun after $5 ended and by the end
--- of that day, for today by now. Each changed series replaces the status and the monitoring mode,
+-- state of the repositories $1 on each day from $3 to $4 after the day $7 up to today, from their
+-- rows of the last closed day $5 adjusted by every series with an entry begun after $5 ended at $6
+-- and by the end of that day, for today by now. $7 is $5, or yesterday when $5 has not ended yet in
+-- the present time zone. Each changed series replaces the status and the monitoring mode,
 -- and moves a Rule Set from the outcome it had at the end of $5 to its newest one.
 closed_end as (
-    select ($5::date + 1)::timestamp at time zone 'utc' as at
+    select $6::timestamptz as at
 ), open_days as (
-    select d::date as day, least((d::date + 1)::timestamp at time zone 'utc', now()) as ends
-    from generate_series(greatest($5::date + 1, $3::date), $4::date, interval '1 day') as d
-    where d::date <= (now() at time zone 'utc')::date
+    select d::date as day,
+           least((d::date + 1 - interval '1 microsecond')::timestamptz + interval '1 microsecond',
+                 now()) as ends
+    from generate_series(greatest($7::date + 1, $3::date)::timestamp, $4::date::timestamp,
+                         interval '1 day') as d
+    where d::date <= now()::date
 ), changes as (
     select i.repository, i.dimension, coalesce(i.rule_set_source, '') as source,
            coalesce(i.rule_set_path, '') as path, coalesce(i.rule_set_id, '') as id, i.outcome,

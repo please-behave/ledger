@@ -20,12 +20,12 @@ rule in the [rule effectiveness report](rule-effectiveness-report.md#series-of-o
 `rule_source`, `rule_path` and `rule_version` are empty for a result without
 rule metadata, and `rule_id` and `execution_point` are not empty. The period
 follows the shared rules of
-[scope and period](compliance-report.md#scope-and-period): both days in UTC,
+[scope and period](compliance-report.md#scope-and-period):
 at most 400 days and not after today. A missing, repeated, unknown or invalid
 parameter returns `400`.
 
 Runs and failures count as in the rule effectiveness report for the scope of
-every visible repository: by the UTC day on which the ledger received each
+every visible repository: by the day on which the ledger received each
 result, once for each execution point of its attestation, and a failure is a
 `FAIL` or `ERROR` result. Without `rule_version`, every version counts; without
 `execution_point`, every execution point.
@@ -37,7 +37,10 @@ attestation in the period with a failing result of the rule, and the
 identifiers of attestations received in the period whose result of the rule
 was a failure. `failed_attestation` is the newest with a `FAIL` result, or
 `null` when there is none; `errored_attestation` is then the newest with an
-`ERROR` result, and `null` whenever there is a `FAIL`. Newest means by receipt
+`ERROR` result, and `null` whenever there is a `FAIL`. When the period
+holds no such attestation, because its failures were counted before a
+[change of the time zone](viewer-access.md#time-zone), the three fields name the
+newest one received at most 26 hours outside it. Newest means by receipt
 time, then by identifier, descending. Entries are ranked by `failures`, then by
 `last_failure_at`, both descending, then by repository in code point order.
 At most the first 100 are listed; `total` states how many there are, and

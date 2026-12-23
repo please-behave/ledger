@@ -5,7 +5,8 @@
 -- Whether the repository is archived or a fork has no history and is taken as it is now.
 -- `policy_evaluation.sql` follows.
 day_end as (
-    select ((select day from evaluation_date) + 1)::timestamp at time zone 'utc' as at
+    select ((select day from evaluation_date) + 1 - interval '1 microsecond')::timestamptz
+           + interval '1 microsecond' as at
 ), active as materialized (
     select e.platform, e.host, e.owner, e.source, e.path, e.ref, p.state_id
     from (

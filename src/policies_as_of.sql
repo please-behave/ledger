@@ -1,4 +1,4 @@
--- The policies bound to one owner ($1 to $3) at the end of the day $6 in UTC, each at the state
+-- The policies bound to one owner ($1 to $3) at the end of the day $6, each at the state
 -- current then, as `report_point_in_time.sql` decides them, with the class
 -- definitions, the assignments with their stages, started or ahead on that day, and the waivers of
 -- that state. Requires the CTE `visible` of the viewer; an owner of whom the viewer sees no
@@ -11,7 +11,7 @@ seen as (
           and repository in (select repository from visible)
     ) as owner_seen
 ), day_end as (
-    select ($6::date + 1)::timestamp at time zone 'utc' as at
+    select ($6::date + 1 - interval '1 microsecond')::timestamptz + interval '1 microsecond' as at
 ), active as materialized (
     select e.source, e.path, e.ref, p.state_id
     from (
@@ -34,7 +34,7 @@ seen as (
 )
 select jsonb_build_object(
     'bindings_recorded_since', (
-        select ((min(occurred_at) at time zone 'utc')::date)::text
+        select min(occurred_at)::date::text
         from policy_binding_events
         where (platform, host, owner) = ($1, $2, $3) and (select owner_seen from seen)),
     'policies', coalesce((

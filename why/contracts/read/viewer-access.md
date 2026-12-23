@@ -10,11 +10,22 @@ A read may also carry the request ID defined by the [request correlation contrac
 
 ## Read
 
-`GET /v1/viewer/access` answers with `200` and `{"eligible": true}` when the viewer may sign in, and `{"eligible": false}` otherwise.
+`GET /v1/viewer/access` answers with `200` and `"eligible": true` when the viewer may sign in, and `"eligible": false` otherwise, together with the [time zone](#time-zone) of the ledger: `{"eligible": true, "time_zone": "Europe/Berlin"}`.
 
 A viewer may sign in when stored repository access lists them for any repository, whatever permission it grants and whatever the access covers. Access counts only while its read time is not older than the maximum age, which the ledger configures (`LEDGER_VIEWER_ACCESS_MAX_AGE_SECONDS`, default 24 hours), and only for a repository that is not marked gone. A viewer the ledger holds no such access for, or whose access is all stale, is not eligible: the answer is `200` with `false`, never an error.
 
 The read changes nothing.
+
+## Time zone
+
+`time_zone` is the IANA name of the time zone of every calendar day in this API and the ingest API, such as `Europe/Berlin` (why:DEC-0027). The operator sets it for the whole ledger (`LEDGER_TIME_ZONE`, default `UTC`), it is the same for every viewer, eligible or not, and it changes only when the ledger restarts. A consumer takes "today" and every other day from this zone and needs no setting of its own. A day starts at local midnight and has 23, 24 or 25 hours around a clock change. Timestamps do not follow it: they stay in UTC with `Z`. The field is optional in the schema, so adding it keeps the compatibility version; a ledger that does not send it counts days in UTC.
+
+When the operator changes the zone, days follow the new one from then on:
+
+- The end of the days closed before stays where it was, so the last of them can differ from its new boundaries by the offset between the zones. The state of the days after it continues from there, and nothing is counted twice or lost. When that day is not over in the new zone yet, it is read as the present day until it ends.
+- The days of the rule results counted before stay as they were, also the day of the change, to which later results are added.
+- Reports that keep no days, which read the times of the recorded facts, follow the new zone for past days too.
+- Stages and waivers that have not taken effect yet move to the new zone.
 
 ## Visibility
 

@@ -1,6 +1,6 @@
 -- Requires the CTE `visible`. The versions of the Rule Set $3, $4, $5 that a visible repository used
 -- in the period $6 to $7, without the repositories archived today unless $8, by numeric version, so that A.B and A.B.0 are one version, with the
--- spelling seen first, the first and last UTC day on which a visible repository used it, and per
+-- spelling seen first, the first and last day on which a visible repository used it, and per
 -- day of the period the number of visible repositories that used it. A repository used a version
 -- on every day from the day it was first seen with it to the day it was last seen with it, as
 -- `rule_set_versions_seen` keeps only these two times. The days are counted as changes at the
@@ -18,8 +18,8 @@ seen as materialized (
           select repository from repository_inventory where archived))
 ), used as (
     select repository, version_key,
-           (min(first_seen_at) at time zone 'utc')::date as first_day,
-           (max(last_seen_at) at time zone 'utc')::date as last_day
+           min(first_seen_at)::date as first_day,
+           max(last_seen_at)::date as last_day
     from seen
     group by repository, version_key
 ), versions as (
@@ -45,7 +45,7 @@ seen as materialized (
            coalesce(sum(c.change) over (partition by v.version_key order by d.day), 0)::bigint
                as repositories
     from versions as v
-    cross join generate_series($6::date, $7::date, interval '1 day') as d(day)
+    cross join generate_series($6::date::timestamp, $7::date::timestamp, interval '1 day') as d(day)
     left join (
         select version_key, day, sum(change) as change from changes group by 1, 2
     ) as c on (c.version_key, c.day) = (v.version_key, d.day::date)

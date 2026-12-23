@@ -14,7 +14,7 @@ Repositories archived today count only with `include_archived=true`, and a
 repository marked gone counts as on the repository overview
 ([archived and gone repositories](compliance-report.md#archived-and-gone-repositories)).
 
-The report reads the rule result aggregates (REQ-0125, REQ-0126) by the UTC day
+The report reads the rule result aggregates (REQ-0125, REQ-0126) by the day
 on which the ledger received each result. A rule is identified by its `rule`
 `source`, `path`, `id` and `version` as the rule metadata of the result names
 them, with an empty `version` when the metadata has none. A result without

@@ -747,6 +747,7 @@ async fn policies_as_of(
             return Err(StatusCode::INTERNAL_SERVER_ERROR);
         }
     }
+    not_after_today(&pool, day).await?;
     policies_as_of::read(&pool, &owner, day, visible.0)
         .await
         .map(Json)
@@ -971,6 +972,9 @@ async fn history(
 ) -> Result<Json<Vec<database::Summary>>, StatusCode> {
     let page = HistoryPage::parse(query.as_deref()).ok_or(StatusCode::BAD_REQUEST)?;
     let limit = page_limit(page.limit)?;
+    if let Some((_, last)) = page.filters.period {
+        not_after_today(&pool, last).await?;
+    }
     database::attestation_history(&pool, page.before, limit, &page.filters, visible.0)
         .await
         .map(Json)
@@ -985,9 +989,10 @@ async fn history_count(
     RawQuery(query): RawQuery,
 ) -> Result<Json<Value>, StatusCode> {
     let page = HistoryPage::parse(query.as_deref()).ok_or(StatusCode::BAD_REQUEST)?;
-    if page.limit.is_some() || page.before.is_some() || page.filters.period.is_none() {
+    let (None, None, Some((_, last))) = (page.limit, page.before, page.filters.period) else {
         return Err(StatusCode::BAD_REQUEST);
-    }
+    };
+    not_after_today(&pool, last).await?;
     database::attestation_count(&pool, &page.filters, visible.0)
         .await
         .map(|total| Json(json!({ "total": total })))
@@ -1101,10 +1106,10 @@ async fn viewer_access(
     State(pool): State<PgPool>,
     Extension(config): Extension<ViewerConfig>,
     Extension(Viewer(viewer)): Extension<Viewer>,
-) -> Result<Json<Value>, StatusCode> {
-    viewer_access::may_sign_in(&pool, viewer, config.access_max_age)
+) -> Result<Json<viewer_access::Access>, StatusCode> {
+    viewer_access::access(&pool, viewer, config.access_max_age)
         .await
-        .map(|eligible| Json(json!({ "eligible": eligible })))
+        .map(Json)
         .map_err(|error| read_failure(&error))
 }
 
@@ -1197,15 +1202,13 @@ async fn commit_verdict(
         .await
         .map_err(|error| read_failure(&error))?;
     let repository: Option<&str> = seen.then_some(&query.repository);
-    database::commit_verdict(
-        &pool,
-        repository,
-        &query.commit,
-        chrono::Utc::now().date_naive(),
-    )
-    .await
-    .map(Json)
-    .map_err(|error| read_failure(&error))
+    let today = database::today(&pool)
+        .await
+        .map_err(|error| read_failure(&error))?;
+    database::commit_verdict(&pool, repository, &query.commit, today)
+        .await
+        .map(Json)
+        .map_err(|error| read_failure(&error))
 }
 
 #[derive(Deserialize)]
@@ -1465,10 +1468,20 @@ struct ReportQuery {
 
 impl ReportQuery {
     /// The scope and period of a report that selects no rule.
-    fn parse(mut self) -> Result<(Scope, Period), StatusCode> {
+    async fn parse(mut self, pool: &PgPool) -> Result<(Scope, Period), StatusCode> {
         match self.take_rule()? {
             Some(_) => Err(StatusCode::BAD_REQUEST),
-            None => self.parse_scope(),
+            None => self.parse_scope(pool).await,
+        }
+    }
+
+    /// The scope and period of a report whose scope must be a set of repositories.
+    async fn parse_repositories(self, pool: &PgPool) -> Result<(Scope, Period), StatusCode> {
+        let (scope, period) = self.parse(pool).await?;
+        if scope.names_repositories() {
+            Ok((scope, period))
+        } else {
+            Err(StatusCode::BAD_REQUEST)
         }
     }
 
@@ -1501,10 +1514,9 @@ impl ReportQuery {
     }
 
     /// The scope that one single-object group of parameters or an attribute selection names, and
-    /// a period of at most 400 days that ends no later than today in UTC. A handler takes the
-    /// parameters `rank` and `outcomes` that it supports first; any left is not valid for the
-    /// report.
-    fn parse_scope(self) -> Result<(Scope, Period), StatusCode> {
+    /// a period of at most 400 days that ends no later than today. A handler takes the parameters
+    /// `rank` and `outcomes` that it supports first; any left is not valid for the report.
+    async fn parse_scope(self, pool: &PgPool) -> Result<(Scope, Period), StatusCode> {
         if self.rank.is_some() || self.outcomes.is_some() {
             return Err(StatusCode::BAD_REQUEST);
         }
@@ -1576,6 +1588,7 @@ impl ReportQuery {
             ) if valid_rule_identity(&source, &path, &id) => Scope::RuleSet { source, path, id },
             _ => return Err(StatusCode::BAD_REQUEST),
         };
+        not_after_today(pool, period.last).await?;
         Ok((scope, period))
     }
 }
@@ -1598,7 +1611,8 @@ fn valid_rule_key(
     (without_metadata || with_metadata) && named(id) && execution_point.is_none_or(named)
 }
 
-/// A period of at most 400 days from `from` to `to` that ends no later than today in UTC.
+/// A period of at most 400 days from `from` to `to`, whose end the caller checks with
+/// `not_after_today`.
 fn report_period(from: &str, to: &str, include_archived: bool) -> Result<Period, StatusCode> {
     let first = report_date(from)?;
     let last = report_date(to)?;
@@ -1614,12 +1628,24 @@ fn report_period(from: &str, to: &str, include_archived: bool) -> Result<Period,
     }
 }
 
-/// A calendar date `YYYY-MM-DD` in UTC that is not later than today.
+/// A calendar date `YYYY-MM-DD`.
 fn report_date(value: &str) -> Result<chrono::NaiveDate, StatusCode> {
     chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")
         .ok()
-        .filter(|date| value.len() == 10 && *date <= chrono::Utc::now().date_naive())
+        .filter(|_| value.len() == 10)
         .ok_or(StatusCode::BAD_REQUEST)
+}
+
+/// Rejects a day that has not begun yet.
+async fn not_after_today(pool: &PgPool, day: chrono::NaiveDate) -> Result<(), StatusCode> {
+    let today = database::today(pool)
+        .await
+        .map_err(|error| read_failure(&error))?;
+    if day <= today {
+        Ok(())
+    } else {
+        Err(StatusCode::BAD_REQUEST)
+    }
 }
 
 /// A policy that a report or filter names, valid as on policy registrations.
@@ -1721,7 +1747,7 @@ async fn compliance_report(
     visible: Visible,
     Query(query): Query<ReportQuery>,
 ) -> Result<Json<reports::Compliance>, StatusCode> {
-    let (scope, period) = query.parse()?;
+    let (scope, period) = query.parse(&pool).await?;
     reports::compliance(&pool, &scope, &period, visible.0)
         .await
         .map(Json)
@@ -1733,10 +1759,7 @@ async fn state_changes_report(
     visible: Visible,
     Query(query): Query<ReportQuery>,
 ) -> Result<Json<Value>, StatusCode> {
-    let (scope, period) = query.parse()?;
-    if !scope.names_repositories() {
-        return Err(StatusCode::BAD_REQUEST);
-    }
+    let (scope, period) = query.parse_repositories(&pool).await?;
     reports::state_changes(&pool, &scope, &period, visible.0)
         .await
         .map(Json)
@@ -1748,10 +1771,7 @@ async fn releases_report(
     visible: Visible,
     Query(query): Query<ReportQuery>,
 ) -> Result<Json<Value>, StatusCode> {
-    let (scope, period) = query.parse()?;
-    if !scope.names_repositories() {
-        return Err(StatusCode::BAD_REQUEST);
-    }
+    let (scope, period) = query.parse_repositories(&pool).await?;
     reports::releases(&pool, &scope, &period, visible.0)
         .await
         .map(Json)
@@ -1769,7 +1789,7 @@ async fn violations_report(
         Some("all") => reports::ViolationOutcomes::All,
         Some(_) => return Err(StatusCode::BAD_REQUEST),
     };
-    let (scope, period) = query.parse()?;
+    let (scope, period) = query.parse(&pool).await?;
     let within_one_organization = matches!(
         scope,
         reports::Scope::Repository(_)
@@ -1797,7 +1817,7 @@ async fn rule_set_versions_report(
     visible: Visible,
     Query(query): Query<ReportQuery>,
 ) -> Result<Json<Value>, StatusCode> {
-    let (scope, period) = query.parse()?;
+    let (scope, period) = query.parse(&pool).await?;
     let reports::Scope::RuleSet { source, path, id } = &scope else {
         return Err(StatusCode::BAD_REQUEST);
     };
@@ -1812,7 +1832,7 @@ async fn exemptions_report(
     visible: Visible,
     Query(query): Query<ReportQuery>,
 ) -> Result<Json<Value>, StatusCode> {
-    let (scope, period) = query.parse()?;
+    let (scope, period) = query.parse(&pool).await?;
     reports::exemptions(&pool, &scope, &period, visible.0)
         .await
         .map(Json)
@@ -1830,7 +1850,7 @@ async fn rule_effectiveness_report(
         Some("errors") => true,
         Some(_) => return Err(StatusCode::BAD_REQUEST),
     };
-    let (scope, period) = query.parse_scope()?;
+    let (scope, period) = query.parse_scope(&pool).await?;
     reports::rule_effectiveness(&pool, &scope, &period, rule.as_ref(), by_errors, visible.0)
         .await
         .map(Json)
@@ -1866,6 +1886,7 @@ async fn rule_failures(
     // The read of where a rule failed is not a report over a scope and keeps counting archived
     // repositories.
     let period = report_period(&query.from, &query.to, true)?;
+    not_after_today(&pool, period.last).await?;
     let rule = reports::RuleFilter {
         source: query.rule_source,
         path: query.rule_path,
@@ -1924,7 +1945,7 @@ async fn hook_friction_report(
     visible: Visible,
     Query(query): Query<ReportQuery>,
 ) -> Result<Json<Value>, StatusCode> {
-    let (scope, period) = query.parse()?;
+    let (scope, period) = query.parse(&pool).await?;
     reports::hook_friction(&pool, &scope, &period, visible.0)
         .await
         .map(Json)
@@ -1936,7 +1957,7 @@ async fn hook_coverage_report(
     visible: Visible,
     Query(query): Query<ReportQuery>,
 ) -> Result<Json<Value>, StatusCode> {
-    let (scope, period) = query.parse()?;
+    let (scope, period) = query.parse(&pool).await?;
     reports::hook_coverage(&pool, &scope, &period, visible.0)
         .await
         .map(Json)
@@ -1957,6 +1978,7 @@ async fn point_in_time_report(
 ) -> Result<Json<Value>, StatusCode> {
     let repository = report_repository(&query.repository)?;
     let date = report_date(&query.date)?;
+    not_after_today(&pool, date).await?;
     reports::point_in_time(&pool, &repository, date, visible.0)
         .await
         .map(Json)

@@ -12,8 +12,8 @@
 -- request folds the case on its kind and the filters, so that only the branch of that kind and the
 -- filters in use run.
 period as (
-    select $7::date::timestamp at time zone 'utc' as starts,
-           ($8::date + 1)::timestamp at time zone 'utc' as ends
+    select ($7::date - interval '1 microsecond')::timestamptz + interval '1 microsecond' as starts,
+           ($8::date + 1 - interval '1 microsecond')::timestamptz + interval '1 microsecond' as ends
 ), bound_owners as (
     select platform, host, owner
     from policy_binding_events

@@ -1,11 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Viewer access",
-  "description": "Whether the viewer may sign in.",
+  "description": "Whether the viewer may sign in, and the time zone of the calendar days of the ledger.",
   "type": "object",
   "additionalProperties": false,
   "required": ["eligible"],
   "properties": {
-    "eligible": { "type": "boolean" }
+    "eligible": { "type": "boolean" },
+    "time_zone": { "type": "string", "minLength": 1, "description": "The IANA name of the time zone of every calendar day." }
   }
 }

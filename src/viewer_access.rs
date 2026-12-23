@@ -1,13 +1,21 @@
 use chrono::TimeDelta;
-use sqlx::PgPool;
+use serde::Serialize;
+use sqlx::{FromRow, PgPool};
+
+/// Whether the viewer may sign in, and the time zone of the days of this ledger.
+#[derive(FromRow, Serialize)]
+pub(crate) struct Access {
+    eligible: bool,
+    time_zone: String,
+}
 
 /// A viewer may sign in when fresh stored access lists them for any repository that is not gone.
-pub(crate) async fn may_sign_in(
+pub(crate) async fn access(
     pool: &PgPool,
     viewer: i64,
     max_age: TimeDelta,
-) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(
+) -> Result<Access, sqlx::Error> {
+    sqlx::query_as(
         "select exists (
              select 1
              from repository_access_users as person
@@ -16,7 +24,7 @@ pub(crate) async fn may_sign_in(
              where person.user_id = $1
                and inventory.gone_at is null
                and access.read_at >= now() - make_interval(secs => $2)
-         )",
+         ) as eligible, current_setting('TimeZone') as time_zone",
     )
     .bind(viewer)
     .bind(max_age.as_seconds_f64())

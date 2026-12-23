@@ -163,7 +163,7 @@ macro_rules! delete_summaries_statement {
 // `policy_outcome.sql`: the worst outcome in the order below, the Rule Sets that are not met and
 // since when the failing, missing or outdated ones are unmet. It runs after the Rule Set intervals
 // are recorded, so that each unmet Rule Set is dated by the newest of its intervals that has begun
-// at the row's start, now for today's row and the start of its day in UTC for a later one, when that
+// at the row's start, now for today's row and the start of its day for a later one, when that
 // interval records its outcome. Without such an interval for one of them the date is unknown.
 macro_rules! summarize_statement {
     ($predicate:expr) => {
@@ -192,7 +192,9 @@ macro_rules! summarize_statement {
                            and coalesce(i.rule_set_id, '') = e.rule_set_id
                            and i.valid_from <= case
                                when e.applies_from > (select day from today)
-                               then e.applies_from::timestamp at time zone 'utc' else now() end
+                               then (e.applies_from - interval '1 microsecond')::timestamptz
+                                    + interval '1 microsecond'
+                               else now() end
                          order by i.valid_from desc, i.id desc
                          limit 1
                      ) as newest

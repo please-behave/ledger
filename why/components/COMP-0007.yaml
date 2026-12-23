@@ -15,6 +15,8 @@ scope:
     Keeps the current state of each repository at ingest and serves reads from it.
   - >-
     Plans every statement of every pool connection with its actual parameter values.
+  - >-
+    Gives every connection the time zone of the calendar days and checks its name.
 out_of_scope:
   - description: Validating documents against the ingest contracts.
     owner: COMP-0003
@@ -150,6 +152,7 @@ requirements:
   - REQ-0172
   - REQ-0173
   - REQ-0174
+  - REQ-0176
   - REQ-0005
   - REQ-0006
   - REQ-0007

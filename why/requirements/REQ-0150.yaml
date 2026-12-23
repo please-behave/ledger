@@ -2,7 +2,7 @@ id: REQ-0150
 name: Read the Policies of an Organization as of a Day
 area: policies
 description: >-
-  `GET /v1/policy-bindings/as-of` must state for one owner and a UTC day the
+  `GET /v1/policy-bindings/as-of` must state for one owner and a day the
   policies whose binding was in force at the end of that day, each in the
   state that was current then, with the class definitions of that state, each
   assignment with its Rule Set, classes, the date from which it is required,

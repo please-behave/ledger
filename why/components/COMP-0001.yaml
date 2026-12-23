@@ -10,6 +10,8 @@ scope:
   - >-
     Reads and validates the log filter.
   - >-
+    Reads the time zone of the calendar days.
+  - >-
     Reads and validates policy registration and binding limits.
 out_of_scope:
   - description: Deriving a repository's status from those thresholds.
@@ -29,3 +31,4 @@ requirements:
   - REQ-0084
   - REQ-0090
   - REQ-0094
+  - REQ-0176

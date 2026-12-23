@@ -10,6 +10,7 @@ const HEARTBEAT_STALE_SECONDS: &str = "LEDGER_OVERVIEW_HEARTBEAT_STALE_SECONDS";
 const GRACE_SECONDS: &str = "LEDGER_OVERVIEW_GRACE_SECONDS";
 const OVERDUE_STEP_SECONDS: &str = "LEDGER_OVERVIEW_OVERDUE_STEP_SECONDS";
 const ACCESS_MAX_AGE_SECONDS: &str = "LEDGER_VIEWER_ACCESS_MAX_AGE_SECONDS";
+pub(crate) const TIME_ZONE: &str = "LEDGER_TIME_ZONE";
 const LOG: &str = "LEDGER_LOG";
 const DEFAULT_LOG: &str = "info";
 
@@ -29,6 +30,31 @@ pub fn log_filter() -> Result<EnvFilter> {
     EnvFilter::builder()
         .parse(&value)
         .with_context(|| format!("{LOG} must be a tracing filter directive such as {DEFAULT_LOG}"))
+}
+
+/// The time zone whose calendar days the ledger computes, compares and accepts.
+#[derive(Clone, PartialEq, Eq)]
+pub struct TimeZone(String);
+
+impl Default for TimeZone {
+    fn default() -> Self {
+        Self::named("UTC")
+    }
+}
+
+impl TimeZone {
+    #[must_use]
+    pub fn named(name: &str) -> Self {
+        Self(name.to_owned())
+    }
+
+    pub fn from_env() -> Result<Self> {
+        Ok(optional_env(TIME_ZONE)?.map_or_else(Self::default, Self))
+    }
+
+    pub(crate) fn name(&self) -> &str {
+        &self.0
+    }
 }
 
 #[derive(Clone)]

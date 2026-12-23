@@ -21,7 +21,7 @@ Producer: the ledger. Consumer: the cockpit. All paths of this API start with `/
 | `rule_status` | Requires the rule identity. Only results of that rule with this status match: `PASS`, `FAIL`, `ERROR`, `NOT_RUN` or `WARN`, the result statuses of the [attestation](attestation.md). |
 | `platform`, `host`, `owner` | One organization, all three together, with the values and the comparison of the organization filter of the reports ([scope and period](compliance-report.md#scope-and-period)). Only attestations of the repositories that the inventory holds for that owner match. |
 | `mine` | Exactly `true`. Only attestations of the viewer's repositories match, by the rule of the `mine` filter of the reports: those whose fresh stored access lists the viewer with `push`, `maintain` or `admin` and that are not marked gone. |
-| `from`, `to` | A period of the reports, both together: calendar dates `YYYY-MM-DD` in UTC, both included, `to` not before `from` and not after today, at most 400 days. Only attestations that the ledger received on one of its days match. |
+| `from`, `to` | A period of the reports, both together: calendar dates `YYYY-MM-DD` in the [time zone of the ledger](viewer-access.md#time-zone), both included, `to` not before `from` and not after today, at most 400 days. Only attestations that the ledger received on one of its days match. |
 
 The read includes the attestations of archived repositories; it has no `include_archived` parameter. [Attestation count](attestation-count.md) states how many attestations all pages return for the same filters.
 

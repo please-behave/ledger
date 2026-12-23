@@ -19,7 +19,7 @@ repositories the viewer can see ([visibility](viewer-access.md#visibility))
 count; a scope without one returns an empty list.
 
 A release belongs to the period when the ledger received it on one of its
-UTC days. `entries` lists them newest first, ordered like the
+days. `entries` lists them newest first, ordered like the
 [release lists](releases.md), at most 500; `total` states how many there are.
 Each entry has the release metadata of the release lists, without `evidence`,
 and its `verdict`.
@@ -27,7 +27,7 @@ and its `verdict`.
 ## Verdict
 
 The `verdict` states whether a release was evidenced in full. It counts apart,
-for the UTC day on which the ledger received the release:
+for the day on which the ledger received the release:
 
 - `required`: the Rule Sets that the policies in force at the end of that day
   required of the repository, as the [point in time](point-in-time-report.md)

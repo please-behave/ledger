@@ -40,7 +40,8 @@ insert into repository_state_intervals
     (repository, dimension, rule_set_source, rule_set_path, rule_set_id, outcome, valid_from, forecast)
 select repository, 'rule_set', rule_set_source, rule_set_path, rule_set_id, outcome,
        case when applies_from > (select day from today)
-            then applies_from::timestamp at time zone 'utc' else now() end,
+            then (applies_from - interval '1 microsecond')::timestamptz + interval '1 microsecond'
+            else now() end,
        applies_from > (select day from today)
 from compared
 where outcome <> previous_outcome

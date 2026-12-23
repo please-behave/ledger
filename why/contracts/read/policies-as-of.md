@@ -3,7 +3,8 @@
 `GET /v1/policy-bindings/as-of?platform=…&host=…&owner=…&date=…` states what
 the policies bound to one owner required at the end of a day. The owner is
 addressed as on the [policy compliance summary](policy-summary.md), and `date`
-is a calendar date `YYYY-MM-DD` in UTC that is not after today. The caller
+is a calendar date `YYYY-MM-DD` in the
+[time zone of the ledger](viewer-access.md#time-zone) that is not after today. The caller
 supplies `X-Viewer-Id`. A missing, repeated, unknown or invalid parameter returns
 `400`. The compatibility version is in [api.yaml](api.yaml) and the
 [response schema](policies-as-of.schema.json) defines the shape.
@@ -21,7 +22,7 @@ in waivers, are listed only for repositories the viewer can see.
 
 ## Policies
 
-`bindings_recorded_since` is the UTC day of the first recorded binding event of
+`bindings_recorded_since` is the day of the first recorded binding event of
 the owner, bound or unbound, or `null` without one. On a day before it there
 are no policies.
 

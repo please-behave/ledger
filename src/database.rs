@@ -1,7 +1,7 @@
 use crate::attestation::Envelope;
 use crate::commit_link::CommitLink;
 use crate::commit_summaries;
-use crate::config::OverviewConfig;
+use crate::config::{OverviewConfig, TimeZone};
 use crate::deployment_fact::{DeploymentFact, DeploymentOutcome};
 use crate::migration_checks;
 use crate::platform_facts;
@@ -16,14 +16,14 @@ use crate::rule_results;
 use crate::rule_set_registration::{MemberFailure, RuleSet, SetOutcome};
 use crate::target_registration::{TargetOutcome, TargetOutcomeKind, TargetRequest};
 use crate::viewer_access::{Visibility, pushable_repositories_sql, visible_repositories_sql};
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use serde_json::value::RawValue;
 use sqlx::migrate::{Migrate, Migration, Migrator};
 use sqlx::postgres::PgPoolOptions;
 use sqlx::types::Json;
-use sqlx::{AssertSqlSafe, FromRow, PgConnection, PgPool, Postgres, Row, Transaction};
+use sqlx::{AssertSqlSafe, Connection, FromRow, PgConnection, PgPool, Postgres, Row, Transaction};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 use uuid::Uuid;
@@ -31,6 +31,7 @@ use uuid::Uuid;
 pub(crate) static MIGRATOR: Migrator = sqlx::migrate!();
 
 const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(2);
+const CHECK_TIME_ZONE_AGAIN: Duration = Duration::from_secs(5);
 
 // An older attestation never replaces a newer one, whatever the order in which they commit.
 macro_rules! keep_newest_attestation {
@@ -69,22 +70,96 @@ macro_rules! keep_newest_deployment {
 }
 
 pub async fn connect(url: &str) -> Result<PgPool> {
-    pool_options()
+    connect_in(url, &TimeZone::default()).await
+}
+
+/// Connects as `connect` does, with the days of the given time zone.
+pub async fn connect_in(url: &str, time_zone: &TimeZone) -> Result<PgPool> {
+    pool_options(time_zone)
         .connect(url)
         .await
         .context("cannot connect to the database")
 }
 
 pub fn connect_lazily(url: &str) -> Result<PgPool> {
-    pool_options()
+    connect_lazily_in(url, &TimeZone::default())
+}
+
+pub fn connect_lazily_in(url: &str, time_zone: &TimeZone) -> Result<PgPool> {
+    pool_options(time_zone)
         .connect_lazy(url)
         .context("the database URL is invalid")
 }
 
-fn pool_options() -> PgPoolOptions {
+fn pool_options(time_zone: &TimeZone) -> PgPoolOptions {
+    let time_zone = time_zone.clone();
     PgPoolOptions::new()
         .acquire_timeout(ACQUIRE_TIMEOUT)
-        .after_connect(|connection, _| Box::pin(configure_connection(connection)))
+        .after_connect(move |connection, _| {
+            let time_zone = time_zone.clone();
+            Box::pin(async move {
+                configure_connection(connection).await?;
+                use_days_of(connection, &time_zone).await
+            })
+        })
+}
+
+/// Makes the days of `time_zone` the days of every statement of the connection. This is the one
+/// definition of a day: SQL turns an instant into its day with `::date` and takes the current day
+/// from the clock the same way. A day starts one microsecond after the last microsecond of the day
+/// before, `(day - interval '1 microsecond')::timestamptz + interval '1 microsecond'`, because
+/// midnight itself does not exist or occurs twice in zones that change their clocks at midnight.
+async fn use_days_of(
+    connection: &mut PgConnection,
+    time_zone: &TimeZone,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("select set_config('TimeZone', $1, false)")
+        .bind(time_zone.name())
+        .execute(connection)
+        .await
+        .map(drop)
+}
+
+/// Fails when PostgreSQL does not know the time zone, and waits for a database that is not
+/// reachable yet. It returns once the name is known.
+pub async fn verify_time_zone(url: &str, time_zone: &TimeZone) -> Result<()> {
+    if *time_zone == TimeZone::default() {
+        return Ok(());
+    }
+    let known = loop {
+        match is_known(url, time_zone).await {
+            Ok(known) => break known,
+            Err(error) => {
+                tracing::warn!(%error, "cannot check the time zone yet and will retry");
+                tokio::time::sleep(CHECK_TIME_ZONE_AGAIN).await;
+            }
+        }
+    };
+    ensure!(
+        known,
+        "{} must be an IANA time zone name such as Europe/Berlin, and {:?} is not one",
+        crate::config::TIME_ZONE,
+        time_zone.name()
+    );
+    Ok(())
+}
+
+async fn is_known(url: &str, time_zone: &TimeZone) -> Result<bool, sqlx::Error> {
+    let mut connection = PgConnection::connect(url).await?;
+    let known =
+        sqlx::query_scalar("select exists (select 1 from pg_timezone_names where name = $1)")
+            .bind(time_zone.name())
+            .fetch_one(&mut connection)
+            .await?;
+    connection.close().await?;
+    Ok(known)
+}
+
+/// The current day.
+pub(crate) async fn today(pool: &PgPool) -> Result<chrono::NaiveDate, sqlx::Error> {
+    sqlx::query_scalar("select current_date")
+        .fetch_one(pool)
+        .await
 }
 
 /// Plans every statement with its actual parameter values. The reads filter and page by
@@ -1936,18 +2011,13 @@ pub(crate) struct Release {
     version: String,
     commit: String,
     received_at: String,
+    #[serde(skip)]
+    day: chrono::NaiveDate,
     sender: String,
     auth_method: String,
     #[sqlx(skip)]
     #[serde(skip_serializing_if = "Option::is_none")]
     verdict: Option<Value>,
-}
-
-impl Release {
-    /// The UTC day of the release, from its formatted receipt time.
-    fn day(&self) -> Option<chrono::NaiveDate> {
-        chrono::NaiveDate::parse_from_str(self.received_at.get(..10)?, "%Y-%m-%d").ok()
-    }
 }
 
 // The verdict of each release `(repository, commit, day)` of $1 to $3, evaluated for all of them
@@ -2073,12 +2143,9 @@ pub(crate) async fn add_release_verdicts<'a>(
     let mut commits = Vec::with_capacity(releases.len());
     let mut days = Vec::with_capacity(releases.len());
     for release in &releases {
-        let day = release.day().ok_or_else(|| {
-            sqlx::Error::Decode("the receipt time of a release has no day".into())
-        })?;
         repositories.push(release.repository.clone());
         commits.push(release.commit.clone());
-        days.push(day);
+        days.push(release.day);
     }
     let verdicts = verdict_rows(pool, &repositories, &commits, &days).await?;
     let verdicts: HashMap<(&str, &str, chrono::NaiveDate), Value> = verdicts
@@ -2134,7 +2201,8 @@ pub(crate) async fn release_detail(
 ) -> Result<Option<ReleaseDetail>, sqlx::Error> {
     let release: Option<Release> = sqlx::query_as(concat!(
         r#"select repository, version, commit_sha as commit, sender, auth_method,
-                  to_char(received_at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as received_at
+                  to_char(received_at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as received_at,
+                  received_at::date as day
            from release_facts where repository = $1 and version = $2 and repository in ("#,
         visible_repositories_sql!("$3", "$4"),
         r#")"#
@@ -2203,6 +2271,7 @@ macro_rules! release_page_query {
             ),
             concat!(r#"select r.repository, r.version, r.commit_sha as commit, r.sender, r.auth_method,
                       to_char(r.received_at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as received_at,
+                      r.received_at::date as day,
                       "#, evidence_summary_sql!(),
                 " from page r left join latest_check a using (repository, commit_sha)
                   order by r.received_at desc, r.repository desc, r.version desc"
@@ -2570,7 +2639,7 @@ pub(crate) struct HistoryFilters {
     pub organization: Option<(String, String, String)>,
     /// Only the viewer's own repositories match, as for the `mine` selection of the reports.
     pub mine: bool,
-    /// The first and last UTC day on which a matching attestation was received.
+    /// The first and last day on which a matching attestation was received.
     pub period: Option<(chrono::NaiveDate, chrono::NaiveDate)>,
 }
 
@@ -2623,8 +2692,10 @@ macro_rules! history_attestations {
             pushable_repositories_sql!("$8", "$9"),
             ")) \
           and ($19::date is null or ( \
-              received_at >= $19::date::timestamp at time zone 'utc' \
-              and received_at < ($20::date + 1)::timestamp at time zone 'utc'))"
+              received_at >= ($19::date - interval '1 microsecond')::timestamptz \
+                             + interval '1 microsecond' \
+              and received_at < ($20::date + 1 - interval '1 microsecond')::timestamptz \
+                            + interval '1 microsecond'))"
         )
     };
 }
