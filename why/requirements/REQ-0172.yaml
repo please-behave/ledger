@@ -1,0 +1,16 @@
+id: REQ-0172
+name: Preview Pending Migrations
+area: operations
+description: >-
+  `migrate --check` must change nothing and log one line for each pending
+  migration with its version, name and whether it is contracting, then a
+  summary. It must exit with 0 when nothing is pending, 10 when pending
+  migrations are compatible with running instances of the previous release or
+  the database is empty, 11 when at least one pending migration is
+  contracting, and 1 when the check failed. A database with migrations the
+  build does not know must be a failure that says so.
+rationale: >-
+  An operator decides from it, before an update, whether instances of the
+  previous release can keep running.
+decisions:
+  - DEC-0003

@@ -69,6 +69,8 @@ must_not:
     Build a statement from request values other than through bound parameters.
 files:
   - src/database.rs
+  - src/migration_checks.rs
+  - migrations/contracting.txt
   - src/rule_results.rs
   - src/commit_summaries.rs
   - src/backfill.rs
@@ -221,6 +223,9 @@ requirements:
   - REQ-0001
   - REQ-0002
   - REQ-0004
+  - REQ-0172
+  - REQ-0173
+  - REQ-0174
   - REQ-0005
   - REQ-0006
   - REQ-0007

@@ -1,0 +1,5 @@
+# Contracting migrations: the version, then the oldest release whose instances may
+# still run while the migration is applied. List every migration that removes or
+# renames something or makes a column mandatory.
+20261229000000 2.0.0
+20261230000000 3.0.0

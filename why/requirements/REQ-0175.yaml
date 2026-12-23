@@ -1,0 +1,12 @@
+id: REQ-0175
+name: Health Check Command
+area: operations
+description: >-
+  `healthcheck` must request `/readyz` on the loopback address at the port of
+  the listen address, with a timeout of two seconds, and exit with 0 on a
+  success status and otherwise with 1 and one line on standard error that says
+  why. It must need no other setting, open no database connection and log no
+  credentials.
+rationale: >-
+  A container setup waits with it until an instance is ready, and the image
+  contains no shell that could ask.

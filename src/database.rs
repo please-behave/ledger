@@ -3,6 +3,7 @@ use crate::commit_link::CommitLink;
 use crate::commit_summaries;
 use crate::config::OverviewConfig;
 use crate::deployment_fact::{DeploymentFact, DeploymentOutcome};
+use crate::migration_checks;
 use crate::platform_facts;
 use crate::policy_normalization;
 use crate::policy_registration::{Policy, PolicySource};
@@ -27,7 +28,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 use uuid::Uuid;
 
-static MIGRATOR: Migrator = sqlx::migrate!();
+pub(crate) static MIGRATOR: Migrator = sqlx::migrate!();
 
 const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -123,6 +124,10 @@ pub async fn migrate_with_report(pool: &PgPool) -> Result<Vec<&'static Migration
         Err(sqlx::Error::Database(error)) if error.code().as_deref() == Some("42P01") => Vec::new(),
         result => result.context("cannot read applied versions before migration")?,
     };
+
+    if !before.contains(&migration_checks::POLICY_TABLES_DROP) {
+        migration_checks::require_converted_policy_registrations(&mut connection).await?;
+    }
 
     MIGRATOR
         .run(&mut *connection)

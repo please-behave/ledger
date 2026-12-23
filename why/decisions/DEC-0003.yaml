@@ -8,7 +8,9 @@ decision: >-
   Every schema change takes two forward-only steps, expand and contract, and
   contract happens only when no running version needs the old shape. Migrations
   are applied by a separate subcommand, never by starting an instance, and an
-  instance reports itself ready only when the schema it needs is present.
+  instance reports itself ready only when the schema it needs is present. Each
+  contracting migration is listed beside the migrations with the oldest release
+  whose instances may still run while it is applied.
 rationale: >-
   Each release then works with the schema of the release before it, a new
   instance can start while a migration runs, and an old instance keeps

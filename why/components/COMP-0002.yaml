@@ -12,6 +12,8 @@ scope:
   - >-
     Answers the liveness and readiness probes.
   - >-
+    Asks the readiness probe of the local instance for the health check command.
+  - >-
     Rejects a Read API request that does not name exactly one valid viewer before any storage call.
   - >-
     Passes the repositories the viewer can see to every repository-based read.
@@ -34,6 +36,7 @@ must_not:
   - >-
     Change stored data while serving a read.
 files:
+  - src/healthcheck.rs
   - src/http.rs
   - src/lib.rs
   - src/main.rs
@@ -49,6 +52,8 @@ requirements:
   - REQ-0002
   - REQ-0003
   - REQ-0004
+  - REQ-0172
+  - REQ-0175
   - REQ-0010
   - REQ-0011
   - REQ-0015

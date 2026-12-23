@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use ledger::{backfill, config, database, http, repository_days};
+use ledger::{backfill, config, database, healthcheck, http, migration_checks, repository_days};
+use std::process::ExitCode;
 use tokio::net::TcpListener;
 
 #[derive(Parser)]
@@ -13,12 +14,37 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Apply the embedded database migrations and exit
-    Migrate,
+    Migrate {
+        /// Only list the pending migrations and change nothing. Exits with 0 when none are
+        /// pending, 10 when they are compatible with running instances of the previous release
+        /// and 11 when one of them is contracting
+        #[arg(long)]
+        check: bool,
+    },
+    /// Exit with 0 when the instance listening in this container is ready, with 1 otherwise
+    Healthcheck,
 }
 
 #[tokio::main]
-async fn main() -> Result<()> {
-    let cli = Cli::parse();
+async fn main() -> Result<ExitCode> {
+    match Cli::parse().command {
+        Some(Command::Healthcheck) => return Ok(check_health()),
+        Some(Command::Migrate { check }) => {
+            start_logging()?;
+            if check {
+                return check_migrations().await;
+            }
+            migrate().await?;
+        }
+        None => {
+            start_logging()?;
+            serve().await?;
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn start_logging() -> Result<()> {
     tracing_subscriber::fmt()
         .json()
         .flatten_event(true)
@@ -27,10 +53,37 @@ async fn main() -> Result<()> {
         .with_env_filter(config::log_filter()?)
         .with_writer(std::io::stderr)
         .init();
-    match cli.command {
-        Some(Command::Migrate) => migrate().await,
-        None => serve().await,
+    Ok(())
+}
+
+fn check_health() -> ExitCode {
+    match config::listen_address().and_then(healthcheck::check) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("not ready: {error:#}");
+            ExitCode::FAILURE
+        }
     }
+}
+
+async fn check_migrations() -> Result<ExitCode> {
+    let pool = database::connect(&config::database_url()?).await?;
+    let preview = migration_checks::preview(&pool).await?;
+    for migration in &preview.pending {
+        tracing::info!(
+            version = migration.version,
+            name = migration.name,
+            contracting = migration.oldest_running_release.is_some(),
+            oldest_running_release = migration.oldest_running_release,
+            "pending migration"
+        );
+    }
+    tracing::info!(
+        pending = preview.pending.len(),
+        contracting = preview.contracting(),
+        "checked the migrations"
+    );
+    Ok(ExitCode::from(preview.exit_code()))
 }
 
 async fn migrate() -> Result<()> {

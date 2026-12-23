@@ -1,0 +1,12 @@
+id: REQ-0173
+name: List Contracting Migrations
+area: operations
+description: >-
+  Every migration that removes or renames something or makes a column
+  mandatory must be listed, in one tracked file beside the migrations, with
+  the oldest release whose instances may still run while it is applied, or be
+  recorded as harmless with a reason.
+rationale: >-
+  A preview can only warn of the contracting migrations it knows.
+decisions:
+  - DEC-0003
