@@ -3732,11 +3732,7 @@ async fn rule_set_completeness_counts_only_members_that_apply_at_check() {
         ("applies", entry("github.com/o/applies", true, vec![])),
         (
             "fail-fast",
-            entry(
-                "github.com/o/fail-fast",
-                false,
-                vec![failure(2, "NOT_RUN"), failure(3, "NOT_RUN")],
-            ),
+            entry("github.com/o/fail-fast", false, vec![failure(3, "NOT_RUN")]),
         ),
         (
             "legacy",

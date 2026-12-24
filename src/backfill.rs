@@ -17,7 +17,7 @@ const RETRY_AFTER: Duration = Duration::from_secs(30);
 enum Backfill {
     RuleResultAggregates,
     CommitSummaries,
-    VerifiedRuleSetCompleteness,
+    RuleSetCompleteness,
     RepositoryDays,
     PolicySummaryDates,
     TimeZoneDates,
@@ -27,7 +27,7 @@ enum Backfill {
 const BACKFILLS: [Backfill; 6] = [
     Backfill::RuleResultAggregates,
     Backfill::CommitSummaries,
-    Backfill::VerifiedRuleSetCompleteness,
+    Backfill::RuleSetCompleteness,
     Backfill::RepositoryDays,
     Backfill::PolicySummaryDates,
     Backfill::TimeZoneDates,
@@ -50,7 +50,7 @@ impl Backfill {
         match self {
             Self::RuleResultAggregates => "rule-result-aggregates",
             Self::CommitSummaries => "commit-summaries",
-            Self::VerifiedRuleSetCompleteness => "verified-rule-set-completeness",
+            Self::RuleSetCompleteness => "triggered-rule-set-completeness",
             Self::RepositoryDays => "repository-days",
             Self::PolicySummaryDates => "policy-summary-dates",
             Self::TimeZoneDates => "time-zone-dates",
@@ -115,7 +115,7 @@ impl Backfill {
         match self {
             Self::RuleResultAggregates => rule_results::backfill(connection, repositories).await,
             Self::CommitSummaries => commit_summaries::backfill(connection, repositories).await,
-            Self::VerifiedRuleSetCompleteness => {
+            Self::RuleSetCompleteness => {
                 database::recompute_rule_set_completeness(connection, repositories).await?;
                 policy_requirements::keep(
                     connection,

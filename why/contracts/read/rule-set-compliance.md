@@ -24,24 +24,28 @@ the spelling from the first check binding for that version.
 
 A registered bound version is complete when every member that counts has a
 matching `PASS` result, every matching `PASS` result is verified and no
-matching result has another status
-([why:DEC-0055](https://github.com/please-behave/why/blob/main/why/decisions/DEC-0055.yaml)).
+matching result has another status, apart from the members with file-change
+triggers described below
+([why:DEC-0073](https://github.com/please-behave/why/blob/main/why/decisions/DEC-0073.yaml)).
 The ledger matches results by rule source, path and local ID, and verifies each
 result as the [attestation read](attestation.md#result-verification) does, with
 the registrations current at the time the completeness is computed.
 `non_passing_members` contains the registered identity and version of each
 member that counts with a distinct non-`PASS` status or an unverified `PASS`,
-in member order, then by status and then by reason. An entry for an
+in member order, then by status and then by reason. It never contains a
+member that counts as satisfied. An entry for an
 unverified `PASS` has the status `PASS` and a `verification` field with the
 reason, `unregistered` or `mismatch`; entries for other statuses have no
 `verification` field. A missing result is reported as `NOT_RUN`. Disabled
 members count.
 
 A member counts only if its registered `execution_points` contain `check`,
-as [why:DEC-0055](https://github.com/please-behave/why/blob/main/why/decisions/DEC-0055.yaml)
-decides. A member registered with `file_change_triggers` and no matching
-result counts as satisfied, because its review was not selected. An explicit
-`NOT_RUN`, `WARN`, `FAIL` or `ERROR` result stays non-passing. A member of a
+as [why:DEC-0073](https://github.com/please-behave/why/blob/main/why/decisions/DEC-0073.yaml)
+decides. A member registered with `file_change_triggers` counts as satisfied
+without a matching result and with the status `NOT_RUN`: a rule that nothing
+triggered counts as passed. The [attestation read](attestation.md) still
+states the `NOT_RUN`. `NOT_RUN` of a member without triggers, `WARN`, `FAIL`
+and `ERROR` stay non-passing. A member of a
 version registered without these fields counts and needs `PASS`. The
 [completed Rule Sets read](completed-rule-sets.md) and the commit evidence
 apply the same rule.

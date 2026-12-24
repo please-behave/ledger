@@ -116,7 +116,7 @@ fn complete_after(repository: &str) -> Recorded {
     [
         "commit-summaries",
         "rule-result-aggregates",
-        "verified-rule-set-completeness",
+        "triggered-rule-set-completeness",
     ]
     .map(|name| (name.to_owned(), repository.to_owned(), true))
     .to_vec()

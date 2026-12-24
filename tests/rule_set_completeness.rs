@@ -4,7 +4,9 @@ mod support {
     pub mod http_get_as;
     pub mod http_post;
     pub mod http_response;
+    pub mod kept_requirements;
     pub mod migrated;
+    pub mod normalized_policies;
     pub mod open_repositories;
     pub mod postgres;
     pub mod registered_checks;
@@ -20,7 +22,9 @@ use std::net::SocketAddr;
 use support::envelope::attestation_with_results;
 use support::http_get::get;
 use support::http_post::post;
+use support::kept_requirements::keep_policy_requirements;
 use support::migrated::{migrated_pool, migrated_postgres};
+use support::normalized_policies::normalize_policy_states;
 use support::open_repositories::open_repositories;
 use support::registered_checks::{RegisteredCheck, attestation_envelope, check_result};
 use support::registered_rules::check_digest;
@@ -74,7 +78,31 @@ async fn seed_rules(pool: &PgPool, count: usize) -> Vec<RegisteredCheck> {
 }
 
 async fn register_set(address: SocketAddr, checks: &[RegisteredCheck], name: &str) -> (u16, Value) {
-    let members: Vec<_> = checks.iter().map(|check| check.member(true)).collect();
+    register_members(
+        address,
+        checks.iter().map(|check| check.member(true)).collect(),
+        name,
+    )
+    .await
+}
+
+/// Registers the set with the first check declaring file-change triggers and the others none.
+async fn register_triggered_set(address: SocketAddr, checks: &[RegisteredCheck]) {
+    let members = checks
+        .iter()
+        .enumerate()
+        .map(|(index, check)| {
+            let mut member = check.member(true);
+            member["file_change_triggers"] = json!(index == 0);
+            member
+        })
+        .collect();
+    let (status, receipt) = register_members(address, members, "Baseline").await;
+    assert_eq!(status, 200, "{receipt}");
+    assert_eq!(receipt["outcomes"][0]["outcome"], "created", "{receipt}");
+}
+
+async fn register_members(address: SocketAddr, members: Vec<Value>, name: &str) -> (u16, Value) {
     let set = json!({
         "source": SET_SOURCE, "path": ".", "id": "baseline", "version": "1.0",
         "name": name, "definition": {}, "members": members
@@ -447,4 +475,193 @@ async fn the_backfill_recomputes_completeness_kept_before_verification_counted()
     assert!(complete);
     assert_eq!(kept_rows(&pool).await, recomputed);
     assert_eq!(read_json(address, COMPLETED).await, json!([]));
+}
+
+// @verifies REQ-0040, REQ-0041, REQ-0046, REQ-0107: a member with file-change triggers is satisfied
+// without a result and with NOT_RUN, one without triggers with neither, and FAIL, ERROR, WARN and an
+// unverified PASS satisfy no member. The attestation read still states the NOT_RUN.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_triggered_member_that_did_not_run_satisfies_the_set() {
+    let postgres = migrated_postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_service(pool.clone()).await;
+    let checks = seed_rules(&pool, 2).await;
+    register_triggered_set(address, &checks).await;
+    let not_passed = |index: usize, status: &str| {
+        let rule = rule(index);
+        json!([{"source": rule["source"], "path": rule["path"], "id": rule["id"],
+                "version": "1.0", "status": status}])
+    };
+    let cases = [
+        ("a-pass", Some("PASS"), Some("PASS"), json!([])),
+        ("b-no-result", None, Some("PASS"), json!([])),
+        ("c-not-run", Some("NOT_RUN"), Some("PASS"), json!([])),
+        ("d-fail", Some("FAIL"), Some("PASS"), not_passed(0, "FAIL")),
+        (
+            "e-error",
+            Some("ERROR"),
+            Some("PASS"),
+            not_passed(0, "ERROR"),
+        ),
+        ("f-warn", Some("WARN"), Some("PASS"), not_passed(0, "WARN")),
+        (
+            "g-plain-no-result",
+            Some("PASS"),
+            None,
+            not_passed(1, "NOT_RUN"),
+        ),
+        (
+            "h-plain-not-run",
+            Some("NOT_RUN"),
+            Some("NOT_RUN"),
+            not_passed(1, "NOT_RUN"),
+        ),
+    ];
+    let mut expected = Vec::new();
+    let mut not_run = String::new();
+    for (name, triggered, plain, members) in &cases {
+        let repository = format!("github.com/o/{name}");
+        let results: Vec<_> = [triggered, plain]
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, status)| status.map(|status| checks[index].result(index, status)))
+            .collect();
+        let report = attestation_with_results(&repository, &["check"], COMMIT, &results);
+        let id = attest_with_set(address, report).await;
+        if *name == "c-not-run" {
+            not_run = id;
+        }
+        expected.push(entry(&repository, true, members == &json!([]), members));
+    }
+    let mismatch_digest = format!("v2:sha256:{}", "0".repeat(64));
+    let mismatch = check_result(0, "PASS", checks[0].rule(), &mismatch_digest);
+    let unverified_run = "github.com/o/i-unverified";
+    let results = [mismatch, checks[1].result(1, "PASS")];
+    let report = attestation_with_results(unverified_run, &["check"], COMMIT, &results);
+    attest_with_set(address, report).await;
+    let reason = json!([unverified(0, "mismatch")]);
+    expected.push(entry(unverified_run, true, false, &reason));
+
+    assert_eq!(compliance(address).await, json!(expected));
+    let completed: Vec<Value> = read_json(address, COMPLETED)
+        .await
+        .as_array()
+        .expect("repositories")
+        .iter()
+        .map(|entry| entry["repository"].clone())
+        .collect();
+    assert_eq!(
+        completed,
+        [
+            "github.com/o/a-pass",
+            "github.com/o/b-no-result",
+            "github.com/o/c-not-run"
+        ]
+    );
+    let evidence = read_path(
+        address,
+        format!(
+            "/v1/repositories/commit-evidence?repository=github.com%2Fo%2Fc-not-run&commit={COMMIT}"
+        ),
+    )
+    .await;
+    assert_eq!(evidence["evidence"]["rule_sets"][0]["complete"], true);
+    let run = read_path(address, format!("/v1/attestations/{not_run}")).await;
+    assert_eq!(run["not_run_count"], 1);
+    assert_eq!(run["results"][0]["status"], "NOT_RUN");
+}
+
+/// Binds a policy of the owner `o` that requires the set of every repository.
+async fn require_set(pool: &PgPool) {
+    sqlx::query(
+        "insert into policy_states
+             (source, path, ref, version, commit_sha, document, digest, sender, became_current)
+         values ('github.com/o/policies', '.', 'refs/heads/main', '1.0', $1, $2,
+                 'v2:sha256:' || md5('policy'), 'cockpit', true)",
+    )
+    .bind(COMMIT)
+    .bind(json!({
+        "kind": "please-behave/policy", "format": 2, "version": "1.0", "waivers": [],
+        "classes": {"everyone": {"type": "all"}},
+        "assignments": [{
+            "rule_set": {"source": SET_SOURCE, "path": ".", "id": "baseline"},
+            "classes": ["everyone"],
+            "stages": [{"date": "2026-01-01", "minimum_version": "1.0"}]
+        }]
+    }))
+    .execute(pool)
+    .await
+    .expect("register the policy");
+    normalize_policy_states(pool).await.expect("normalize");
+    sqlx::query(
+        "insert into policy_binding_events
+             (platform, host, owner, source, path, ref, event, actor_id, actor_name)
+         values ('github', 'github.com', 'o', 'github.com/o/policies', '.', 'refs/heads/main',
+                 'bound', 5, 'Ada')",
+    )
+    .execute(pool)
+    .await
+    .expect("bind the policy");
+}
+
+/// The recorded outcomes of the required set, oldest first, with their start.
+async fn outcomes(pool: &PgPool) -> Vec<(String, String)> {
+    sqlx::query_as(
+        "select outcome, valid_from::text from repository_state_intervals
+         where dimension = 'rule_set' order by valid_from, id",
+    )
+    .fetch_all(pool)
+    .await
+    .expect("read the outcomes")
+}
+
+// @verifies REQ-0168: on a database that completed the backfill of an earlier release, the backfill
+// recomputes the completeness kept before NOT_RUN of a member with file-change triggers counted as
+// satisfied, with the policy outcome, and leaves the outcome recorded before as it was.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_backfill_completes_sets_kept_as_failing_for_a_triggered_member() {
+    let postgres = migrated_postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_service(pool.clone()).await;
+    let checks = seed_rules(&pool, 2).await;
+    register_triggered_set(address, &checks).await;
+    attest(address, "github.com/o/name", &checks, &["NOT_RUN", "PASS"]).await;
+    let recomputed = kept_rows(&pool).await;
+    assert_eq!(recomputed[0]["complete"], true);
+    sqlx::query(
+        "update repository_current_rule_set_completeness
+         set complete = false, non_passing_members = '[{\"status\": \"NOT_RUN\"}]'",
+    )
+    .execute(&pool)
+    .await
+    .expect("keep the row as before");
+    sqlx::query(
+        "insert into backfills (name, completed_at) values ('verified-rule-set-completeness', now())",
+    )
+    .execute(&pool)
+    .await
+    .expect("record the backfill of the earlier release");
+    require_set(&pool).await;
+    keep_policy_requirements(&pool)
+        .await
+        .expect("keep the requirements");
+    let before = outcomes(&pool).await;
+    assert_eq!(before.len(), 1);
+    assert_eq!(before[0].0, "failing");
+
+    backfill::run_pending(&pool, &OverviewConfig::default())
+        .await
+        .expect("backfill");
+
+    assert_eq!(kept_rows(&pool).await, recomputed);
+    let after = outcomes(&pool).await;
+    assert_eq!(after.len(), 2);
+    assert_eq!(after[0], before[0]);
+    assert_eq!(after[1].0, "met");
+    let policy = read_json(
+        address,
+        "/v1/repositories/policy?repository=github.com%2Fo%2Fname",
+    )
+    .await;
+    assert_eq!(policy["sets"][0]["outcome"], "met", "{policy}");
 }

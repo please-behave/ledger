@@ -53,7 +53,7 @@ beginning with the minimum in force, is reported.
 
 The outcome of a Rule Set with a minimum in force is evaluated against the
 newest attestation containing `check`, with the completeness the ledger keeps
-(why:DEC-0055):
+(why:DEC-0073):
 
 | Outcome | Condition |
 | --- | --- |

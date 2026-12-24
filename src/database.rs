@@ -1559,7 +1559,8 @@ macro_rules! rule_set_compliance_query {
                      where (result.status is distinct from 'PASS' or result.verification is not null)
                        and (f.facts->'execution_points' is null
                             or (f.facts->'execution_points')::jsonb ? 'check')
-                       and not (result.status is null and coalesce((f.facts->>'file_change_triggers')::boolean, false))
+                       and not (coalesce(result.status, 'NOT_RUN') = 'NOT_RUN'
+                                and coalesce((f.facts->>'file_change_triggers')::boolean, false))
                  ) failures
              ) ",
             $select
