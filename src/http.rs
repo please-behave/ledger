@@ -19,7 +19,7 @@ use crate::repository_identity::RepositoryIdentity;
 use crate::repository_monitoring::{
     self, MonitoringAction, MonitoringEvent, MonitoringOutcome, MonitoringRequest,
 };
-use crate::repository_overview::{self, AssignmentFilter, RepositoryOverview};
+use crate::repository_overview::{self, Additions, AssignmentFilter, RepositoryOverview};
 use crate::repository_selection::{ClassFilter, PropertyFilter, SelectionFilters};
 use crate::rule_set_registration::{RuleSetRequest, SetOutcome};
 use crate::target_registration::{TargetOutcome, TargetRequest};
@@ -1033,6 +1033,8 @@ struct OverviewQuery {
     class_id: Option<String>,
     property: Option<String>,
     value: Option<String>,
+    verdict: Option<String>,
+    policy_changes: Option<String>,
 }
 
 impl OverviewQuery {
@@ -1085,6 +1087,10 @@ async fn repository_overview(
     Query(mut query): Query<OverviewQuery>,
 ) -> Result<Json<RepositoryOverview>, StatusCode> {
     let include_archived = query.include_archived;
+    let additions = Additions {
+        verdict: requested(query.verdict.as_deref())?,
+        policy_changes: requested(query.policy_changes.as_deref())?,
+    };
     let selection = selection_filters(
         (
             query.class_source.take(),
@@ -1102,6 +1108,7 @@ async fn repository_overview(
         visible.0,
         filter.as_ref(),
         &selection,
+        additions,
     )
     .await
     .map(Json)

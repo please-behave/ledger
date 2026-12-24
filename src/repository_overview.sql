@@ -23,6 +23,7 @@ repositories as (
            release.received_at as release_received_at,
            deployment.owner as deployment_owner, deployment.name as deployment_name,
            deployment.received_at as deployment_received_at,
+           properties.coverage as properties_coverage,
            coalesce(monitoring.mode, 'full') as monitoring, monitoring.note as monitoring_note,
            monitoring.set_by as monitoring_set_by, monitoring.set_by_name as monitoring_set_by_name,
            monitoring.set_at as monitoring_set_at,
@@ -50,6 +51,9 @@ repositories as (
           and administrators.read_at >= now() - make_interval(secs => $3)
     ) administered_owner
         on (administered_owner.platform, administered_owner.host, administered_owner.owner) = (r.platform, r.host, r.owner)
+    left join repository_properties properties
+        on (properties.platform, properties.host, properties.owner, properties.name)
+           = (r.platform, r.host, r.owner, r.name)
     left join lateral (
         select max(completed_at) as completed_at
         from collector_heartbeats

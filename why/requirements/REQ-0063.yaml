@@ -6,7 +6,7 @@ description: >-
   stay within its budget: 100 milliseconds for ingest, 500 milliseconds for
   the repository overview with the policy summary of the 10,000 visible
   repositories, and 250 milliseconds for every other Read API endpoint, unless
-  REQ-0157, REQ-0158, REQ-0159 or REQ-0160 gives a read its own budget.
+  REQ-0157, REQ-0158, REQ-0159, REQ-0160 or REQ-0181 gives a read its own budget.
 rationale: >-
   Governance policies must stay fast for the largest organization an instance
   serves, and a common budget per kind of request makes read performance

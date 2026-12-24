@@ -65,6 +65,16 @@ the entry's repository by the [owner administration rule](viewer-access.md#owner
 and `false` otherwise. It is independent of `viewer_administers`. The field is
 optional in the schema, so adding it keeps the compatibility version.
 
+## Custom properties
+
+`properties_coverage` states whether the custom properties of the repository
+are known, as the last sync that reported them stored it (see the
+[platform sync contract](../ingest/platform-sync.md)): `known`, `unknown` when
+the collector could not read them, and `null` when none has been reported yet.
+While they are not `known`, the classes and filters that use a property cannot
+place the repository. The values themselves are not part of the entry. The
+field is optional in the schema, so adding it keeps the compatibility version.
+
 ## Heartbeat and status
 
 Each entry's `heartbeat_completed_at` is the completion time of the
@@ -96,6 +106,20 @@ descending observation time, then descending branch and commit. Its
 The summary `latest_check` selects the newest attestation containing
 `check` by receipt time and then identifier, across all commits.
 `last_evidence_at` is the receipt time of that attestation.
+
+`failed_rules` of `latest_check` names the rules whose results have the status
+`ERROR` or `FAIL`: the first 10 of them in `entries`, errors first and then in
+the order of the results, and their number in `total`. Each has the `status`
+and the `source`, `path`, `id` and `version` as reported; a result without
+rule metadata has the reported rule ID as `id` and empty other fields. The
+field is optional in the schema, so adding it keeps the compatibility version.
+
+With the query parameter `verdict=true`, given at most once and only with that
+value (`400` otherwise), `head` also has the `verdict` that the
+[commit verdict](commit-verdict.md) states today for its commit, with the
+`state` and the counts and without the Rule Sets. Without the parameter there
+is no such field and the read costs what it did before. The parameter and the
+field are optional, so adding them keeps the compatibility version.
 
 `observed_heads_since_evidence` counts observations after the newest
 observation with direct evidence, or all observations when none has
@@ -151,6 +175,14 @@ field existed until the backfill of the ledger has recomputed it.
 `policy_next` carries no such field. The field is optional in the schema, so adding it keeps the
 compatibility version.
 
+A `failing` entry of the `reasons` of `policy` also has `members`, the members
+of the Rule Set that keep it from passing in the bound version the outcome
+rests on, as the [Rule Set compliance](rule-set-compliance.md) names them: the
+first 10 in `entries` and their number in `total`, which is `0` when that
+version is not registered. No other entry and none of `policy_next` has the
+field. It is optional in the schema, so adding it keeps the compatibility
+version.
+
 Each entry may also include `policy_next`, the next change of the summary:
 the kept row with the earliest date after the date of the read, with its
 `date` and the `outcome` and `reasons` of the summary from that date on, as
@@ -160,6 +192,20 @@ force or a waiver expires. `policy_next` is present also when `policy` is
 no later row. An `outcome` other than `met` and `waived` means that the
 repository is not ready for the change (why:DEC-0046). The field is optional
 in the schema, so adding it keeps the compatibility version.
+
+With the query parameter `policy_changes=true`, given at most once and only
+with that value (`400` otherwise), each entry also has `policy_changes`, every
+later change of what the policies require of the repository, ordered by `date`,
+then by the Rule Set. A change of the `kind` `stage` is a date after today on
+which a stage raises the strictest minimum version of the `set` above every
+earlier one, as the [repository policy read](repository-policy.md) announces
+it, and one of the `kind` `waiver_end` is the date on which the waiver of the
+`set` expires while a stage in force then requires it. `minimum_version` is the
+strictest minimum in force from that date on, and `outcome` that of the Rule
+Set in the summary row that starts then, on the evidence of today; `ready` is
+`true` for `met` and `waived`. The list is empty when there is no later change.
+Without the parameter there is no such field. The parameter and the field are
+optional, so adding them keeps the compatibility version.
 
 ## Latest reports
 

@@ -29,6 +29,7 @@ files:
   - src/platform_facts.rs
   - src/repository_overview.rs
   - src/repository_overview.sql
+  - src/overview_details.rs
   - src/repository_selection.rs
   - src/repository_monitoring.rs
   - src/viewer_access.rs
@@ -37,6 +38,7 @@ files:
 depends_on:
   - COMP-0001
   - COMP-0003
+  - COMP-0007
   - COMP-0009
 requirements:
   - REQ-0056
@@ -61,3 +63,5 @@ requirements:
   - REQ-0115
   - REQ-0142
   - REQ-0120
+  - REQ-0179
+  - REQ-0180

@@ -9,6 +9,7 @@ mod support {
     pub mod open_repositories;
     pub mod platform_sync;
     pub mod postgres;
+    pub mod read_schema;
     pub mod rebuilt_current_state;
     pub mod registered_checks;
     pub mod registered_rules;
@@ -25,6 +26,7 @@ use support::http_post::post;
 use support::migrated::{migrated_pool, migrated_postgres};
 use support::open_repositories::open_repositories;
 use support::platform_sync::{access, inventory_entry, post_sync, sync_now, user};
+use support::read_schema::read_validator;
 use support::rebuilt_current_state::rebuild_current_state;
 use support::registered_checks::{RegisteredCheck, attestation_envelope, check_result};
 use support::registered_rules::{check_digest, seed_v2_check};
@@ -2666,14 +2668,7 @@ async fn overview_at(address: SocketAddr, path: &'static str) -> Value {
     let (status, body) = read(address, path).await;
     assert_eq!(status, 200, "{body}");
     let response: Value = serde_json::from_str(&body).expect("overview JSON");
-    let schema = serde_json::from_str(include_str!(
-        "../why/contracts/read/repository-overview.schema.json"
-    ))
-    .unwrap();
-    let validator = jsonschema::options()
-        .should_validate_formats(true)
-        .build(&schema)
-        .unwrap();
+    let validator = read_validator("repository-overview");
     assert!(validator.is_valid(&response), "{response}");
     response
 }
@@ -2976,6 +2971,14 @@ async fn repository_overview_selects_reports_and_uses_covering_heartbeats() {
     assert_eq!(entry["head"]["direct_evidence"], true);
     assert_eq!(entry["latest_check"]["id"], before);
     assert_eq!(entry["latest_check"]["overall"], "FAIL");
+    assert_eq!(
+        entry["latest_check"]["failed_rules"]["total"], 1,
+        "the results of the check are named"
+    );
+    assert_eq!(
+        archived_entry["latest_check"]["failed_rules"],
+        json!({"total": 0, "entries": []})
+    );
     assert_eq!(entry["observed_heads_since_evidence"], 0);
     assert_eq!(
         entry["last_evidence_at"],
@@ -4506,4 +4509,59 @@ async fn history_scope_and_count_reject_invalid_parameters() {
             "{query}"
         );
     }
+}
+
+// @verifies REQ-0059, REQ-0080: the latest check of an entry names the first 10 rules that failed or
+// errored, errors first, with their number, and a hidden repository names none.
+#[tokio::test]
+async fn the_overview_names_the_failed_rules_of_the_latest_check() {
+    let postgres = migrated_postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_service(pool.clone()).await;
+    let repository = "github.com/owner/failing";
+    let mut statuses = vec!["PASS", "FAIL", "WARN", "NOT_RUN", "ERROR"];
+    statuses.extend(["FAIL"; 10]);
+    let mut check = envelope(repository, &["check"], COMMIT, &statuses);
+    check["attestation"]["overall"] = json!("FAIL");
+    check["attestation"]["results"][4]["rule"] = json!({
+        "source": "github.com/standards/rules", "path": "checks", "id": "lint", "version": "1.2",
+        "digest": "sha256:rule"
+    });
+    ingest(address, envelope(repository, &["check"], COMMIT, &["FAIL"])).await;
+    ingest(address, check.clone()).await;
+    ingest(
+        address,
+        envelope(repository, &["pre-push"], COMMIT, &["ERROR"]),
+    )
+    .await;
+    let now = database_now(&pool).await;
+    sync_at(address, "owner/*", now, &[("failing", false)], &[]).await;
+
+    let response = overview(address).await;
+    let failed = &overview_entry(&response, repository)["latest_check"]["failed_rules"];
+    assert_eq!(failed["total"], 12);
+    let entries = failed["entries"].as_array().expect("entries");
+    assert_eq!(entries.len(), 10);
+    assert_eq!(
+        entries[0],
+        json!({
+            "source": "github.com/standards/rules", "path": "checks", "id": "lint",
+            "version": "1.2", "status": "ERROR"
+        })
+    );
+    assert_eq!(
+        entries[1],
+        json!({
+            "source": "", "path": "", "id": check["attestation"]["results"][1]["id"],
+            "version": "", "status": "FAIL"
+        })
+    );
+    let (status, foreign) = tokio::task::spawn_blocking(move || {
+        support::http_get_as::get_as(address, OVERVIEW, &[("X-Viewer-Id", "999")])
+    })
+    .await
+    .expect("the read finishes");
+    assert_eq!(status, 200);
+    let foreign: Value = serde_json::from_str(&foreign).expect("overview JSON");
+    assert_eq!(foreign["repositories"], json!([]));
 }

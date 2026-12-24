@@ -96,6 +96,12 @@ struct Volumes {
 
 const OVERVIEW_BUDGET: Duration = Duration::from_millis(500);
 const REPORT_BUDGET: Duration = Duration::from_secs(5);
+/// The budget of ledger:REQ-0181 for the overview with an addition made on request.
+const OVERVIEW_ADDITION_BUDGET: Duration = Duration::from_secs(5);
+const OVERVIEW_ADDITIONS: [&str; 2] = [
+    "/v1/repositories/overview?verdict=",
+    "/v1/repositories/overview?policy_changes=",
+];
 /// The budget of ledger:REQ-0159 for the read of where a rule failed, which reads the rule's daily
 /// results spread over the whole table without an index over them per rule and day.
 const RULE_FAILURES_BUDGET: Duration = Duration::from_secs(2);
@@ -113,10 +119,15 @@ const READ_BUDGET: Duration = Duration::from_millis(250);
 /// The budget of ledger:REQ-0160 for the latest releases and the release history with the verdict.
 const RELEASE_VERDICT_BUDGET: Duration = Duration::from_secs(1);
 
-/// The budget of ledger:REQ-0063, REQ-0157, REQ-0158 and REQ-0159 for a read: the repository overview, the read of where a rule
+/// The budget of ledger:REQ-0063, REQ-0157, REQ-0158, REQ-0159 and REQ-0181 for a read: the repository overview, the read of where a rule
 /// failed and the reports have their own.
 fn read_budget(uri: &str) -> Duration {
-    if uri.starts_with("/v1/repositories/overview") {
+    if OVERVIEW_ADDITIONS
+        .iter()
+        .any(|addition| uri.starts_with(addition))
+    {
+        OVERVIEW_ADDITION_BUDGET
+    } else if uri.starts_with("/v1/repositories/overview") {
         OVERVIEW_BUDGET
     } else if uri.starts_with("/v1/rules/failures") {
         RULE_FAILURES_BUDGET

@@ -13,7 +13,9 @@ description: >-
   `met` that a required Rule Set has, and the reasons are the Rule Sets that
   are not met, each with its outcome and for a waived one the reason and
   expiry of its waiver, worst first, then by Rule Set source, directory and
-  identifier. A repository with no Rule Set in force must have no summary.
+  identifier. Each failing one must name the first 10 members that keep it from
+  passing in the bound version its outcome rests on, with their number.
+  A repository with no Rule Set in force must have no summary.
   Each entry must also carry the next change of the summary, the row of the
   kept timeline with the earliest date after the read, with that date, its
   worst outcome and its reasons, also when no Rule Set is in force yet, and

@@ -1,0 +1,20 @@
+id: REQ-0181
+name: Latency Budget of the Overview Additions
+area: performance
+description: >-
+  At the scale profile of REQ-0156, the 95th percentile of the repository
+  overview with the later policy changes of REQ-0179 or the verdicts of
+  REQ-0180 must stay within 5 seconds, the budget REQ-0157 gives the reports.
+  Without them, the overview keeps the budget of 500 milliseconds of REQ-0063.
+rationale: >-
+  Both additions evaluate every visible repository in one read, as a report
+  does, and a reader asks for them deliberately, so the overview that every
+  page needs must not pay for them.
+decisions:
+  - DEC-0008
+  - DEC-0009
+  - DEC-0010
+  - DEC-0012
+test_exemption: >-
+  The on-demand read benchmark of REQ-0116 verifies the budgets against a
+  seeded local database independently of the automated test suite.

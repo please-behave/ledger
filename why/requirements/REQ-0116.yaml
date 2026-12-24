@@ -13,7 +13,7 @@ description: >-
   and cursors a consumer uses, and for the commit detail and the push records
   of a pushed commit of the busy repository, it must report the median, the
   95th percentile and the factor of that percentile to its budget of REQ-0063,
-  REQ-0157, REQ-0158, REQ-0159 or REQ-0160, and it must print the query plans
+  REQ-0157, REQ-0158, REQ-0159, REQ-0160 or REQ-0181, and it must print the query plans
   of the reads over budget, and on request of every measured read. It must
   write its report outside the repository, and no report or measured number is
   committed.

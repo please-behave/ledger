@@ -102,18 +102,7 @@ pub async fn cases(
             ));
         }
     }
-    reads.push(uri(
-        "/v1/repositories/overview",
-        [
-            ("policy_source", source.as_str()),
-            ("policy_path", "."),
-            ("policy_ref", "refs/heads/main"),
-            ("assignment", "0"),
-            ("outcome", "met"),
-        ],
-    ));
-    reads.push(uri("/v1/repositories/overview", class_filter(&source)));
-    reads.push(uri("/v1/repositories/overview", TIER));
+    reads.extend(overview_reads(&source));
     let first = uri("/v1/policy-bindings", binding_query);
     let page: Value = serde_json::from_slice(&get(router, &first).await?)?;
     if let Some(before) = page["next_before"].as_str() {
@@ -332,6 +321,25 @@ fn report_reads<'a>(
         [("repository", repository), ("date", today.as_str())],
     ));
     reads
+}
+
+/// The overview filtered by an assignment of the policy with one outcome, by a class and by a custom
+/// property, and with each of its additions.
+fn overview_reads(source: &str) -> Vec<String> {
+    let assignment = [
+        ("policy_source", source),
+        ("policy_path", "."),
+        ("policy_ref", "refs/heads/main"),
+        ("assignment", "0"),
+        ("outcome", "met"),
+    ];
+    vec![
+        uri("/v1/repositories/overview", assignment),
+        uri("/v1/repositories/overview", class_filter(source)),
+        uri("/v1/repositories/overview", TIER),
+        uri("/v1/repositories/overview", [("verdict", "true")]),
+        uri("/v1/repositories/overview", [("policy_changes", "true")]),
+    ]
 }
 
 /// The gold tier of the dataset's custom property `tier`, which a third of all repositories have.

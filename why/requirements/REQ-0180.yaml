@@ -1,0 +1,15 @@
+id: REQ-0180
+name: State the Verdict of the Latest Default-Branch Commit in the Overview
+area: platform
+description: >-
+  On request, the observed head of each entry of the repository overview must
+  carry the verdict that REQ-0171 states for that commit today, without the
+  Rule Sets behind its counts. Without the request, the overview must be
+  unchanged and must add no evaluation to the read.
+rationale: >-
+  A release approver sees across repositories which of them could be released
+  now, without a read per repository.
+decisions:
+  - why:DEC-0050
+  - why:DEC-0066
+  - why:DEC-0069

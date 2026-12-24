@@ -284,13 +284,20 @@ impl World {
             .clone()
     }
 
+    /// The latest check of the overview without its failed rules, which the policy read does not
+    /// name.
     async fn overview_check(&self, repository: &str, viewer: &'static str) -> Value {
-        self.policy_fields("latest_check", viewer)
+        let mut check = self
+            .policy_fields("latest_check", viewer)
             .await
             .into_iter()
             .find(|(name, _)| name == &format!("github.com/{repository}"))
             .expect("the repository is in the overview")
-            .1
+            .1;
+        if let Some(fields) = check.as_object_mut() {
+            fields.remove("failed_rules").expect("the failed rules");
+        }
+        check
     }
 
     async fn detail(&self, repository: &str, viewer: &'static str) -> Vec<Value> {
@@ -766,6 +773,216 @@ async fn the_overview_summarizes_the_worst_outcome_in_force_from_the_kept_timeli
             reason("extra", "missing"), reason("later", "missing")
         ] })
     );
+}
+
+// @verifies REQ-0113, REQ-0080: a failing Rule Set of the summary names the first 10 members of
+// the bound version its outcome rests on that do not pass and their number, none when that version
+// is not registered.
+#[tokio::test]
+async fn a_failing_rule_set_of_the_summary_names_its_members() {
+    let (mut world, _database) = World::start().await;
+    for name in ["few", "many", "unregistered"] {
+        world.repository("acme", name, false, false).await;
+    }
+    world
+        .policy(
+            POLICY,
+            "1.0",
+            json!([assignment("base", &["everyone"], &[(day(-5), "1.0")])]),
+            everyone(),
+        )
+        .await;
+    world.bind("acme", POLICY, "bound").await;
+    world
+        .check(
+            "github.com/acme/few",
+            &[("base", "1.9", true, false), ("base", "1.10", true, false)],
+        )
+        .await;
+    world
+        .check("github.com/acme/many", &[("base", "1.0", true, false)])
+        .await;
+    world
+        .check(
+            "github.com/acme/unregistered",
+            &[("base", "1.0", false, false)],
+        )
+        .await;
+    let member = |id: &str| json!({ "source": SETS, "path": "checks", "id": id, "version": "1.0", "status": "FAIL" });
+    let many: Vec<Value> = (0..12)
+        .map(|number| member(&format!("rule-{number}")))
+        .collect();
+    for (repository, version, members) in [
+        ("github.com/acme/few", "1.9", json!([member("older")])),
+        ("github.com/acme/many", "1.0", json!(many)),
+    ] {
+        sqlx::query(
+            "update repository_current_rule_set_completeness set non_passing_members = $3
+             where repository = $1 and version = $2",
+        )
+        .bind(repository)
+        .bind(version)
+        .bind(members)
+        .execute(&world.pool)
+        .await
+        .expect("name the members");
+    }
+    let summaries = world.summaries("1").await;
+    let members: Vec<(&str, &Value)> = summaries
+        .iter()
+        .map(|(name, policy)| (name.as_str(), &policy["reasons"][0]["members"]))
+        .collect();
+    assert_eq!(
+        members,
+        [
+            (
+                "github.com/acme/few",
+                &json!({ "total": 1, "entries": [member("lint")] })
+            ),
+            (
+                "github.com/acme/many",
+                &json!({ "total": 12, "entries": many[..10] })
+            ),
+            (
+                "github.com/acme/unregistered",
+                &json!({ "total": 0, "entries": [] })
+            )
+        ]
+    );
+    assert_eq!(world.summaries("2").await.len(), 0);
+}
+
+// @verifies REQ-0059: an entry states whether the custom properties of its repository are known.
+#[tokio::test]
+async fn the_overview_states_whether_the_custom_properties_are_known() {
+    let (world, _database) = World::start().await;
+    for name in ["known", "silent", "unknown"] {
+        world.repository("acme", name, false, false).await;
+    }
+    world
+        .properties("acme", "known", json!({ "tier": "gold" }), "known")
+        .await;
+    world
+        .properties("acme", "unknown", json!({}), "unknown")
+        .await;
+    let coverage: Vec<Value> = world
+        .policy_fields("properties_coverage", "1")
+        .await
+        .into_iter()
+        .map(|(_, coverage)| coverage)
+        .collect();
+    assert_eq!(coverage, [json!("known"), Value::Null, json!("unknown")]);
+}
+
+/// A change of the overview's `policy_changes`.
+fn change(date: &str, kind: &str, set: &str, minimum: &str, outcome: &str) -> Value {
+    json!({
+        "date": date, "kind": kind, "set": rule_set(set), "minimum_version": minimum,
+        "outcome": outcome, "ready": matches!(outcome, "met" | "waived")
+    })
+}
+
+// @verifies REQ-0179, REQ-0080: on request each visible repository lists every later stage that
+// raises a minimum and every waiver end under a stage in force, with the outcome from then on.
+#[tokio::test]
+async fn the_overview_lists_every_later_policy_change_on_request() {
+    let (mut world, _database) = World::start().await;
+    for name in ["changing", "settled", "waived"] {
+        world.repository("acme", name, false, false).await;
+    }
+    world.repository("steady", "calm", false, false).await;
+    world
+        .waiving_policy(
+            POLICY,
+            "1.0",
+            json!([
+                assignment(
+                    "base",
+                    &["everyone"],
+                    &[(day(-5), "1.0"), (day(10), "2.0"), (day(20), "3.0")]
+                ),
+                // Weaker than the other assignment on its date, so it changes nothing.
+                assignment("base", &["everyone"], &[(day(15), "1.5")]),
+                assignment("extra", &["everyone"], &[(day(10), "1.0")]),
+                assignment("late", &["everyone"], &[(day(30), "1.0")])
+            ]),
+            everyone(),
+            json!([
+                waiver("waived", "base", "Replaced soon.", &day(12)),
+                // Ends before a stage requires the Rule Set.
+                waiver("waived", "late", "Not needed yet.", &day(4))
+            ]),
+        )
+        .await;
+    world
+        .policy(
+            STEADY,
+            "1.0",
+            json!([assignment("base", &["everyone"], &[(day(-5), "1.0")])]),
+            everyone(),
+        )
+        .await;
+    world.bind("acme", POLICY, "bound").await;
+    world.bind("steady", STEADY, "bound").await;
+    let every = [
+        ("base", "3.0", true, true),
+        ("extra", "1.0", true, true),
+        ("late", "1.0", true, true),
+    ];
+    world
+        .check("github.com/acme/changing", &[("base", "2.0", true, true)])
+        .await;
+    world.check("github.com/acme/settled", &every).await;
+    world
+        .check("github.com/acme/waived", &[("base", "1.0", true, true)])
+        .await;
+    world.check("github.com/steady/calm", &every).await;
+    keep_policy_requirements(&world.pool)
+        .await
+        .expect("keep the requirements");
+
+    let read = world
+        .read(
+            "/v1/repositories/overview?policy_changes=true".to_owned(),
+            "1",
+        )
+        .await;
+    let changes: Vec<&Value> = read["repositories"]
+        .as_array()
+        .expect("repositories")
+        .iter()
+        .map(|entry| &entry["policy_changes"])
+        .collect();
+    let stages = |base: &str, last: &str, other: &str| {
+        json!([
+            change(&day(10), "stage", "base", "2.0", base),
+            change(&day(10), "stage", "extra", "1.0", other),
+            change(&day(20), "stage", "base", "3.0", last),
+            change(&day(30), "stage", "late", "1.0", other)
+        ])
+    };
+    assert_eq!(changes[0], &stages("met", "outdated", "missing"));
+    assert_eq!(changes[1], &stages("met", "met", "met"));
+    assert_eq!(
+        changes[2],
+        &json!([
+            change(&day(10), "stage", "base", "2.0", "waived"),
+            change(&day(10), "stage", "extra", "1.0", "missing"),
+            change(&day(12), "waiver_end", "base", "2.0", "outdated"),
+            change(&day(20), "stage", "base", "3.0", "outdated"),
+            change(&day(30), "stage", "late", "1.0", "missing")
+        ])
+    );
+    assert_eq!(changes[3], &json!([]));
+    let foreign = world
+        .read(
+            "/v1/repositories/overview?policy_changes=true".to_owned(),
+            "2",
+        )
+        .await;
+    assert_eq!(foreign["repositories"], json!([]));
+    let without = world.overview_entry("acme/changing").await;
+    assert!(without.get("policy_changes").is_none());
 }
 
 // @verifies REQ-0113: the summary of a repository the viewer cannot see is not read.

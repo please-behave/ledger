@@ -9,6 +9,7 @@ mod deployment_fact;
 pub mod healthcheck;
 pub mod http;
 pub mod migration_checks;
+mod overview_details;
 pub mod platform_facts;
 mod policies_as_of;
 mod policy_bindings;

@@ -1,9 +1,14 @@
 use crate::config::OverviewConfig;
+use crate::database;
+use crate::overview_details::{self, FailingSets, Named};
+use crate::policy_changes::{self, PolicyChange as LaterChange};
 use crate::repository_selection::{SelectionFilters, repository_selection_sql};
 use crate::viewer_access::{Visibility, visible_repositories_sql};
 use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, PgPool, types::Json};
+use serde_json::Value;
+use sqlx::{FromRow, PgConnection, PgPool, types::Json};
+use std::collections::HashMap;
 
 #[derive(Serialize)]
 pub(crate) struct RepositoryOverview {
@@ -30,6 +35,9 @@ struct RepositoryEntry {
     head: Option<ObservedHead>,
     policy: Option<PolicySummary>,
     policy_next: Option<PolicyChange>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    policy_changes: Option<Vec<LaterChange>>,
+    properties_coverage: Option<String>,
     since: Option<DateTime<Utc>>,
     pending_since: Option<DateTime<Utc>>,
     pending_age_seconds: Option<i64>,
@@ -115,6 +123,7 @@ struct CheckVerdict {
     commit: String,
     overall: String,
     received_at: DateTime<Utc>,
+    failed_rules: Named,
 }
 
 #[derive(Serialize)]
@@ -124,6 +133,8 @@ struct ObservedHead {
     committed_at: DateTime<Utc>,
     observed_at: DateTime<Utc>,
     direct_evidence: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    verdict: Option<Value>,
 }
 
 #[derive(Serialize)]
@@ -148,6 +159,8 @@ struct PolicyReason {
     reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     expires: Option<NaiveDate>,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    members: Option<Named>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -204,6 +217,7 @@ struct RepositoryFacts {
     deployment_name: Option<String>,
     deployment_received_at: Option<DateTime<Utc>>,
     ownership_file: Option<String>,
+    properties_coverage: Option<String>,
     #[sqlx(flatten)]
     monitoring: CurrentSetting,
     #[sqlx(flatten)]
@@ -223,6 +237,7 @@ impl RepositoryFacts {
                 commit,
                 overall,
                 received_at,
+                failed_rules: Named::none(),
             });
         let head = self
             .head_branch
@@ -235,6 +250,7 @@ impl RepositoryFacts {
                     committed_at,
                     observed_at,
                     direct_evidence: self.observed_heads_since_evidence == 0,
+                    verdict: None,
                 },
             );
         let last_evidence_at = latest_check.as_ref().map(|check| check.received_at);
@@ -294,6 +310,8 @@ impl RepositoryFacts {
                     outcome,
                     reasons,
                 }),
+            policy_changes: None,
+            properties_coverage: self.properties_coverage,
             since,
             pending_since,
             pending_age_seconds,
@@ -431,6 +449,105 @@ macro_rules! selection_filtered {
     };
 }
 
+/// What the overview adds to each entry on request.
+#[derive(Clone, Copy)]
+pub(crate) struct Additions {
+    pub verdict: bool,
+    pub policy_changes: bool,
+}
+
+/// Names the failed rules of each latest check and the members of each failing Rule Set.
+async fn name_failures(
+    connection: &mut PgConnection,
+    entries: &mut [RepositoryEntry],
+) -> Result<(), sqlx::Error> {
+    let checks: Vec<String> = entries
+        .iter()
+        .filter_map(|entry| entry.latest_check.as_ref())
+        .map(|check| check.id.clone())
+        .collect();
+    let mut failed_rules = overview_details::failed_rules(connection, &checks).await?;
+    let mut failing = FailingSets::default();
+    for entry in entries.iter() {
+        for reason in entry.policy.iter().flat_map(|policy| &policy.reasons) {
+            if reason.outcome == "failing" {
+                let set = &reason.set;
+                failing.push(&entry.repository, &set.source, &set.path, &set.id);
+            }
+        }
+    }
+    let mut members = failing.members(connection).await?;
+    let mut position = 0;
+    for entry in entries {
+        if let Some(check) = &mut entry.latest_check
+            && let Some(named) = failed_rules.remove(&check.id)
+        {
+            check.failed_rules = named;
+        }
+        for reason in entry
+            .policy
+            .iter_mut()
+            .flat_map(|policy| &mut policy.reasons)
+        {
+            if reason.outcome == "failing" {
+                position += 1;
+                reason.members = Some(members.remove(&position).unwrap_or_else(Named::none));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Lists every later change of the requirements of each entry.
+async fn list_policy_changes(
+    connection: &mut PgConnection,
+    entries: &mut [RepositoryEntry],
+) -> Result<(), sqlx::Error> {
+    let repositories: Vec<String> = entries
+        .iter()
+        .filter(|entry| entry.policy_next.is_some())
+        .map(|entry| entry.repository.clone())
+        .collect();
+    let mut changes: HashMap<String, Vec<LaterChange>> = HashMap::new();
+    for change in policy_changes::all(connection, &repositories).await? {
+        changes
+            .entry(change.repository.clone())
+            .or_default()
+            .push(change);
+    }
+    for entry in entries {
+        entry.policy_changes = Some(changes.remove(&entry.repository).unwrap_or_default());
+    }
+    Ok(())
+}
+
+/// The commits whose verdicts one statement evaluates: its cost per commit grows with their number.
+const VERDICT_BATCH: usize = 250;
+
+/// States the verdict that the observed head of each entry would get today.
+async fn state_head_verdicts(
+    connection: &mut PgConnection,
+    entries: &mut [RepositoryEntry],
+) -> Result<(), sqlx::Error> {
+    let today = database::today(&mut *connection).await?;
+    let commits: Vec<_> = entries
+        .iter()
+        .filter_map(|entry| {
+            let head = entry.head.as_ref()?;
+            Some((entry.repository.clone(), head.commit.clone(), today))
+        })
+        .collect();
+    let mut verdicts = Vec::with_capacity(commits.len());
+    for batch in commits.chunks(VERDICT_BATCH) {
+        verdicts.extend(database::verdicts(&mut *connection, batch, false).await?);
+    }
+    let heads = entries.iter_mut().filter_map(|entry| entry.head.as_mut());
+    for (head, verdict) in heads.zip(verdicts) {
+        head.verdict = Some(verdict);
+    }
+    Ok(())
+}
+
 pub(crate) async fn read(
     pool: &PgPool,
     config: &OverviewConfig,
@@ -438,6 +555,7 @@ pub(crate) async fn read(
     visible: Visibility,
     filter: Option<&AssignmentFilter>,
     selection: &SelectionFilters,
+    additions: Additions,
 ) -> Result<RepositoryOverview, sqlx::Error> {
     let [
         class_source,
@@ -447,6 +565,10 @@ pub(crate) async fn read(
         property,
         value,
     ] = selection.parameters();
+    // One snapshot for the entries and what is added to them.
+    let mut transaction = pool
+        .begin_with("begin isolation level repeatable read, read only")
+        .await?;
     let rows: Vec<RepositoryFacts> = match filter {
         None => {
             sqlx::query_as(concat!(
@@ -465,7 +587,7 @@ pub(crate) async fn read(
             .bind(class_id)
             .bind(property)
             .bind(value)
-            .fetch_all(pool)
+            .fetch_all(&mut *transaction)
             .await?
         }
         // The repositories of the assignment replace the visible ones, so the rest of the
@@ -506,7 +628,7 @@ pub(crate) async fn read(
             .bind(&filter.reference)
             .bind(filter.position)
             .bind(&filter.outcome)
-            .fetch_all(pool)
+            .fetch_all(&mut *transaction)
             .await?
         }
     };
@@ -515,14 +637,24 @@ pub(crate) async fn read(
         .filter(|facts| !facts.archived)
         .filter_map(|facts| facts.completed_at)
         .min();
+    let heartbeat = Heartbeat {
+        completed_at: oldest_sync,
+        // Without a covering heartbeat the summary is stale at any time.
+        stale: rows
+            .first()
+            .is_none_or(|facts| stale(oldest_sync, facts.now, config)),
+    };
+    let mut repositories: Vec<_> = rows.into_iter().map(|facts| facts.entry(config)).collect();
+    name_failures(&mut transaction, &mut repositories).await?;
+    if additions.policy_changes {
+        list_policy_changes(&mut transaction, &mut repositories).await?;
+    }
+    if additions.verdict {
+        state_head_verdicts(&mut transaction, &mut repositories).await?;
+    }
+    transaction.commit().await?;
     Ok(RepositoryOverview {
-        heartbeat: Heartbeat {
-            completed_at: oldest_sync,
-            // Without a covering heartbeat the summary is stale at any time.
-            stale: rows
-                .first()
-                .is_none_or(|facts| stale(oldest_sync, facts.now, config)),
-        },
-        repositories: rows.into_iter().map(|facts| facts.entry(config)).collect(),
+        heartbeat,
+        repositories,
     })
 }

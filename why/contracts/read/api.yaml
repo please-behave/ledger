@@ -209,6 +209,9 @@ contracts:
       - REQ-0088
       - REQ-0113
       - REQ-0115
+      - REQ-0179
+      - REQ-0180
+      - REQ-0181
   - id: CON-0026
     name: Commit Detail
     document: commit-detail.md

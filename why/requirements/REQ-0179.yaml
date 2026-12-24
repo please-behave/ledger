@@ -1,0 +1,20 @@
+id: REQ-0179
+name: List the Later Policy Changes of Each Repository in the Overview
+area: policies
+description: >-
+  On request, each entry of the repository overview must list every later change
+  of what the current policies require of the repository: each date after today
+  on which a stage raises the strictest minimum version of a Rule Set above
+  every earlier one, and each on which the waiver of a Rule Set ends that a
+  stage in force on that date requires, with its kind, the Rule Set, the minimum
+  version in force from then on and the outcome that the kept summary of that
+  date (REQ-0112) states for it. Without the request, the overview must be
+  unchanged and must add no evaluation to the read.
+rationale: >-
+  A person who prepares repositories for announced stages and ending waivers
+  sees all of them across repositories, not only the next one.
+decisions:
+  - DEC-0008
+  - why:DEC-0066
+  - why:DEC-0046
+  - why:DEC-0069

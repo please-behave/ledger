@@ -5,8 +5,9 @@ description: >-
   The ledger must serve one overview entry per non-archived inventory
   repository the viewer can see (REQ-0080). It must include archived
   inventory repositories only on explicit request and expose the archive flag
-  on every entry. Each entry includes its latest check verdict, release and deployment
-  as a subject where available, and the start of the interval of REQ-0121 in
+  on every entry. Each entry includes its latest check verdict with the first
+  10 rules that failed or errored in it and their number, release and deployment
+  as a subject where available, whether its custom properties are known, and the start of the interval of REQ-0121 in
   which its status holds, or null without one or with a stale heartbeat.
 rationale: >-
   One read lets consumers see the inventory and latest reports across

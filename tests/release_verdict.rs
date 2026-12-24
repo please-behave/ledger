@@ -1257,6 +1257,44 @@ async fn a_commit_verdict_names_the_next_change() {
     );
 }
 
+// @verifies REQ-0180, REQ-0080: the overview states the verdict of the observed head of each
+// visible repository only on request, the one the commit verdict states without its sets.
+#[tokio::test]
+async fn the_overview_states_the_verdict_of_the_head_on_request() {
+    let world = staged_world(false).await;
+    sqlx::query(
+        "insert into repository_current_heads
+             (platform, host, owner, name, branch, commit_sha, committed_at, observed_at)
+         select platform, host, owner, name, 'main', $1, now(), now() from repository_inventory",
+    )
+    .bind(sha('2'))
+    .execute(&world.pool)
+    .await
+    .expect("observe the heads");
+    let overview = world
+        .read("/v1/repositories/overview?verdict=true".into())
+        .await;
+    let entries = overview["repositories"].as_array().expect("entries");
+    assert_eq!(entries.len(), 1, "the hidden repository is not listed");
+    let mut verdict = world.commit_verdict(A, &sha('2')).await;
+    for field in ["day", "next", "sets"] {
+        verdict
+            .as_object_mut()
+            .expect("a verdict")
+            .remove(field)
+            .expect(field);
+    }
+    assert_eq!(verdict["state"], "full");
+    assert_eq!(entries[0]["head"]["verdict"], verdict);
+    let without = world.read("/v1/repositories/overview".into()).await;
+    let head = &without["repositories"][0]["head"];
+    assert!(head.is_object() && head.get("verdict").is_none(), "{head}");
+    for query in ["verdict=false", "verdict=", "verdict=true&verdict=true"] {
+        let path = format!("/v1/repositories/overview?{query}");
+        assert_eq!(world.read_as(VIEWER, path).await.0, 400, "{query}");
+    }
+}
+
 /// The target, version or commit and state of the verdict of each entry.
 fn deployed(entries: &Value) -> Vec<(&str, &str, &str)> {
     entries
