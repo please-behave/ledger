@@ -1,0 +1,17 @@
+id: REQ-0177
+name: State Whether a Deployed Commit Was Evidenced in Full
+area: deployments
+description: >-
+  For a deployment, the ledger must state on request the verdict that REQ-0147
+  states for a release, for the deployed commit and the day on which the ledger
+  received the deployment. The verdict is `not_knowable` when the commit is not
+  known because the release of the reported version is not recorded. The
+  deployments of one read are evaluated together, once per repository and day.
+rationale: >-
+  A reader sees whether what runs met what its policies required when it was
+  deployed, also when a target runs a commit that was never released or was
+  released on another day.
+decisions:
+  - why:DEC-0061
+  - why:DEC-0067
+  - why:DEC-0065

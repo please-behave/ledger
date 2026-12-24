@@ -5,6 +5,7 @@ use crate::config::{OverviewConfig, TimeZone};
 use crate::deployment_fact::{DeploymentFact, DeploymentOutcome};
 use crate::migration_checks;
 use crate::platform_facts;
+use crate::policy_changes;
 use crate::policy_normalization;
 use crate::policy_registration::{Policy, PolicySource};
 use crate::policy_requirements;
@@ -23,7 +24,10 @@ use serde_json::value::RawValue;
 use sqlx::migrate::{Migrate, Migration, Migrator};
 use sqlx::postgres::PgPoolOptions;
 use sqlx::types::Json;
-use sqlx::{AssertSqlSafe, Connection, FromRow, PgConnection, PgPool, Postgres, Row, Transaction};
+use sqlx::{
+    AssertSqlSafe, Connection, FromRow, PgConnection, PgExecutor, PgPool, Postgres, Row,
+    Transaction,
+};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 use uuid::Uuid;
@@ -156,9 +160,9 @@ async fn is_known(url: &str, time_zone: &TimeZone) -> Result<bool, sqlx::Error> 
 }
 
 /// The current day.
-pub(crate) async fn today(pool: &PgPool) -> Result<chrono::NaiveDate, sqlx::Error> {
+pub(crate) async fn today(executor: impl PgExecutor<'_>) -> Result<chrono::NaiveDate, sqlx::Error> {
     sqlx::query_scalar("select current_date")
-        .fetch_one(pool)
+        .fetch_one(executor)
         .await
 }
 
@@ -2098,21 +2102,18 @@ impl VerdictRow {
         }
         verdict
     }
-
-    /// The verdict of a release, whose sets do not name their members.
-    fn release_verdict(&self, with_sets: bool) -> Value {
-        let mut verdict = self.verdict(with_sets);
-        if let Some(sets) = verdict.get_mut("sets").and_then(Value::as_array_mut) {
-            for set in sets.iter_mut().filter_map(Value::as_object_mut) {
-                set.remove("non_passing_members");
-            }
-        }
-        verdict
-    }
 }
 
-/// The verdict that a release of the commit would get if the ledger received it on `day`, or
-/// without a repository the verdict that says nothing.
+/// The verdict of a commit nothing is known about.
+fn unknown_verdict() -> Value {
+    serde_json::json!({
+        "state": "not_knowable", "required": null, "met": null, "waived": null
+    })
+}
+
+/// The verdict that a release of the commit would get if the ledger received it on `day`, today,
+/// with the next change of the requirements and the state on that day, or without a repository the
+/// verdict that says nothing.
 pub(crate) async fn commit_verdict(
     pool: &PgPool,
     repository: Option<&str>,
@@ -2127,22 +2128,41 @@ pub(crate) async fn commit_verdict(
         }
         None => None,
     };
+    let next = match (repository, &row) {
+        (Some(repository), Some(row)) if !row.not_knowable => {
+            next_verdict(pool, repository, commit).await?
+        }
+        _ => Value::Null,
+    };
     let mut verdict = row.map_or_else(
         || {
-            serde_json::json!({
-                "state": "not_knowable", "required": null, "met": null, "waived": null,
-                "sets": null
-            })
+            let mut verdict = unknown_verdict();
+            verdict["sets"] = Value::Null;
+            verdict
         },
         |row| row.verdict(true),
     );
     verdict["day"] = day.to_string().into();
+    verdict["next"] = next;
     Ok(verdict)
+}
+
+/// The next day on which the requirements of the repository change, with its changes and the state
+/// of the verdict of the commit then, or null without one.
+async fn next_verdict(pool: &PgPool, repository: &str, commit: &str) -> Result<Value, sqlx::Error> {
+    let Some((date, changes)) = policy_changes::next(pool, repository).await? else {
+        return Ok(Value::Null);
+    };
+    let commits = [(repository.to_owned(), commit.to_owned(), date)];
+    let verdicts = verdicts(pool, &commits, false).await?;
+    Ok(verdicts.first().map_or(Value::Null, |verdict| {
+        serde_json::json!({ "date": date, "state": verdict["state"], "changes": changes })
+    }))
 }
 
 /// The verdict of each `(repository, commit, day)`, evaluated for all of them together.
 async fn verdict_rows(
-    pool: &PgPool,
+    executor: impl PgExecutor<'_>,
     repositories: &[String],
     commits: &[String],
     days: &[chrono::NaiveDate],
@@ -2151,8 +2171,37 @@ async fn verdict_rows(
         .bind(repositories)
         .bind(commits)
         .bind(days)
-        .fetch_all(pool)
+        .fetch_all(executor)
         .await
+}
+
+/// The verdict of each `(repository, commit, day)` in order, evaluating each repository and day
+/// once, with the list of the required Rule Sets behind it when `with_sets`.
+pub(crate) async fn verdicts(
+    executor: impl PgExecutor<'_>,
+    commits: &[(String, String, chrono::NaiveDate)],
+    with_sets: bool,
+) -> Result<Vec<Value>, sqlx::Error> {
+    let repositories: Vec<String> = commits.iter().map(|commit| commit.0.clone()).collect();
+    let shas: Vec<String> = commits.iter().map(|commit| commit.1.clone()).collect();
+    let days: Vec<chrono::NaiveDate> = commits.iter().map(|commit| commit.2).collect();
+    let rows = verdict_rows(executor, &repositories, &shas, &days).await?;
+    let rows: HashMap<(&str, &str, chrono::NaiveDate), &VerdictRow> = rows
+        .iter()
+        .map(|row| {
+            (
+                (row.repository.as_str(), row.commit_sha.as_str(), row.day),
+                row,
+            )
+        })
+        .collect();
+    Ok(commits
+        .iter()
+        .map(|(repository, commit, day)| {
+            rows.get(&(repository.as_str(), commit.as_str(), *day))
+                .map_or_else(unknown_verdict, |row| row.verdict(with_sets))
+        })
+        .collect())
 }
 
 /// States the verdict of every given release, evaluating each repository and day once, with the
@@ -2163,28 +2212,19 @@ pub(crate) async fn add_release_verdicts<'a>(
     with_sets: bool,
 ) -> Result<(), sqlx::Error> {
     let mut releases: Vec<&mut Release> = releases.into_iter().collect();
-    let mut repositories = Vec::with_capacity(releases.len());
-    let mut commits = Vec::with_capacity(releases.len());
-    let mut days = Vec::with_capacity(releases.len());
-    for release in &releases {
-        repositories.push(release.repository.clone());
-        commits.push(release.commit.clone());
-        days.push(release.day);
-    }
-    let verdicts = verdict_rows(pool, &repositories, &commits, &days).await?;
-    let verdicts: HashMap<(&str, &str, chrono::NaiveDate), Value> = verdicts
+    let commits: Vec<_> = releases
         .iter()
-        .map(|row| {
+        .map(|release| {
             (
-                (row.repository.as_str(), row.commit_sha.as_str(), row.day),
-                row.release_verdict(with_sets),
+                release.repository.clone(),
+                release.commit.clone(),
+                release.day,
             )
         })
         .collect();
-    for (release, day) in releases.iter_mut().zip(days) {
-        release.verdict = verdicts
-            .get(&(release.repository.as_str(), release.commit.as_str(), day))
-            .cloned();
+    let verdicts = verdicts(pool, &commits, with_sets).await?;
+    for (release, verdict) in releases.iter_mut().zip(verdicts) {
+        release.verdict = Some(verdict);
     }
     Ok(())
 }
@@ -2385,7 +2425,7 @@ pub(crate) async fn release_page(
 }
 
 #[derive(Serialize, FromRow)]
-pub(crate) struct DeploymentSummary {
+pub(crate) struct Deployment {
     id: String,
     target: Json<Value>,
     repository: String,
@@ -2393,8 +2433,46 @@ pub(crate) struct DeploymentSummary {
     reported_commit: Option<String>,
     commit: Option<String>,
     received_at: String,
+    #[serde(skip)]
+    day: chrono::NaiveDate,
     sender: String,
     auth_method: String,
+    #[sqlx(skip)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    verdict: Option<Value>,
+}
+
+/// States the verdict of the commit of every given deployment on the day the ledger received it,
+/// evaluating each repository and day once.
+pub(crate) async fn add_deployment_verdicts<'a>(
+    pool: &PgPool,
+    deployments: impl IntoIterator<Item = &'a mut Deployment>,
+) -> Result<(), sqlx::Error> {
+    let (known, unknown): (Vec<_>, Vec<_>) = deployments
+        .into_iter()
+        .partition(|deployment| deployment.commit.is_some());
+    let commits: Vec<_> = known
+        .iter()
+        .filter_map(|deployment| {
+            let commit = deployment.commit.clone()?;
+            Some((deployment.repository.clone(), commit, deployment.day))
+        })
+        .collect();
+    let verdicts = verdicts(pool, &commits, false).await?;
+    for (deployment, verdict) in known.into_iter().zip(verdicts) {
+        deployment.verdict = Some(verdict);
+    }
+    for deployment in unknown {
+        deployment.verdict = Some(unknown_verdict());
+    }
+    Ok(())
+}
+
+#[derive(Serialize, FromRow)]
+pub(crate) struct DeploymentSummary {
+    #[serde(flatten)]
+    #[sqlx(flatten)]
+    pub deployment: Deployment,
     state: String,
     evidence: Option<Json<Value>>,
 }
@@ -2452,7 +2530,7 @@ pub(crate) async fn deployment_page(
             r#"select d.id::text as id, json_build_object('owner', d.sender, 'name', d.target_name) as target,
                       d.repository, d.version, d.reported_commit, d.commit_sha as commit,
                       to_char(d.received_at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as received_at,
-                      d.sender, d.auth_method,
+                      d.received_at::date as day, d.sender, d.auth_method,
                       case when d.commit_sha is null then 'release_not_recorded'
                            when a.id is null then 'no_evidence'
                            else 'evidence' end as state,

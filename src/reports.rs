@@ -1078,6 +1078,46 @@ pub(crate) async fn releases(
     }))
 }
 
+/// The most deployments that the read of the deployments of a scope lists; it states how many there
+/// are.
+pub(crate) const MAX_DEPLOYMENTS: i64 = 500;
+
+#[derive(FromRow, Serialize)]
+struct DeploymentRow {
+    #[serde(flatten)]
+    #[sqlx(flatten)]
+    deployment: database::Deployment,
+    current: bool,
+    #[serde(skip)]
+    total: i64,
+}
+
+/// The deployment events of the repositories of a scope received within a period, those replaced
+/// since included, newest first, at most `MAX_DEPLOYMENTS`, each with its verdict, and their
+/// number.
+pub(crate) async fn deployments(
+    pool: &PgPool,
+    scope: &Scope,
+    period: &Period,
+    visible: Visibility,
+) -> Result<Value, sqlx::Error> {
+    let mut rows: Vec<DeploymentRow> = bind_report(
+        report_statement!("report_deployments.sql"),
+        visible,
+        scope,
+        period,
+    )
+    .bind(MAX_DEPLOYMENTS)
+    .try_map(|row| DeploymentRow::from_row(&row))
+    .fetch_all(pool)
+    .await?;
+    database::add_deployment_verdicts(pool, rows.iter_mut().map(|row| &mut row.deployment)).await?;
+    Ok(json!({
+        "total": rows.first().map_or(0, |row| row.total),
+        "entries": rows,
+    }))
+}
+
 /// The most entries of a ranked list of a report; the report states how many there are.
 pub(crate) const MAX_RANKED: i64 = 100;
 

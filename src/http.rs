@@ -89,6 +89,7 @@ fn router_with_policy_limits(
         .route("/v1/releases/latest", get(latest_releases))
         .route("/v1/releases/detail", get(release_detail))
         .route("/v1/reports/releases", get(releases_report))
+        .route("/v1/reports/deployments", get(deployments_report))
         .route(
             "/v1/reports/rule-set-versions",
             get(rule_set_versions_report),
@@ -896,11 +897,7 @@ fn history_scope(
         }
         _ => return Err(StatusCode::BAD_REQUEST),
     };
-    filters.mine = match parameters.remove("mine").as_deref() {
-        None => false,
-        Some("true") => true,
-        Some(_) => return Err(StatusCode::BAD_REQUEST),
-    };
+    filters.mine = requested(parameters.remove("mine").as_deref())?;
     filters.period = match (parameters.remove("from"), parameters.remove("to")) {
         (None, None) => None,
         (Some(from), Some(to)) => {
@@ -942,6 +939,15 @@ fn history_rule(
         }))
     } else {
         Err(StatusCode::BAD_REQUEST)
+    }
+}
+
+/// Whether an optional parameter that takes no value but `true` is given.
+fn requested(flag: Option<&str>) -> Result<bool, StatusCode> {
+    match flag {
+        None => Ok(false),
+        Some("true") => Ok(true),
+        Some(_) => Err(StatusCode::BAD_REQUEST),
     }
 }
 
@@ -1387,6 +1393,7 @@ struct DeploymentPage {
     repository: Option<RepositoryIdentity>,
     limit: Option<i64>,
     before: Option<i64>,
+    verdict: Option<String>,
 }
 
 async fn deployments(
@@ -1401,9 +1408,20 @@ async fn deployments(
         return Err(StatusCode::BAD_REQUEST);
     }
     let limit = page_limit(page.limit)?;
-    paged_response(
-        database::deployment_page(&pool, repository, page.before, limit, visible.0).await,
-    )
+    let verdict = requested(page.verdict.as_deref())?;
+    let mut result =
+        database::deployment_page(&pool, repository, page.before, limit, visible.0).await;
+    if verdict
+        && let Ok(Some(summaries)) = &mut result
+        && let Err(error) = database::add_deployment_verdicts(
+            &pool,
+            summaries.iter_mut().map(|summary| &mut summary.deployment),
+        )
+        .await
+    {
+        return Err(read_failure(&error));
+    }
+    paged_response(result)
 }
 
 #[derive(Deserialize)]
@@ -1521,13 +1539,8 @@ impl ReportQuery {
             return Err(StatusCode::BAD_REQUEST);
         }
         let period = report_period(&self.from, &self.to, self.include_archived)?;
-        let selected = |flag: Option<String>| match flag.as_deref() {
-            None => Ok(false),
-            Some("true") => Ok(true),
-            Some(_) => Err(StatusCode::BAD_REQUEST),
-        };
-        let all = selected(self.all)?;
-        let mine = selected(self.mine)?;
+        let all = requested(self.all.as_deref())?;
+        let mine = requested(self.mine.as_deref())?;
         let filters = selection_filters(
             (
                 self.class_source,
@@ -1773,6 +1786,18 @@ async fn releases_report(
 ) -> Result<Json<Value>, StatusCode> {
     let (scope, period) = query.parse_repositories(&pool).await?;
     reports::releases(&pool, &scope, &period, visible.0)
+        .await
+        .map(Json)
+        .map_err(|error| read_failure(&error))
+}
+
+async fn deployments_report(
+    State(pool): State<PgPool>,
+    visible: Visible,
+    Query(query): Query<ReportQuery>,
+) -> Result<Json<Value>, StatusCode> {
+    let (scope, period) = query.parse_repositories(&pool).await?;
+    reports::deployments(&pool, &scope, &period, visible.0)
         .await
         .map(Json)
         .map_err(|error| read_failure(&error))

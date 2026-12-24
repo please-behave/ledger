@@ -12,6 +12,7 @@ pub mod migration_checks;
 pub mod platform_facts;
 mod policies_as_of;
 mod policy_bindings;
+mod policy_changes;
 mod policy_evaluation;
 pub mod policy_normalization;
 mod policy_registration;

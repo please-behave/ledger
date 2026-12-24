@@ -128,6 +128,19 @@
         "reasons": { "$ref": "#/$defs/policy_reasons" }
       }
     },
+    "policy_change": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["date", "kind", "set", "minimum_version", "outcome", "ready"],
+      "properties": {
+        "date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "kind": { "enum": ["stage", "waiver_end"] },
+        "set": { "$ref": "#/$defs/policy_reasons/items/properties/set" },
+        "minimum_version": { "$ref": "../ingest/rule-set-registration.schema.json#/$defs/version" },
+        "outcome": { "$ref": "#/$defs/policy_outcome" },
+        "ready": { "type": "boolean" }
+      }
+    },
     "policy_outcome": { "enum": ["no_evidence", "missing", "outdated", "failing", "waived", "met"] },
     "policy_reasons": {
       "type": "array",

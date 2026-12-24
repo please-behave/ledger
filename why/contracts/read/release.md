@@ -33,6 +33,12 @@ required, and `null` when the state is `not_knowable`. Each entry has:
 | `met` | Whether the Rule Set counts as met: not waived, and the bound version is complete and at or above the minimum. |
 | `bound` | What the check attestation of the release commit binds of the Rule Set: the `version`, and whether it is `complete`, judged against the registrations when the read runs, or `null` when it binds none. Of several bound versions, it is the one the policy evaluation takes: one at or above the minimum first, then a complete one, then the highest. |
 
+A set that is failing, that is not waived and whose bound version is at or
+above the minimum but not complete, also has `non_passing_members` as the
+[commit evidence](commit-evidence.md) names them; the list is empty when the
+bound version is not registered. No other set has the field. It is optional in
+the schema, so adding it keeps the compatibility version.
+
 `required` is the length of the list, `waived` the entries with a waiver and
 `met` those that are met. A client derives its own words for the entries from
 these facts. The read leaves stored data unchanged.

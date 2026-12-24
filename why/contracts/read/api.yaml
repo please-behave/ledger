@@ -192,6 +192,7 @@ contracts:
       - REQ-0078
       - REQ-0080
       - REQ-0117
+      - REQ-0177
   - id: CON-0024
     name: Repository Overview
     document: repository-overview.md
@@ -510,3 +511,15 @@ contracts:
       - REQ-0080
       - REQ-0117
       - REQ-0171
+  - id: CON-0058
+    name: Deployments of a Scope in a Period
+    document: deployments-report.md
+    schema: deployments-report.schema.json
+    requirements:
+      - REQ-0063
+      - REQ-0156
+      - REQ-0157
+      - REQ-0078
+      - REQ-0080
+      - REQ-0177
+      - REQ-0178

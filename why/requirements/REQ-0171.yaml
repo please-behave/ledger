@@ -5,12 +5,15 @@ description: >-
   For a repository and a commit, the ledger must state the verdict that a
   release of exactly this commit would get if it were received today, as
   REQ-0147 states it, and name for each failing Rule Set the members that do
-  not pass. For a repository the viewer cannot see or an unknown one, the
+  not pass. It must also name the next day on which what the current policies
+  require of the repository changes, with each stage and waiver end of that day,
+  and the state that verdict would have then. For a repository the viewer cannot see or an unknown one, the
   verdict must be that of a commit nothing is known about.
 rationale: >-
   A release approver learns before a version ships whether it may (P5-W01),
   what is required of the repository and met for exactly that commit (P5-W02)
-  and what is missing, failing or excused (P5-W03). The answer informs people
+  and what is missing, failing or excused (P5-W03), and until when that
+  holds. The answer informs people
   and gates nothing.
 decisions:
   - why:DEC-0050

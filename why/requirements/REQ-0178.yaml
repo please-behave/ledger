@@ -1,0 +1,17 @@
+id: REQ-0178
+name: Read the Deployments of a Scope in a Period
+area: deployments
+description: >-
+  `GET /v1/reports/deployments` must list the deployment events that the ledger
+  received within a period, also those replaced since, for the repositories of
+  a report scope that names a set of repositories, newest first, at most 500
+  with their total, each with its target, repository, reported version or
+  commit, resolved commit, receipt time, sender, authentication method, whether
+  it is still current, and verdict (REQ-0177). Scopes, period and visibility are
+  those of REQ-0148.
+rationale: >-
+  A person who answers for what was deployed over a quarter gets it in one read,
+  while the current deployments show only what runs now.
+decisions:
+  - why:DEC-0061
+  - why:DEC-0067

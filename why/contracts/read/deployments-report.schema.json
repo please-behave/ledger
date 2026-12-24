@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Deployments of a scope in a period",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["total", "entries"],
+  "properties": {
+    "total": { "type": "integer", "minimum": 0 },
+    "entries": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "target", "repository", "version", "reported_commit", "commit", "sender", "auth_method", "received_at", "current", "verdict"],
+        "properties": {
+          "id": { "$ref": "deployments.schema.json#/items/properties/id" },
+          "target": { "$ref": "deployments.schema.json#/items/properties/target" },
+          "repository": { "$ref": "deployments.schema.json#/items/properties/repository" },
+          "version": { "$ref": "deployments.schema.json#/items/properties/version" },
+          "reported_commit": { "$ref": "deployments.schema.json#/items/properties/reported_commit" },
+          "commit": { "$ref": "deployments.schema.json#/items/properties/commit" },
+          "sender": { "$ref": "deployments.schema.json#/items/properties/sender" },
+          "auth_method": { "$ref": "deployments.schema.json#/items/properties/auth_method" },
+          "received_at": { "$ref": "deployments.schema.json#/items/properties/received_at" },
+          "current": { "type": "boolean" },
+          "verdict": { "$ref": "releases.schema.json#/$defs/verdict" }
+        }
+      }
+    }
+  }
+}

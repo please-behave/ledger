@@ -25,7 +25,8 @@
       "reported_commit": { "$ref": "#/$defs/nullable_commit" },
       "commit": { "$ref": "#/$defs/nullable_commit" },
       "state": { "type": "string" },
-      "evidence": { "$ref": "releases.schema.json#/$defs/summary/properties/evidence" }
+      "evidence": { "$ref": "releases.schema.json#/$defs/summary/properties/evidence" },
+      "verdict": { "$ref": "releases.schema.json#/$defs/verdict" }
     },
     "allOf": [
       {

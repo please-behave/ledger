@@ -7,6 +7,7 @@ mod support {
     pub mod platform_sync;
     pub mod policy_states;
     pub mod postgres;
+    pub mod read_schema;
     pub mod rebuilt_current_state;
     pub mod registered_checks;
     pub mod registered_rules;
@@ -24,6 +25,7 @@ use support::platform_sync::{
     access, inventory_entry, post_sync, post_sync_body, sync_body, sync_now, user,
 };
 use support::policy_states::without_state;
+use support::read_schema::read_validator;
 use support::rebuilt_current_state::rebuild_current_state;
 use support::registered_checks::{RegisteredCheck, attestation_envelope};
 use tokio::net::TcpListener;
@@ -248,6 +250,33 @@ impl World {
             .expect("rebuild the latest releases");
     }
 
+    /// A deployment of the version or commit in `reported` to the target of `ops`.
+    async fn deploy(&self, repository: &str, target: &str, reported: Value, time: DateTime<Utc>) {
+        self.submit(
+            "/v1/target-registrations",
+            json!({ "sender": "ops", "targets": [{ "name": target }] }),
+        )
+        .await;
+        let mut fact = json!({
+            "target": target, "repository": repository, "sender": "ops", "auth_method": "api_key"
+        });
+        fact.as_object_mut()
+            .expect("a fact")
+            .extend(reported.as_object().expect("a reference").clone());
+        self.submit("/v1/facts/deployments", fact).await;
+        sqlx::query(
+            "update deployment_events set received_at = $1
+             where id = (select max(id) from deployment_events)",
+        )
+        .bind(time)
+        .execute(&self.pool)
+        .await
+        .expect("backdate the deployment");
+        rebuild_current_state(&self.pool)
+            .await
+            .expect("rebuild the current deployments");
+    }
+
     async fn read_as(&self, viewer: i64, path: String) -> (u16, Value) {
         let address = self.address;
         let viewer = viewer.to_string();
@@ -266,11 +295,14 @@ impl World {
             "/v1/reports/releases" => Some("releases-report"),
             "/v1/releases/detail" => Some("release"),
             "/v1/repositories/commit-verdict" => Some("commit-verdict"),
+            "/v1/repositories/overview" => Some("repository-overview"),
+            "/v1/reports/deployments" => Some("deployments-report"),
+            "/v1/deployments" => Some("deployments"),
             "/v1/releases" | "/v1/releases/latest" => Some("releases"),
             _ => None,
         };
         if let Some(schema) = schema {
-            let errors: Vec<String> = validator(schema)
+            let errors: Vec<String> = read_validator(schema)
                 .iter_errors(&body)
                 .map(|error| error.to_string())
                 .collect();
@@ -282,38 +314,6 @@ impl World {
     async fn releases(&self, query: &str) -> Value {
         self.read(format!("/v1/reports/releases?{query}")).await
     }
-}
-
-const SCHEMAS: &str = "https://ledger.example";
-
-/// The validator of a read schema, with every contract schema it may reference.
-fn validator(name: &str) -> jsonschema::Validator {
-    let contracts = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("why/contracts");
-    let load = |path: &std::path::Path| -> Value {
-        serde_json::from_str(&std::fs::read_to_string(path).expect("a schema")).expect("JSON")
-    };
-    let mut registry = jsonschema::Registry::new();
-    for api in ["read", "ingest"] {
-        for entry in std::fs::read_dir(contracts.join(api)).expect("the contracts") {
-            let path = entry.expect("an entry").path();
-            let file = path
-                .file_name()
-                .and_then(|file| file.to_str())
-                .expect("a name");
-            if file.ends_with(".schema.json") {
-                registry = registry
-                    .add(format!("{SCHEMAS}/{api}/{file}"), load(&path))
-                    .expect("a resource");
-            }
-        }
-    }
-    let registry = registry.prepare().expect("the registry");
-    jsonschema::draft202012::options()
-        .should_validate_formats(true)
-        .with_base_uri(format!("{SCHEMAS}/read/{name}.schema.json"))
-        .with_registry(&registry)
-        .build(&load(&contracts.join(format!("read/{name}.schema.json"))))
-        .expect("the schema")
 }
 
 /// Five releases of acme/a and acme/b over several days, with every verdict.
@@ -929,16 +929,16 @@ async fn the_release_detail_lists_the_required_rule_sets_behind_the_verdict() {
         )]),
         "a waived Rule Set"
     );
+    let mut failing = entry("base", "1.0", Value::Null, false, bound("1.0", false));
+    let member = world.check.member(true);
+    failing["non_passing_members"] = json!([{
+        "source": member["source"], "path": member["path"], "id": member["id"],
+        "version": member["version"], "status": "FAIL"
+    }]);
     assert_eq!(
         details["github.com/acme/b@v2"],
-        json!([entry(
-            "base",
-            "1.0",
-            Value::Null,
-            false,
-            bound("1.0", false)
-        )]),
-        "an incomplete Rule Set"
+        json!([failing]),
+        "an incomplete Rule Set names its members that do not pass"
     );
 }
 
@@ -951,7 +951,7 @@ impl World {
     }
 
     /// The commit verdict, after a release of the commit today got the same one, without the
-    /// day and the members of failing sets, which the release detail does not state.
+    /// day and the next change, which the release detail does not state.
     async fn verdict_of_both(&self, repository: &str, commit: &str) -> Value {
         let version = format!("v-{commit}");
         self.release(repository, &version, commit, sync_now()).await;
@@ -962,13 +962,12 @@ impl World {
             .await;
         let read = self.commit_verdict(repository, commit).await;
         let mut comparable = read.clone();
-        comparable.as_object_mut().expect("a verdict").remove("day");
-        if let Some(sets) = comparable["sets"].as_array_mut() {
-            for set in sets {
-                set.as_object_mut()
-                    .expect("a set")
-                    .remove("non_passing_members");
-            }
+        for field in ["day", "next"] {
+            comparable
+                .as_object_mut()
+                .expect("a verdict")
+                .remove(field)
+                .expect(field);
         }
         assert_eq!(comparable, detail["verdict"], "{repository} {commit}");
         assert_eq!(read["day"], day(0).to_string());
@@ -1055,7 +1054,7 @@ type Check = (
     bool,
 );
 
-// @verifies REQ-0171: a commit gets the verdict that a release of it gets the same day, full, not
+// @verifies REQ-0171, REQ-0147: a commit gets the verdict that a release of it gets the same day, full, not
 // full with a missing, an outdated and a failing set, which names its members, with a waiver and
 // with nothing required.
 #[tokio::test]
@@ -1137,7 +1136,7 @@ async fn a_commit_without_a_visible_check_is_not_knowable() {
 
     let nothing = json!({
         "day": day(0).to_string(), "state": "not_knowable", "required": null, "met": null,
-        "waived": null, "sets": null
+        "waived": null, "sets": null, "next": null
     });
     for (repository, commit) in [(A, '9'), (A, '8'), ("github.com/acme/unknown", '2')] {
         assert_eq!(
@@ -1154,4 +1153,262 @@ async fn a_commit_without_a_visible_check_is_not_knowable() {
     );
     assert_eq!(world.read(path(&sha('2'))).await["state"], "full");
     assert_eq!(world.read_as(VIEWER, path("abc")).await.0, 400);
+}
+
+/// The repository acme/a with a passing check of commit 2 that binds base 2.0 and gold 1.0, under a
+/// policy with later stages: base 3.0 and the first of gold in ten days, base 4.0 in twenty. The
+/// waiver of base ends in four days when `waived`.
+async fn staged_world(waived: bool) -> World {
+    let world = World::start().await;
+    world
+        .sync(
+            "acme",
+            &[
+                ("a", &[(VIEWER, "pull")], json!({})),
+                ("hidden", &[(STRANGER, "pull")], json!({})),
+            ],
+        )
+        .await;
+    world
+        .register_sets(&[("base", "2.0"), ("gold", "1.0")])
+        .await;
+    let waivers = if waived {
+        json!([{
+            "repository": A, "rule_set": set("base"),
+            "reason": "Replaced soon.", "expires": day(4).to_string()
+        }])
+    } else {
+        json!([])
+    };
+    world
+        .register_policy(json!({
+            "classes": { "everyone": { "type": "all" } },
+            "assignments": [
+                { "rule_set": set("base"), "classes": ["everyone"],
+                  "stages": [{ "date": day(-30).to_string(), "minimum_version": "2.0" },
+                             { "date": day(10).to_string(), "minimum_version": "3.0" },
+                             { "date": day(20).to_string(), "minimum_version": "4.0" }] },
+                { "rule_set": set("gold"), "classes": ["everyone"],
+                  "stages": [{ "date": day(10).to_string(), "minimum_version": "1.0" }] }
+            ],
+            "waivers": waivers
+        }))
+        .await;
+    for repository in [A, "github.com/acme/hidden"] {
+        world.recorded(repository, at(-25, 0)).await;
+        world
+            .check(
+                repository,
+                &sha('2'),
+                &[("base", "2.0"), ("gold", "1.0")],
+                true,
+            )
+            .await;
+    }
+    world
+}
+
+// @verifies REQ-0171: a commit verdict names the next day on which the requirements change with
+// each change of it and the state the commit would have then, and none without a later change or
+// for a commit nothing is known about.
+#[tokio::test]
+async fn a_commit_verdict_names_the_next_change() {
+    let staged = staged_world(false).await;
+    let verdict = staged.commit_verdict(A, &sha('2')).await;
+    assert_eq!(verdict["state"], "full");
+    let change = |kind: &str, id: &str, minimum: &str| json!({ "kind": kind, "set": set(id), "minimum_version": minimum });
+    assert_eq!(
+        verdict["next"],
+        json!({
+            "date": day(10).to_string(), "state": "not_full",
+            "changes": [change("stage", "base", "3.0"), change("stage", "gold", "1.0")]
+        })
+    );
+    assert_eq!(
+        staged.commit_verdict(A, &sha('9')).await["next"],
+        Value::Null
+    );
+    let (_, foreign) = staged
+        .read_as(
+            STRANGER,
+            format!(
+                "/v1/repositories/commit-verdict?repository={A}&commit={}",
+                sha('2')
+            ),
+        )
+        .await;
+    assert_eq!(foreign["next"], Value::Null, "the viewer cannot see it");
+
+    let waived = staged_world(true).await;
+    assert_eq!(
+        waived.commit_verdict(A, &sha('2')).await["next"],
+        json!({
+            "date": day(4).to_string(), "state": "full",
+            "changes": [change("waiver_end", "base", "2.0")]
+        })
+    );
+    let settled = commit_world().await;
+    settled
+        .check(A, &sha('2'), &[("base", "2.0"), ("gold", "1.0")], true)
+        .await;
+    assert_eq!(
+        settled.commit_verdict(A, &sha('2')).await["next"],
+        Value::Null
+    );
+}
+
+/// The target, version or commit and state of the verdict of each entry.
+fn deployed(entries: &Value) -> Vec<(&str, &str, &str)> {
+    entries
+        .as_array()
+        .expect("entries")
+        .iter()
+        .map(|entry| {
+            (
+                entry["target"]["name"].as_str().expect("a target"),
+                entry["version"]
+                    .as_str()
+                    .or(entry["reported_commit"].as_str())
+                    .expect("a reference"),
+                entry["verdict"]["state"].as_str().expect("a state"),
+            )
+        })
+        .collect()
+}
+
+/// The deployments of `release_world`: a v1 before and after base 2.0 is required, then commit 2,
+/// a version of b without a release, and one of the hidden repository.
+async fn deployed_world() -> World {
+    let world = release_world().await;
+    let (a, b) = (A, "github.com/acme/b");
+    let version = |version: &str| json!({ "version": version });
+    world.deploy(a, "stage", version("v1"), at(-10, 9)).await;
+    world.deploy(a, "live", version("v1"), at(-2, 8)).await;
+    world
+        .deploy(a, "live", json!({ "commit": sha('2') }), at(-2, 9))
+        .await;
+    world.deploy(b, "live", version("none"), at(-1, 9)).await;
+    world
+        .deploy("github.com/acme/hidden", "live", version("v1"), at(-1, 10))
+        .await;
+    world
+}
+
+// @verifies REQ-0177, REQ-0080: the current deployments state on request the verdict of the
+// deployed commit on the day of the deployment, not knowable for an unrecorded release.
+#[tokio::test]
+async fn the_current_deployments_state_the_verdict_on_request() {
+    let world = deployed_world().await;
+    let commit = sha('2');
+    let read = world.read("/v1/deployments?verdict=true".into()).await;
+    assert_eq!(
+        deployed(&read),
+        [
+            ("live", "none", "not_knowable"),
+            ("live", commit.as_str(), "full"),
+            ("stage", "v1", "full"),
+        ]
+    );
+    assert_eq!(
+        read[1]["verdict"],
+        json!({ "state": "full", "required": 2, "met": 2, "waived": 0 })
+    );
+    let without = world.read("/v1/deployments".into()).await;
+    assert!(
+        without
+            .as_array()
+            .expect("entries")
+            .iter()
+            .all(|entry| entry.get("verdict").is_none())
+    );
+    let (status, _) = world
+        .read_as(VIEWER, "/v1/deployments?verdict=false".into())
+        .await;
+    assert_eq!(status, 400);
+}
+
+// @verifies REQ-0178, REQ-0177, REQ-0080: the report lists the deployments of the visible
+// repositories of the scope in the period, newest first, those replaced since marked, each with
+// the verdict of its day.
+#[tokio::test]
+async fn the_deployments_of_a_scope_are_listed_with_those_replaced_since() {
+    let world = deployed_world().await;
+    let commit = sha('2');
+    let period = format!("from={}&to={}", day(-15), day(0));
+    let read = |query: String| world.read(format!("/v1/reports/deployments?{query}"));
+    let all = read(format!("all=true&{period}")).await;
+    assert_eq!(all["total"], 4);
+    assert_eq!(
+        deployed(&all["entries"]),
+        [
+            ("live", "none", "not_knowable"),
+            ("live", commit.as_str(), "full"),
+            ("live", "v1", "not_full"),
+            ("stage", "v1", "full"),
+        ],
+        "the same commit is judged by the requirements of the day of each deployment"
+    );
+    let entries = all["entries"].as_array().expect("entries");
+    let current: Vec<&Value> = entries.iter().map(|entry| &entry["current"]).collect();
+    assert_eq!(current, [true, true, false, true]);
+    let commits: Vec<&Value> = entries.iter().map(|entry| &entry["commit"]).collect();
+    assert_eq!(
+        commits,
+        [
+            &Value::Null,
+            &json!(sha('2')),
+            &json!(sha('1')),
+            &json!(sha('1'))
+        ]
+    );
+    let narrow = read(format!("repository={A}&from={}&to={}", day(-10), day(-10))).await;
+    assert_eq!(deployed(&narrow["entries"]), [("stage", "v1", "full")]);
+    assert_eq!(
+        read(format!("mine=true&{period}")).await["total"],
+        3,
+        "only acme/a can be pushed to"
+    );
+    let hidden = read(format!("repository=github.com/acme/hidden&{period}")).await;
+    assert_eq!(hidden, json!({ "total": 0, "entries": [] }));
+    for query in [
+        format!("policy_source={POLICY}&policy_path=.&policy_ref={REF}&{period}"),
+        format!("rule_set_source={SETS}&rule_set_path=sets&rule_set_id=base&{period}"),
+        "all=true".to_owned(),
+        format!("all=true&verdict=true&{period}"),
+    ] {
+        let path = format!("/v1/reports/deployments?{query}");
+        assert_eq!(world.read_as(VIEWER, path).await.0, 400, "{query}");
+    }
+}
+
+// @verifies REQ-0178: the report lists at most 500 deployments and states how many there are.
+#[tokio::test]
+async fn the_deployments_of_a_scope_are_limited_with_the_total() {
+    let world = release_world().await;
+    world
+        .deploy(A, "live", json!({ "version": "v1" }), at(-2, 0))
+        .await;
+    sqlx::query(
+        "insert into deployment_events
+             (sender, target_name, repository, version, auth_method, received_at)
+         select 'ops', 'live', $1, 'w' || n, 'api_key', $2 + n * interval '1 minute'
+         from generate_series(1, 500) as n",
+    )
+    .bind(A)
+    .bind(at(-2, 0))
+    .execute(&world.pool)
+    .await
+    .expect("record the deployments");
+    let read = world
+        .read(format!(
+            "/v1/reports/deployments?all=true&from={}&to={}",
+            day(-2),
+            day(0)
+        ))
+        .await;
+    assert_eq!(read["total"], 501);
+    let entries = read["entries"].as_array().expect("entries");
+    assert_eq!(entries.len(), 500);
+    assert_eq!(entries[0]["version"], "w500");
+    assert_eq!(entries[499]["version"], "w1");
 }

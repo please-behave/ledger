@@ -8,6 +8,8 @@ scope:
   - >-
     Keeps the policy summary of each repository as a timeline.
   - >-
+    Lists the later changes of the requirements of each repository from what it keeps.
+  - >-
     Records the changes of each repository's status and Rule Set outcomes as dated intervals, with forecasts for those that follow from dates.
 out_of_scope:
   - description: Defining the evaluation and its reads.
@@ -19,6 +21,8 @@ must_not:
     Store which stage is in force; it is decided when the rows are read.
 files:
   - src/policy_requirements.rs
+  - src/policy_changes.rs
+  - src/policy_changes.sql
   - src/policy_timeline.sql
   - src/rule_set_intervals.sql
 depends_on:

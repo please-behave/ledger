@@ -33,6 +33,7 @@ files:
   - src/report_violations.sql
   - src/report_exemptions.sql
   - src/report_releases.sql
+  - src/report_deployments.sql
   - src/report_count.sql
   - src/report_recorded_since_checks.sql
   - src/report_recorded_since_pushes.sql
@@ -65,3 +66,4 @@ requirements:
   - REQ-0148
   - REQ-0149
   - REQ-0151
+  - REQ-0178

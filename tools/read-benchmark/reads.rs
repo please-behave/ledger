@@ -147,6 +147,7 @@ pub async fn cases(
         ("/v1/deployments", &[], 10, Cursor::Id),
         ("/v1/deployments", &[], 100, Cursor::Id),
         ("/v1/deployments", &scope, 100, Cursor::Id),
+        ("/v1/deployments", &verdict, 100, Cursor::Id),
         ("/v1/rules", &[], 100, Cursor::Registry),
         ("/v1/rule-sets", &[], 100, Cursor::Registry),
     ] {
@@ -315,14 +316,16 @@ fn report_reads<'a>(
         ));
     }
     let quarter = (last_day - chrono::TimeDelta::days(89)).to_string();
-    reads.push(uri(
-        "/v1/reports/releases",
-        [
-            ("all", "true"),
-            ("from", quarter.as_str()),
-            ("to", last.as_str()),
-        ],
-    ));
+    for report in ["/v1/reports/releases", "/v1/reports/deployments"] {
+        reads.push(uri(
+            report,
+            [
+                ("all", "true"),
+                ("from", quarter.as_str()),
+                ("to", last.as_str()),
+            ],
+        ));
+    }
     let today = chrono::Utc::now().date_naive().to_string();
     reads.push(uri(
         "/v1/reports/point-in-time",

@@ -47,6 +47,9 @@
                     }
                   }
                 ]
+              },
+              "non_passing_members": {
+                "$ref": "rule-set-compliance.schema.json#/items/properties/non_passing_members"
               }
             }
           }

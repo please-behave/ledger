@@ -31,7 +31,14 @@ and present deployments and evidence as reported by their senders.
 | --- | --- |
 | `repository` | Optional URL-encoded repository, matched ignoring case, with the constraints of the [deployment fact](../ingest/deployment-fact.md). |
 | `limit` | Page size from 1 to 200. Defaults to 100. |
+| `verdict` | Optional, only `true`. Each entry then carries the `verdict` below. |
 | `before` | Exclusive cursor. Pass the last entry's decimal event ID, keeping the same repository filter. The cursor event must exist in scope and may have been superseded. |
+
+With `verdict=true`, `verdict` states whether the deployed commit was evidenced
+in full on the day on which the ledger received the deployment, evaluated as
+[the releases of a scope state it](releases-report.md#verdict) for the `commit`
+and that day. It is `not_knowable` also when `commit` is `null`. Without the
+parameter no entry has the field.
 
 Only events of repositories the viewer can see
 ([visibility](viewer-access.md#visibility)) are in scope, so a `repository`

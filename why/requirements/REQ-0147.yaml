@@ -21,7 +21,8 @@ description: >-
   policy that requires it as the point-in-time report names it, the waiver in
   force with its reason and end, whether it is met, and the version of it that
   the check attestation binds, chosen as the policy evaluation chooses it,
-  with whether that version is complete, or none; the list is empty when
+  with whether that version is complete, or none, and for a failing one the
+  members that do not pass; the list is empty when
   nothing was required and null when the verdict is `not_knowable`. The latest
   releases and the release history state the verdict without the list, and
   only when requested.

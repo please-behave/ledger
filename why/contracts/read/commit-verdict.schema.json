@@ -10,6 +10,34 @@
     "required": { "$ref": "release.schema.json#/properties/verdict/properties/required" },
     "met": { "$ref": "release.schema.json#/properties/verdict/properties/met" },
     "waived": { "$ref": "release.schema.json#/properties/verdict/properties/waived" },
+    "next": {
+      "anyOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["date", "state", "changes"],
+          "properties": {
+            "date": { "type": "string", "format": "date" },
+            "state": { "$ref": "release.schema.json#/properties/verdict/properties/state" },
+            "changes": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "set", "minimum_version"],
+                "properties": {
+                  "kind": { "$ref": "repository-overview.schema.json#/$defs/policy_change/properties/kind" },
+                  "set": { "$ref": "release.schema.json#/properties/verdict/properties/sets/items/properties/set" },
+                  "minimum_version": { "$ref": "release.schema.json#/properties/verdict/properties/sets/items/properties/minimum_version" }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
     "sets": {
       "type": ["array", "null"],
       "items": {
