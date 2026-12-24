@@ -78,6 +78,7 @@ jobs:
           --platform ${{ matrix.platform }}
           --provenance=mode=max
           --sbom=true
+          --build-arg "LEDGER_VERSION=${EXPECTED_RELEASE_VERSION}"
           --label "org.opencontainers.image.version=v${EXPECTED_RELEASE_VERSION}"
           --label "org.opencontainers.image.revision=${GITHUB_SHA}"
           --output type=oci,dest=dist/ledger-${{ matrix.target }}.tar

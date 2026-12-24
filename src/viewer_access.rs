@@ -2,11 +2,17 @@ use chrono::TimeDelta;
 use serde::Serialize;
 use sqlx::{FromRow, PgPool};
 
-/// Whether the viewer may sign in, and the time zone of the days of this ledger.
+/// The version of the release this ledger was built as, or none for any other build.
+const RELEASE_VERSION: Option<&str> = option_env!("LEDGER_VERSION");
+
+/// Whether the viewer may sign in, the time zone of the days of this ledger and its release version.
 #[derive(FromRow, Serialize)]
 pub(crate) struct Access {
     eligible: bool,
     time_zone: String,
+    #[sqlx(skip)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ledger_version: Option<&'static str>,
 }
 
 /// A viewer may sign in when fresh stored access lists them for any repository that is not gone.
@@ -15,7 +21,7 @@ pub(crate) async fn access(
     viewer: i64,
     max_age: TimeDelta,
 ) -> Result<Access, sqlx::Error> {
-    sqlx::query_as(
+    let access: Access = sqlx::query_as(
         "select exists (
              select 1
              from repository_access_users as person
@@ -29,7 +35,11 @@ pub(crate) async fn access(
     .bind(viewer)
     .bind(max_age.as_seconds_f64())
     .fetch_one(pool)
-    .await
+    .await?;
+    Ok(Access {
+        ledger_version: RELEASE_VERSION,
+        ..access
+    })
 }
 
 /// The repositories a viewer may read: those whose fresh stored access lists the viewer, and

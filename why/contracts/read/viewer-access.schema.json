@@ -1,12 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Viewer access",
-  "description": "Whether the viewer may sign in, and the time zone of the calendar days of the ledger.",
+  "description": "Whether the viewer may sign in, the time zone of the calendar days of the ledger and its release version.",
   "type": "object",
   "additionalProperties": false,
   "required": ["eligible"],
   "properties": {
     "eligible": { "type": "boolean" },
-    "time_zone": { "type": "string", "minLength": 1, "description": "The IANA name of the time zone of every calendar day." }
+    "time_zone": { "type": "string", "minLength": 1, "description": "The IANA name of the time zone of every calendar day." },
+    "ledger_version": { "type": "string", "minLength": 1, "description": "The version of the release that answers, without a leading v. Absent for a build that is no release." }
   }
 }

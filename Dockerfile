@@ -4,6 +4,8 @@ COPY Cargo.toml Cargo.lock build.rs ./
 COPY migrations ./migrations
 COPY src ./src
 COPY why/contracts/ingest/*.schema.json ./why/contracts/ingest/
+# The release version, which the release workflow passes; other builds have none.
+ARG LEDGER_VERSION
 RUN cargo build --release --locked
 
 FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd

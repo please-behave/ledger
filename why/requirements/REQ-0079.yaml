@@ -6,12 +6,15 @@ description: >-
   when stored access that is not older than the stated maximum age lists
   them for any repository that is not gone, whatever permission it grants. A viewer without
   such access, including one the ledger does not know, must not be eligible.
-  The same read must name the time zone of the ledger's calendar days (REQ-0176).
+  The same read must name the time zone of the ledger's calendar days (REQ-0176)
+  and, for a ledger built by a release, the version of that release; any other
+  build must name none.
 rationale: >-
   Admission follows what the platform grants, and access that is no longer
   refreshed stops granting rights, so a viewer without current access data
   gets nothing. Every consumer already asks this read about the installation
-  as a whole, so it needs no setting of its own for the time zone.
+  as a whole, so it needs no setting of its own for the time zone, and a reader can
+  see which release answers.
 decisions:
   - why:DEC-0069
   - why:DEC-0027

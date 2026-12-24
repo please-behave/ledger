@@ -10,7 +10,7 @@ A read may also carry the request ID defined by the [request correlation contrac
 
 ## Read
 
-`GET /v1/viewer/access` answers with `200` and `"eligible": true` when the viewer may sign in, and `"eligible": false` otherwise, together with the [time zone](#time-zone) of the ledger: `{"eligible": true, "time_zone": "Europe/Berlin"}`.
+`GET /v1/viewer/access` answers with `200` and `"eligible": true` when the viewer may sign in, and `"eligible": false` otherwise, together with the [time zone](#time-zone) and the [version](#ledger-version) of the ledger: `{"eligible": true, "time_zone": "Europe/Berlin", "ledger_version": "1.2.3"}`.
 
 A viewer may sign in when stored repository access lists them for any repository, whatever permission it grants and whatever the access covers. Access counts only while its read time is not older than the maximum age, which the ledger configures (`LEDGER_VIEWER_ACCESS_MAX_AGE_SECONDS`, default 24 hours), and only for a repository that is not marked gone. A viewer the ledger holds no such access for, or whose access is all stale, is not eligible: the answer is `200` with `false`, never an error.
 
@@ -26,6 +26,10 @@ When the operator changes the zone, days follow the new one from then on:
 - The days of the rule results counted before stay as they were, also the day of the change, to which later results are added.
 - Reports that keep no days, which read the times of the recorded facts, follow the new zone for past days too.
 - Stages and waivers that have not taken effect yet move to the new zone.
+
+## Ledger version
+
+`ledger_version` is the version of the release that answers, as `MAJOR.MINOR.PATCH` without a leading `v`, and the same for every viewer. While instances of two releases run side by side, it is that of the instance that answers. A build that is no release omits the field. The field is optional in the schema, so adding it keeps the compatibility version.
 
 ## Visibility
 

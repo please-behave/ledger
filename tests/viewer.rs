@@ -44,10 +44,11 @@ async fn eligible(address: SocketAddr, viewer: &str) -> bool {
     let (status, body) = read(address, ACCESS, &[("X-Viewer-Id", viewer)]).await;
     assert_eq!(status, 200);
     let body: Value = serde_json::from_str(&body).expect("a JSON body");
-    assert_eq!(
-        body,
-        json!({ "eligible": body["eligible"], "time_zone": "UTC" })
-    );
+    let mut expected = json!({ "eligible": body["eligible"], "time_zone": "UTC" });
+    if let Some(version) = option_env!("LEDGER_VERSION") {
+        expected["ledger_version"] = json!(version);
+    }
+    assert_eq!(body, expected);
     body["eligible"].as_bool().expect("a boolean")
 }
 
@@ -121,7 +122,7 @@ async fn rejects_a_read_without_a_valid_viewer() {
     assert_eq!(read(address, "/healthz", &[]).await.0, 200);
 }
 
-// @verifies REQ-0079: a viewer without stored access is not eligible.
+// @verifies REQ-0079: a viewer without stored access is not eligible, and only a build of a release names its version.
 #[tokio::test]
 async fn an_unknown_viewer_is_not_eligible() {
     let database = migrated_postgres().await;
