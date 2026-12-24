@@ -35,6 +35,11 @@ results, from `0` to `failures`. `never_failed` lists those that ran within the 
 failure, with their `runs`, ranked by runs and then the same way. Each holds at
 most the first 100 `entries` and states in `total` how many there are.
 
+`runs` counts every result, also those with the status `NOT_RUN`. `not_run`,
+beside `runs` in both lists and in the series below, is the number of these,
+from `0` to `runs`. The field is optional in the schema, so adding it keeps the
+compatibility version.
+
 ## Ranking by errors
 
 The optional parameter `rank` is `failures`, the default, or `errors`. With

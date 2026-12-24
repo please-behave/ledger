@@ -4,7 +4,8 @@ area: rules
 description: >-
   For one rule, the ledger must state which versions of it the newest check
   attestation of each visible repository that is not archived reports, one
-  entry per repository and version with its worst status and verification,
+  entry per repository and version with its worst status and verification
+  and since when the repository runs the rule and that version (REQ-0125),
   with the number of repositories per version.
 rationale: >-
   A rule author sees who already has a wrong version (P3-W16), where results

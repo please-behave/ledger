@@ -46,6 +46,14 @@ version registered without these fields counts and needs `PASS`. The
 [completed Rule Sets read](completed-rule-sets.md) and the commit evidence
 apply the same rule.
 
+`first_seen_at` is the receipt time of the first check attestation with which
+the repository bound this version for `check`
+([REQ-0129](../../requirements/REQ-0129.yaml)), with A.B and A.B.0 as one
+version, so that a reader sees since when the repository uses it. A repository
+that left the version and came back keeps the first time. It is `null` when the
+ledger keeps none yet. The field is optional in the schema, so adding it keeps
+the compatibility version.
+
 An unregistered bound version has `registered: false`, `complete: false` and
 an empty `non_passing_members` list. The response omits repositories the viewer cannot see
 ([visibility](viewer-access.md#visibility)).

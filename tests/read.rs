@@ -80,6 +80,19 @@ async fn read_json(address: SocketAddr, path: String) -> (u16, Value) {
     (status, serde_json::from_str(&body).unwrap_or(Value::Null))
 }
 
+/// The Rule Set compliance without the `first_seen_at` of each entry, which is a time.
+async fn compliance(address: SocketAddr, path: String) -> (u16, Value) {
+    let (status, mut body) = read_json(address, path).await;
+    for entry in body.as_array_mut().into_iter().flatten() {
+        let first_seen_at = entry
+            .as_object_mut()
+            .expect("an entry")
+            .remove("first_seen_at");
+        assert!(first_seen_at.is_some_and(|time| time.is_string()));
+    }
+    (status, body)
+}
+
 async fn latest(address: SocketAddr) -> Vec<Value> {
     let (status, body) = read_json(address, "/v1/attestations/latest".to_string()).await;
     assert_eq!(status, 200);
@@ -419,7 +432,7 @@ async fn rule_set_compliance_uses_only_the_newest_check_evidence() {
         })
         .collect();
     assert_eq!(
-        read_json(address, SET_COMPLIANCE.to_string()).await,
+        compliance(address, SET_COMPLIANCE.to_string()).await,
         (
             200,
             json!([
@@ -3729,7 +3742,7 @@ async fn rule_set_completeness_counts_only_members_that_apply_at_check() {
     ] {
         let uri = format!("/v1/rule-sets/compliance?source={SET_SOURCE}&path=.&id={set}");
         assert_eq!(
-            read_json(address, uri).await,
+            compliance(address, uri).await,
             (200, json!([expected])),
             "{set}"
         );

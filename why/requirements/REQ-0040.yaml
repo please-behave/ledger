@@ -7,7 +7,8 @@ description: >-
   The lookup and repeated bindings treat A.B and A.B.0 as equivalent, and the
   read orders the versions numerically within each repository. An optional
   version query parameter filters the bindings with the same equivalence. Each
-  entry must state whether the bound version is registered and whether it is
+  entry must state when the repository was first seen with that version
+  (REQ-0129), whether the bound version is registered and whether it is
   complete under why:DEC-0055. A member that counts is satisfied only by a
   matching PASS result that is verified against the current registrations as
   the attestation read verifies it. For a registered version, the entry must

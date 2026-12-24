@@ -1,12 +1,13 @@
 -- Requires the CTEs of `report_scope.sql`. Each rule version and execution point that ran in the
--- repositories in scope within the period with its runs, failures (FAIL or ERROR results), errors
+-- repositories in scope within the period with its runs, those of them not run, failures (FAIL or ERROR results), errors
 -- (ERROR results) and the last day with a failure, ranked within those that failed and those that
 -- never failed, with the number of each, and only the first `$17` of each rank are returned. `$18`
 -- ranks by errors instead of failures and then lists as failed only those with an error; those
 -- with failures but no error are left out then.
 ran as (
     select d.rule_source, d.rule_path, d.rule_local_id, d.rule_version, d.execution_point,
-           sum(d.runs)::bigint as runs, sum(d.fail_count + d.error_count)::bigint as failures,
+           sum(d.runs)::bigint as runs, sum(d.not_run_count)::bigint as not_run,
+           sum(d.fail_count + d.error_count)::bigint as failures,
            sum(d.error_count)::bigint as errors,
            max(d.day) filter (where d.fail_count + d.error_count > 0) as last_failure
     from rule_result_days as d
@@ -32,7 +33,7 @@ ran as (
     from classed
     where class is not null
 )
-select rule_source, rule_path, rule_local_id, rule_version, execution_point, runs, failures, errors,
+select rule_source, rule_path, rule_local_id, rule_version, execution_point, runs, not_run, failures, errors,
        last_failure, failed, total
 from ranked
 where rank <= $17

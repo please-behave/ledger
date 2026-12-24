@@ -3,12 +3,12 @@ name: Report Rule Effectiveness
 area: platform
 description: >-
   `GET /v1/reports/rule-effectiveness` must list, over the visible repositories
-  in scope and the days of the period, the runs, failures, the errors among the
+  in scope and the days of the period, the runs, the runs that ended as not run, failures, the errors among the
   failures, failure rate and last day with a failure of each rule version and
   execution point that failed, ranked by failures, and on request the list of
-  those that had errors ranked by errors, and the runs of those that ran without a failure apart,
-  each bounded to 100 entries with their total, and on request the runs and
-  failures and errors per day of one selected rule version and execution point.
+  those that had errors ranked by errors, and apart the runs and the not run ones of those that ran without a failure,
+  each bounded to 100 entries with their total, and on request the runs,
+  not run ones, failures and errors per day of one selected rule version and execution point.
 rationale: >-
   Whether a rule ever fails, and which rules fail most, can be read from the
   rule result aggregates within the viewer's visibility.

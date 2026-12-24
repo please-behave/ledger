@@ -49,7 +49,9 @@
             ]
           },
           "attestation": { "type": "string", "format": "uuid" },
-          "received_at": { "type": "string", "format": "date-time" }
+          "received_at": { "type": "string", "format": "date-time" },
+          "first_run_at": { "type": ["string", "null"], "format": "date-time" },
+          "version_first_run_at": { "type": ["string", "null"], "format": "date-time" }
         }
       }
     }

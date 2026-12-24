@@ -2186,16 +2186,16 @@ async fn the_rule_effectiveness_report_ranks_failing_rules() {
     assert_eq!(
         report["failed"],
         json!({ "total": 1, "entries": [{
-            "rule": rule("lint"), "execution_point": "pre-commit", "runs": 3, "failures": 1, "errors": 0,
+            "rule": rule("lint"), "execution_point": "pre-commit", "runs": 3, "not_run": 0, "failures": 1, "errors": 0,
             "failure_rate": 1.0 / 3.0, "last_failure": day(0)
         }] })
     );
     assert_eq!(
         report["never_failed"],
         json!({ "total": 3, "entries": [
-            { "rule": rule("test"), "execution_point": "pre-commit", "runs": 3 },
-            { "rule": rule("lint"), "execution_point": "pre-push", "runs": 1 },
-            { "rule": rule("test"), "execution_point": "pre-push", "runs": 1 }
+            { "rule": rule("test"), "execution_point": "pre-commit", "runs": 3, "not_run": 0 },
+            { "rule": rule("lint"), "execution_point": "pre-push", "runs": 1, "not_run": 0 },
+            { "rule": rule("test"), "execution_point": "pre-push", "runs": 1, "not_run": 0 }
         ] })
     );
     assert_eq!(report["series"], Value::Null);
@@ -2211,13 +2211,13 @@ async fn the_rule_effectiveness_report_ranks_failing_rules() {
     assert_eq!(
         (days[0].clone(), days[40].clone()),
         (
-            json!({ "date": day(-40), "runs": 1, "failures": 1, "errors": 0 }),
-            json!({ "date": day(0), "runs": 3, "failures": 1, "errors": 0 })
+            json!({ "date": day(-40), "runs": 1, "not_run": 0, "failures": 1, "errors": 0 }),
+            json!({ "date": day(0), "runs": 3, "not_run": 0, "failures": 1, "errors": 0 })
         )
     );
     assert_eq!(
         days[1],
-        json!({ "date": day(-39), "runs": 0, "failures": 0, "errors": 0 })
+        json!({ "date": day(-39), "runs": 0, "not_run": 0, "failures": 0, "errors": 0 })
     );
     assert_eq!(series["failed"]["entries"][0]["runs"], 4);
 
@@ -2283,17 +2283,18 @@ fn series_of(days: &Value, count: &str) -> Vec<i64> {
     series(days, "", count)
 }
 
-// @verifies REQ-0135: the errors among the failures are counted in the lists and the series, and `rank=errors` lists only the rules with an error, ranked by errors.
+// @verifies REQ-0135: the errors among the failures and the not run results among the runs are counted in the lists and the series, and `rank=errors` lists only the rules with an error, ranked by errors.
 #[tokio::test]
 async fn the_rule_effectiveness_report_counts_errors_and_ranks_by_them() {
     let world = hook_world().await;
     sqlx::query(
         "insert into rule_result_days
              (repository, day, rule_source, rule_path, rule_local_id, rule_version,
-              execution_point, runs, pass_count, fail_count, error_count)
-         values ('github.com/acme/b', $1, $2, 'checks', 'erroring', '1.0', 'pre-commit', 6, 2, 1, 3),
-                ('github.com/acme/b', $1, $2, 'checks', 'failing', '1.0', 'pre-commit', 9, 0, 9, 0),
-                ('github.com/acme/b', $1, $2, 'checks', 'broken', '1.0', 'pre-commit', 2, 0, 0, 2)",
+              execution_point, runs, pass_count, fail_count, error_count, not_run_count)
+         values ('github.com/acme/b', $1, $2, 'checks', 'erroring', '1.0', 'pre-commit', 6, 0, 1, 3, 2),
+                ('github.com/acme/b', $1, $2, 'checks', 'failing', '1.0', 'pre-commit', 9, 0, 9, 0, 0),
+                ('github.com/acme/b', $1, $2, 'checks', 'broken', '1.0', 'pre-commit', 2, 0, 0, 2, 0),
+                ('github.com/acme/b', $1, $2, 'checks', 'idle', '1.0', 'pre-commit', 5, 1, 0, 0, 4)",
     )
     .bind(day(-1))
     .bind(RULES)
@@ -2319,6 +2320,14 @@ async fn the_rule_effectiveness_report_counts_errors_and_ranks_by_them() {
             (&json!("lint"), &json!(1), &json!(0)),
         ]
     );
+    assert_eq!(entries[1]["not_run"], 2);
+    let idle = by_failures["never_failed"]["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .find(|entry| entry["rule"]["id"] == "idle")
+        .expect("the rule that never failed");
+    assert_eq!((&idle["runs"], &idle["not_run"]), (&json!(5), &json!(4)));
     assert_eq!(
         by_failures,
         world
@@ -2353,7 +2362,7 @@ async fn the_rule_effectiveness_report_counts_errors_and_ranks_by_them() {
     let days = series["series"]["days"].as_array().expect("days");
     assert_eq!(
         days[6],
-        json!({ "date": day(-1), "runs": 6, "failures": 4, "errors": 3 })
+        json!({ "date": day(-1), "runs": 6, "not_run": 2, "failures": 4, "errors": 3 })
     );
     assert_eq!(days[0]["errors"], 0);
 

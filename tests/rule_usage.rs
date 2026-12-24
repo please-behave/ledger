@@ -146,7 +146,8 @@ fn listed(body: &Value) -> Vec<(&str, &str, &str)> {
 
 // @verifies REQ-0170: the newest check of each visible repository that is not archived states the
 // versions it runs, once each with the worst status, ordered by version and repository; an older
-// check, a hook run, a hidden and an archived repository count nowhere.
+// check, a hook run, a hidden and an archived repository count nowhere. Each states since when the
+// repository runs the rule and the version.
 #[tokio::test]
 async fn the_read_states_the_versions_of_the_newest_checks() {
     let world = World::start(&["alpha", "beta", "moved", "hidden", "archived"]).await;
@@ -194,6 +195,17 @@ async fn the_read_states_the_versions_of_the_newest_checks() {
         body["entries"][1]["verification"],
         json!({ "status": "verified" })
     );
+
+    let time = |entry: usize, field: &str| {
+        let time = body["entries"][entry][field].as_str().expect("a time");
+        chrono::DateTime::parse_from_rfc3339(time).expect("an RFC 3339 time")
+    };
+    assert!(
+        time(3, "first_run_at") < time(3, "version_first_run_at"),
+        "moved ran 1.0 before 2.0"
+    );
+    assert_eq!(time(3, "version_first_run_at"), time(3, "received_at"));
+    assert_eq!(time(1, "first_run_at"), time(1, "version_first_run_at"));
 
     let one_version = world.usage("&rule_version=2.0.0").await;
     assert_eq!(

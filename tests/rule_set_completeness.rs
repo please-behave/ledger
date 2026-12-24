@@ -115,6 +115,19 @@ async fn read_path(address: SocketAddr, path: String) -> Value {
     serde_json::from_str(&body).expect("a JSON body")
 }
 
+/// The compliance of the set without the `first_seen_at` of each entry, which is a time.
+async fn compliance(address: SocketAddr) -> Value {
+    let mut entries = read_json(address, COMPLIANCE).await;
+    for entry in entries.as_array_mut().expect("entries") {
+        let first_seen_at = entry
+            .as_object_mut()
+            .expect("an entry")
+            .remove("first_seen_at");
+        assert!(first_seen_at.is_some_and(|time| time.is_string()));
+    }
+    entries
+}
+
 fn unregistered_pass(index: usize, rule: &Value) -> Value {
     check_result(index, "PASS", rule, &check_digest(rule))
 }
@@ -173,7 +186,7 @@ async fn registering_a_set_completes_the_rows_that_bound_it_unregistered() {
     attest(address, "github.com/o/failing", &checks, &["PASS", "FAIL"]).await;
     let unregistered = |repository| entry(repository, false, false, &json!([]));
     assert_eq!(
-        read_json(address, COMPLIANCE).await,
+        compliance(address).await,
         json!([
             unregistered("github.com/o/failing"),
             unregistered("github.com/o/passing")
@@ -187,7 +200,7 @@ async fn registering_a_set_completes_the_rows_that_bound_it_unregistered() {
     let failure = json!({"source": checks[1].rule()["source"], "path": checks[1].rule()["path"],
                          "id": checks[1].rule()["id"], "version": "1.0", "status": "FAIL"});
     assert_eq!(
-        read_json(address, COMPLIANCE).await,
+        compliance(address).await,
         json!([
             entry("github.com/o/failing", true, false, &json!([failure])),
             entry("github.com/o/passing", true, true, &json!([]))
@@ -215,7 +228,7 @@ async fn registering_a_set_completes_the_rows_that_bound_it_unregistered() {
     );
 }
 
-// @verifies REQ-0107: an attestation that is not the newest check attestation of its repository leaves the kept rows as they are, whatever the order in which they arrive.
+// @verifies REQ-0107, REQ-0040: an attestation that is not the newest check attestation of its repository leaves the kept rows as they are, whatever the order in which they arrive, and dates since when the repository uses the version when it is the oldest.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_older_attestation_arriving_later_does_not_replace_the_kept_rows() {
     let postgres = migrated_postgres().await;
@@ -231,7 +244,7 @@ async fn an_older_attestation_arriving_later_does_not_replace_the_kept_rows() {
     attest(address, repository, &checks, &["PASS", "FAIL"]).await;
 
     assert_eq!(
-        read_json(address, COMPLIANCE).await,
+        compliance(address).await,
         json!([entry(repository, true, true, &json!([]))])
     );
     let rows = kept_rows(&pool).await;
@@ -242,6 +255,11 @@ async fn an_older_attestation_arriving_later_does_not_replace_the_kept_rows() {
     let failing = attest(address, repository, &checks, &["FAIL", "PASS"]).await;
     let rows = kept_rows(&pool).await;
     assert_eq!(rows.len(), 1);
+    assert_eq!(
+        read_json(address, COMPLIANCE).await[0]["first_seen_at"],
+        OLDER.replace('Z', ".000000Z"),
+        "the version is dated by the oldest attestation that binds it"
+    );
     assert_eq!(rows[0]["attestation_id"], failing);
     assert_eq!(rows[0]["complete"], false);
     assert_eq!(rows[0]["non_passing_members"][0]["status"], "FAIL");
@@ -292,7 +310,7 @@ async fn an_unverified_pass_leaves_the_set_incomplete_with_its_reason() {
     let id = attest_with_set(address, report).await;
 
     assert_eq!(
-        read_json(address, COMPLIANCE).await,
+        compliance(address).await,
         json!([
             entry(
                 "github.com/o/unverified",
@@ -343,7 +361,7 @@ async fn a_rule_registration_that_verifies_a_pass_completes_the_set() {
 
     register_rule(address, &later).await;
     assert_eq!(
-        read_json(address, COMPLIANCE).await,
+        compliance(address).await,
         json!([entry("github.com/o/name", true, true, &json!([]))])
     );
 }

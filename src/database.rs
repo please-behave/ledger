@@ -1496,6 +1496,7 @@ pub(crate) struct RuleSetCompliance {
     registered: bool,
     complete: bool,
     non_passing_members: Json<Value>,
+    first_seen_at: Option<String>,
 }
 
 #[derive(Serialize, FromRow)]
@@ -1571,8 +1572,16 @@ pub(crate) async fn rule_set_compliance(
     visible: Visibility,
 ) -> Result<Vec<RuleSetCompliance>, sqlx::Error> {
     sqlx::query_as(concat!(
-        "select repository, version, registered, complete, non_passing_members
-         from repository_current_rule_set_completeness
+        "select repository, version, registered, complete, non_passing_members,
+                (select to_char(min(seen.first_seen_at) at time zone 'utc',
+                                'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')
+                 from rule_set_versions_seen as seen
+                 where seen.repository = bound.repository
+                   and (seen.rule_set_source, seen.rule_set_path, seen.rule_set_id) = ($1, $2, $3)
+                   and seen.version in (bound.version, ",
+        alternate_version!("bound.version"),
+        ")) as first_seen_at
+         from repository_current_rule_set_completeness as bound
          where (rule_set_source, rule_set_path, rule_set_id) = ($1, $2, $3)
            and repository in (",
         visible_repositories_sql!("$4", "$6"),
@@ -1662,10 +1671,25 @@ pub(crate) async fn rule_usage(
                                 else json_build_object('status', 'unverified', 'reason', reason) end,
                             'attestation', attestation_id,
                             'received_at', to_char(received_at at time zone 'utc',
-                                                   'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'))
+                                                   'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),
+                            'first_run_at', to_char(ran.first_run_at at time zone 'utc',
+                                                    'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),
+                            'version_first_run_at',
+                                to_char(ran.version_first_run_at at time zone 'utc',
+                                        'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'))
                         order by key, repository collate \"C\")
                  from (select * from entries
-                       order by key, repository collate \"C\" limit $7) as listed), '[]'))"
+                       order by key, repository collate \"C\" limit $7) as listed
+                 cross join lateral (
+                     select min(t.first_run_at) as first_run_at,
+                            min(t.first_run_at) filter (where t.rule_version in (
+                                listed.version, ",
+        alternate_version!("listed.version"),
+        ")) as version_first_run_at
+                     from rule_result_totals as t
+                     where (t.repository, t.rule_source, t.rule_path, t.rule_local_id)
+                           = (listed.repository, $1, $2, $3)
+                 ) as ran), '[]'))"
     ))
     .bind(source)
     .bind(path)

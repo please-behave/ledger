@@ -1114,6 +1114,7 @@ struct EffectivenessRow {
     #[sqlx(flatten)]
     key: RuleRow,
     runs: i64,
+    not_run: i64,
     failures: i64,
     errors: i64,
     last_failure: Option<NaiveDate>,
@@ -1179,13 +1180,14 @@ pub(crate) async fn rule_effectiveness(
             failed.0 = row.total;
             failed.1.push(json!({
                 "rule": rule, "execution_point": row.key.execution_point, "runs": row.runs,
-                "failures": row.failures, "errors": row.errors, "failure_rate": share(row.failures, row.runs),
+                "not_run": row.not_run, "failures": row.failures, "errors": row.errors, "failure_rate": share(row.failures, row.runs),
                 "last_failure": row.last_failure
             }));
         } else {
             never_failed.0 = row.total;
             never_failed.1.push(json!({
-                "rule": rule, "execution_point": row.key.execution_point, "runs": row.runs
+                "rule": rule, "execution_point": row.key.execution_point, "runs": row.runs,
+                "not_run": row.not_run
             }));
         }
     }
@@ -1226,8 +1228,9 @@ async fn rule_series(
     let mut counted = BTreeMap::new();
     for row in &rows {
         let day: NaiveDate = row.try_get("day")?;
-        let counts: (i64, i64, i64) = (
+        let counts: (i64, i64, i64, i64) = (
             row.try_get("runs")?,
+            row.try_get("not_run")?,
             row.try_get("failures")?,
             row.try_get("errors")?,
         );
@@ -1235,8 +1238,11 @@ async fn rule_series(
     }
     let days: Vec<Value> = period_dates(period)
         .map(|date| {
-            let (runs, failures, errors) = counted.get(&date).copied().unwrap_or_default();
-            json!({ "date": date, "runs": runs, "failures": failures, "errors": errors })
+            let (runs, not_run, failures, errors) = counted.get(&date).copied().unwrap_or_default();
+            json!({
+                "date": date, "runs": runs, "not_run": not_run, "failures": failures,
+                "errors": errors
+            })
         })
         .collect();
     Ok(json!({

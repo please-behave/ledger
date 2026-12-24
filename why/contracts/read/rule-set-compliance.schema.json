@@ -9,6 +9,7 @@
     "properties": {
       "repository": { "$ref": "attestation.schema.json#/$defs/summary/properties/repository" },
       "version": { "$ref": "../ingest/rule-set-registration.schema.json#/$defs/version" },
+      "first_seen_at": { "type": ["string", "null"], "format": "date-time" },
       "registered": { "type": "boolean" },
       "complete": { "type": "boolean" },
       "non_passing_members": {
