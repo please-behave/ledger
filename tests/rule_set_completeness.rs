@@ -615,17 +615,125 @@ async fn outcomes(pool: &PgPool) -> Vec<(String, String)> {
     .expect("read the outcomes")
 }
 
-// @verifies REQ-0168: on a database that completed the backfill of an earlier release, the backfill
-// recomputes the completeness kept before NOT_RUN of a member with file-change triggers counted as
-// satisfied, with the policy outcome, and leaves the outcome recorded before as it was.
+/// Registers the set with the first check disabled and the others enabled.
+async fn register_partly_disabled_set(address: SocketAddr, checks: &[RegisteredCheck]) {
+    let members = checks
+        .iter()
+        .enumerate()
+        .map(|(index, check)| check.member(index != 0))
+        .collect();
+    let (status, receipt) = register_members(address, members, "Baseline").await;
+    assert_eq!(status, 200, "{receipt}");
+    assert_eq!(receipt["outcomes"][0]["outcome"], "created", "{receipt}");
+}
+
+// @verifies REQ-0040, REQ-0041, REQ-0046, REQ-0107, REQ-0108: a disabled member counts nowhere,
+// without a result and with any result, while an enabled one of the same set still decides.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_backfill_completes_sets_kept_as_failing_for_a_triggered_member() {
+async fn a_disabled_member_counts_nowhere() {
     let postgres = migrated_postgres().await;
     let pool = migrated_pool(&postgres).await;
     let address = start_service(pool.clone()).await;
     let checks = seed_rules(&pool, 2).await;
-    register_triggered_set(address, &checks).await;
-    attest(address, "github.com/o/name", &checks, &["NOT_RUN", "PASS"]).await;
+    register_partly_disabled_set(address, &checks).await;
+    require_set(&pool).await;
+    let mismatch_digest = format!("v2:sha256:{}", "0".repeat(64));
+    let mismatch = check_result(0, "PASS", checks[0].rule(), &mismatch_digest);
+    let failed = |index: usize| {
+        let rule = rule(index);
+        json!([{"source": rule["source"], "path": rule["path"], "id": rule["id"],
+                "version": "1.0", "status": "FAIL"}])
+    };
+    let cases = [
+        ("a-no-result", None, "PASS", json!([])),
+        (
+            "b-not-run",
+            Some(checks[0].result(0, "NOT_RUN")),
+            "PASS",
+            json!([]),
+        ),
+        (
+            "c-fail",
+            Some(checks[0].result(0, "FAIL")),
+            "PASS",
+            json!([]),
+        ),
+        ("d-unverified", Some(mismatch), "PASS", json!([])),
+        (
+            "e-enabled-fails",
+            Some(checks[0].result(0, "FAIL")),
+            "FAIL",
+            failed(1),
+        ),
+    ];
+    let mut expected = Vec::new();
+    for (name, disabled, enabled, members) in cases {
+        let repository = format!("github.com/o/{name}");
+        let results: Vec<_> = disabled
+            .into_iter()
+            .chain([checks[1].result(1, enabled)])
+            .collect();
+        let report = attestation_with_results(&repository, &["check"], COMMIT, &results);
+        attest_with_set(address, report).await;
+        let complete = members == json!([]);
+        let evidence = read_path(
+            address,
+            format!(
+                "/v1/repositories/commit-evidence?repository={}&commit={COMMIT}",
+                repository.replace('/', "%2F")
+            ),
+        )
+        .await;
+        let judged = &evidence["evidence"]["rule_sets"][0];
+        assert_eq!(judged["complete"], complete, "{evidence}");
+        assert_eq!(judged["non_passing_members"], members, "{evidence}");
+        let policy = read_path(
+            address,
+            format!(
+                "/v1/repositories/policy?repository={}",
+                repository.replace('/', "%2F")
+            ),
+        )
+        .await;
+        let outcome = if complete { "met" } else { "failing" };
+        assert_eq!(policy["sets"][0]["outcome"], outcome, "{policy}");
+        expected.push(entry(&repository, true, complete, &members));
+    }
+
+    assert_eq!(compliance(address).await, json!(expected));
+    let completed = read_json(address, COMPLETED).await;
+    assert_eq!(completed.as_array().map(Vec::len), Some(4), "{completed}");
+}
+
+// @verifies REQ-0040: a set whose members are all disabled is complete for a run that bound it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_set_without_an_enabled_member_is_complete_once_bound() {
+    let postgres = migrated_postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_service(pool.clone()).await;
+    let checks = seed_rules(&pool, 1).await;
+    register_partly_disabled_set(address, &checks).await;
+    let repository = "github.com/o/name";
+
+    attest(address, repository, &[], &[]).await;
+
+    assert_eq!(
+        compliance(address).await,
+        json!([entry(repository, true, true, &json!([]))])
+    );
+}
+
+// @verifies REQ-0168: on a database that completed the backfill of an earlier release, the backfill
+// recomputes the completeness kept before a disabled member stopped counting, with the policy
+// outcome, and leaves the outcome recorded before as it was.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_backfill_completes_sets_kept_as_failing_for_a_disabled_member() {
+    let postgres = migrated_postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_service(pool.clone()).await;
+    let checks = seed_rules(&pool, 2).await;
+    register_partly_disabled_set(address, &checks).await;
+    attest(address, "github.com/o/name", &checks[1..], &["PASS"]).await;
     let recomputed = kept_rows(&pool).await;
     assert_eq!(recomputed[0]["complete"], true);
     sqlx::query(
@@ -636,7 +744,7 @@ async fn the_backfill_completes_sets_kept_as_failing_for_a_triggered_member() {
     .await
     .expect("keep the row as before");
     sqlx::query(
-        "insert into backfills (name, completed_at) values ('verified-rule-set-completeness', now())",
+        "insert into backfills (name, completed_at) values ('triggered-rule-set-completeness', now())",
     )
     .execute(&pool)
     .await

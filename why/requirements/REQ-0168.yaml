@@ -6,8 +6,9 @@ description: >-
   behind, once for every repository it concerns: the kept Rule Set
   completeness of every repository, under the rules of ingest and with the
   policy requirements, summaries and outcome history derived from it, so that
-  rows kept before a member with file-change triggers and the status NOT_RUN
-  counted as satisfied under why:DEC-0073 follow it, and the kept policy
+  rows kept before a disabled member stopped counting under why:DEC-0074, or
+  before a member with file-change triggers and the status NOT_RUN counted as
+  satisfied under why:DEC-0073, follow it, and the kept policy
   state of every repository with a kept summary, so that rows kept before the
   summary dated its unmet Rule Sets get the date. Outcome history already recorded must not be rewritten.
 rationale: >-
@@ -15,3 +16,4 @@ rationale: >-
 decisions:
   - why:DEC-0072
   - why:DEC-0073
+  - why:DEC-0074

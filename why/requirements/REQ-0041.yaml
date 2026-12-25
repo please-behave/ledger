@@ -4,7 +4,7 @@ area: rule-sets
 description: >-
   The ledger must return the completed Rule Sets grouped by repository, using
   the same completeness as the per-set read, including which members count and
-  what satisfies them, as why:DEC-0073 decides. Each
+  what satisfies them, as why:DEC-0073 and why:DEC-0074 decide. Each
   entry must include the bound set identity, version and display name. The
   read orders versions numerically within each set identity. The read must
   omit repositories with no completed set.
@@ -12,3 +12,4 @@ rationale: >-
   The dashboard can look up and display completed Rule Sets for each repository.
 decisions:
   - why:DEC-0073
+  - why:DEC-0074

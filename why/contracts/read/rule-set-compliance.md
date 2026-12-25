@@ -36,16 +36,19 @@ in member order, then by status and then by reason. It never contains a
 member that counts as satisfied. An entry for an
 unverified `PASS` has the status `PASS` and a `verification` field with the
 reason, `unregistered` or `mismatch`; entries for other statuses have no
-`verification` field. A missing result is reported as `NOT_RUN`. Disabled
-members count.
+`verification` field. A missing result is reported as `NOT_RUN`.
 
-A member counts only if its registered `execution_points` contain `check`,
-as [why:DEC-0073](https://github.com/please-behave/why/blob/main/why/decisions/DEC-0073.yaml)
+A member that the bound version registers as disabled does not count, whatever
+result is reported for it, and `non_passing_members` never names it
+([why:DEC-0074](https://github.com/please-behave/why/blob/main/why/decisions/DEC-0074.yaml)).
+A registered version without an enabled member is complete once it is bound.
+An enabled member counts only if its registered `execution_points` contain
+`check`, as [why:DEC-0073](https://github.com/please-behave/why/blob/main/why/decisions/DEC-0073.yaml)
 decides. A member registered with `file_change_triggers` counts as satisfied
 without a matching result and with the status `NOT_RUN`: a rule that nothing
 triggered counts as passed. The [attestation read](attestation.md) still
 states the `NOT_RUN`. `NOT_RUN` of a member without triggers, `WARN`, `FAIL`
-and `ERROR` stay non-passing. A member of a
+and `ERROR` stay non-passing. An enabled member of a
 version registered without these fields counts and needs `PASS`. The
 [completed Rule Sets read](completed-rule-sets.md) and the commit evidence
 apply the same rule.

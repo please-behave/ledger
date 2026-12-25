@@ -422,9 +422,11 @@ async fn rule_set_compliance_uses_only_the_newest_check_evidence() {
 
     ingest(address, incomplete_compliance_evidence(baseline, &rules)).await;
 
+    let disabled = &rules[2];
     let failures: Vec<Value> = rules
         .iter()
         .zip(["FAIL", "ERROR", "WARN", "NOT_RUN", "NOT_RUN"])
+        .filter(|(check, _)| check.rule() != disabled.rule())
         .map(|(check, status)| {
             let rule = check.rule();
             json!({

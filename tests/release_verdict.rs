@@ -661,6 +661,58 @@ async fn the_verdict_is_the_same_on_every_release_read() {
     }
 }
 
+// @verifies REQ-0147, REQ-0171: a disabled member without a result keeps neither a release, a
+// deployment of it nor a commit from being evidenced in full.
+#[tokio::test]
+async fn a_disabled_member_does_not_change_the_verdict() {
+    let world = World::start().await;
+    let a = "github.com/acme/a";
+    world
+        .sync("acme", &[("a", &[(VIEWER, "pull")], json!({}))])
+        .await;
+    world
+        .register_policy(json!({
+            "classes": { "all": { "type": "all" } },
+            "assignments": [
+                { "rule_set": set("gold"), "classes": ["all"],
+                  "stages": [{ "date": day(-30).to_string(), "minimum_version": "1.0" }] }
+            ],
+            "waivers": []
+        }))
+        .await;
+    let rule = json!({
+        "source": "github.com/standards/rules", "path": "checks", "id": "retired",
+        "version": "1.0", "kind": "check"
+    });
+    let retired = RegisteredCheck::seed(&world.pool, rule, COMMIT).await;
+    world
+        .submit(
+            "/v1/rule-set-registrations",
+            json!({ "sender": "ci", "commit": COMMIT, "sets": [{
+                "source": SETS, "path": "sets", "id": "gold", "version": "1.0",
+                "definition": {}, "members": [world.check.member(true), retired.member(false)]
+            }] }),
+        )
+        .await;
+    world.recorded(a, at(-25, 0)).await;
+    world.check(a, &sha('1'), &[("gold", "1.0")], true).await;
+    world.release(a, "v1", &sha('1'), at(-5, 9)).await;
+    world
+        .deploy(a, "production", json!({ "version": "v1" }), at(-4, 9))
+        .await;
+    let full = json!({ "state": "full", "required": 1, "met": 1, "waived": 0 });
+
+    let period = format!("all=true&from={}&to={}", day(-6), day(0));
+    let releases = world.releases(&period).await;
+    assert_eq!(releases["entries"][0]["verdict"], full, "{releases}");
+    let deployments = world
+        .read(format!("/v1/reports/deployments?{period}"))
+        .await;
+    assert_eq!(deployments["entries"][0]["verdict"], full, "{deployments}");
+    let commit = world.commit_verdict(a, &sha('1')).await;
+    assert_eq!(commit["state"], "full", "{commit}");
+}
+
 // @verifies REQ-0147: whether a Rule Set is met is judged against the Rule Sets registered when the read runs, and a repository with nothing required is evidenced in full.
 #[tokio::test]
 async fn the_verdict_judges_against_the_registrations_of_the_read() {

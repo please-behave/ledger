@@ -10,7 +10,8 @@ description: >-
   bound version reaches the minimum, `failing` when a bound version reaches it
   but none of those is registered and complete, and `met` otherwise, read from
   the kept Rule Set completeness of why:DEC-0073, which counts a PASS only
-  when it is verified. The evaluation must cover only repositories visible to the
+  when it is verified, and of why:DEC-0074, which leaves out a disabled
+  member. The evaluation must cover only repositories visible to the
   viewer under why:DEC-0069.
 rationale: >-
   Consumers display the policy state of a repository without computing it.
@@ -19,4 +20,5 @@ decisions:
   - why:DEC-0069
   - DEC-0011
   - why:DEC-0073
+  - why:DEC-0074
   - why:DEC-0065

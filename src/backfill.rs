@@ -50,7 +50,7 @@ impl Backfill {
         match self {
             Self::RuleResultAggregates => "rule-result-aggregates",
             Self::CommitSummaries => "commit-summaries",
-            Self::RuleSetCompleteness => "triggered-rule-set-completeness",
+            Self::RuleSetCompleteness => "enabled-rule-set-completeness",
             Self::RepositoryDays => "repository-days",
             Self::PolicySummaryDates => "policy-summary-dates",
             Self::TimeZoneDates => "time-zone-dates",

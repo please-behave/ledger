@@ -9,14 +9,16 @@ description: >-
   version query parameter filters the bindings with the same equivalence. Each
   entry must state when the repository was first seen with that version
   (REQ-0129), whether the bound version is registered and whether it is
-  complete under why:DEC-0073. A member that counts is satisfied by a
+  complete under why:DEC-0073 and why:DEC-0074. A member that counts is satisfied by a
   matching PASS result that is verified against the current registrations as
   the attestation read verifies it. For a registered version, the entry must
   identify every member that counts at `check` with a non-PASS result, an
   unverified PASS result or no matching result and report its status, using
   NOT_RUN for a missing result, and for an unverified PASS the verification
   reason, `unregistered` or `mismatch`, which no other status carries. A
-  member counts only if its registered execution points contain `check`; a
+  member counts only if the version enables it and its registered execution
+  points contain `check`, so a disabled member is never named here, whatever
+  its result, and a registered version without an enabled member is complete; a
   member with file-change triggers counts as satisfied without a result and
   with the status NOT_RUN; NOT_RUN of any other member, WARN, FAIL and ERROR
   stay non-passing. A version
@@ -26,4 +28,5 @@ rationale: >-
   prevent them from meeting it.
 decisions:
   - why:DEC-0073
+  - why:DEC-0074
   - why:DEC-0039

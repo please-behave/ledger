@@ -1557,6 +1557,7 @@ macro_rules! rule_set_compliance_query {
                            and r.rule_local_id = member->>'id'
                      ) result on true
                      where (result.status is distinct from 'PASS' or result.verification is not null)
+                       and (member->>'enabled')::boolean is not false
                        and (f.facts->'execution_points' is null
                             or (f.facts->'execution_points')::jsonb ? 'check')
                        and not (coalesce(result.status, 'NOT_RUN') = 'NOT_RUN'

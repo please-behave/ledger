@@ -6,6 +6,7 @@ description: >-
   must replace the rows of its repository with one row per Rule Set bound
   with the check execution point, holding whether the bound version is
   registered, whether the set is complete and the members that did not pass,
+  without those the version disables,
   when the attestation is the repository's newest under the ordering by
   receipt time, then identifier; an older attestation must replace nothing. In
   the transaction that registers a Rule Set version, the ledger must recompute
@@ -27,3 +28,4 @@ rationale: >-
 decisions:
   - DEC-0008
   - why:DEC-0073
+  - why:DEC-0074

@@ -8,7 +8,8 @@ description: >-
   end of the day on which the ledger received the release, minimum version
   included. A Rule Set is met when the newest check attestation of exactly the
   release commit binds a version of it at or above the minimum and that
-  version is complete. The verdict is `full` when every required non-waived
+  version is complete under why:DEC-0073 and why:DEC-0074, which leaves out a
+  disabled member. The verdict is `full` when every required non-waived
   Rule Set is met, a release of a repository with nothing required included,
   and `not_full` otherwise. It is `not_knowable`, without counts, when no
   check attestation of the commit is recorded or the repository has no
@@ -33,5 +34,7 @@ rationale: >-
   affordable only when the policy state of each repository and day is
   evaluated once for all of its releases.
 decisions:
+  - why:DEC-0073
+  - why:DEC-0074
   - why:DEC-0067
   - why:DEC-0065
