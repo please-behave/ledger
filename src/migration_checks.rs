@@ -123,8 +123,9 @@ pub async fn require_converted_policy_registrations(connection: &mut PgConnectio
     ensure!(
         !remaining,
         "policy registrations without a policy state remain, so nothing was migrated: first run \
-         `migrate` of ledger 2 (image ghcr.io/please-behave/ledger:v2.0.0), and stop all instances \
-         of ledger 1 and ledger 2 before ledger 3 migrates"
+         `migrate` of ledger 2 (image ghcr.io/please-behave/ledger:v2.0.0), stop all instances \
+         of ledger 1 before any ledger 3 migrates, and those of ledger 2 before ledger 3.1.0 or \
+         later migrates"
     );
     Ok(())
 }

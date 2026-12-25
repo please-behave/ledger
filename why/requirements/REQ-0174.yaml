@@ -5,10 +5,15 @@ description: >-
   While the removal of the version-keyed policy tables is pending and a policy
   registration without a policy state remains, `migrate` must apply nothing
   and state once that the `migrate` of ledger 2 has to run first, with its
-  image version, and that instances of ledger 1 and ledger 2 must be stopped
-  before ledger 3 migrates.
+  image version, that instances of ledger 1 must be stopped before any
+  ledger 3 migrates, and that instances of ledger 2 must be stopped before a
+  version from 3.1.0 on migrates.
 rationale: >-
   A failure halfway through, repeated inside a database error, leaves the
-  operator without the way forward.
+  operator without the way forward. Ledger 3.0.0 only drops tables that
+  ledger 2 no longer uses, so ledger 2 keeps running while it migrates. The
+  columns dropped since 3.1.0 are still written by ledger 2, which would
+  report itself ready and answer platform syncs and check attestations with
+  500.
 decisions:
   - DEC-0003

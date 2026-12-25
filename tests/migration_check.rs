@@ -192,7 +192,8 @@ async fn unconverted_registrations_refuse_every_migration_until_converted() {
         let message = String::from_utf8_lossy(&refused.stderr);
         for part in [
             "ghcr.io/please-behave/ledger:v2.0.0",
-            "stop all instances of ledger 1 and ledger 2 before ledger 3 migrates",
+            "stop all instances of ledger 1 before any ledger 3 migrates, and those of ledger 2 \
+             before ledger 3.1.0 or later migrates",
         ] {
             assert_eq!(message.matches(part).count(), 1, "{message}");
         }
@@ -234,6 +235,32 @@ fn every_contracting_migration_is_listed() {
          migrations/contracting.txt with the oldest release whose instances may still run \
          while it is applied, or to HARMLESS in this test with the reason"
     );
+}
+
+// @verifies REQ-0174: ledger 2 may run while 3.0.0 migrates, and only ledger 3 from 3.1.0 on.
+#[test]
+fn the_oldest_running_release_of_each_drop_is_known() {
+    assert_eq!(
+        [20_261_229_000_000, 20_261_230_000_000].map(migration_checks::oldest_running_release),
+        [Some("2.0.0"), Some("3.0.0")]
+    );
+}
+
+// @verifies REQ-0172: the help names every exit code of the check.
+#[test]
+fn the_help_of_the_check_names_its_exit_codes() {
+    let help = ledger(UNREACHABLE_DATABASE, &["migrate", "--check", "--help"]);
+
+    let text = String::from_utf8_lossy(&help.stdout);
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    for part in [
+        "with 0 when",
+        "10 when",
+        "11 when",
+        "1 when the check failed",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
 }
 
 // @verifies REQ-0175: a ready instance passes, a missing migration does not.

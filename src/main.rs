@@ -17,7 +17,7 @@ enum Command {
     Migrate {
         /// Only list the pending migrations and change nothing. Exits with 0 when none are
         /// pending, 10 when they are compatible with running instances of the previous release
-        /// and 11 when one of them is contracting
+        /// or the database is empty, 11 when one of them is contracting and 1 when the check failed
         #[arg(long)]
         check: bool,
     },
