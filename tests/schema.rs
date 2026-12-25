@@ -1965,3 +1965,71 @@ async fn ci_run_address_migration_keeps_the_attestations_of_the_previous_release
             .expect("read the addresses");
     assert_eq!(addresses, [None, None]);
 }
+
+// @verifies REQ-0001: the identity of a delivery is an additive column of the attestations and the
+// push records: rows of the previous release stay valid, and only a present identity is unique.
+#[tokio::test]
+async fn delivery_identity_migration_keeps_the_records_of_the_previous_release() {
+    const MIGRATIONS: Migrator = sqlx::migrate!();
+    const PRE_DELIVERY_ID_SCHEMA: i64 = 20_261_230_000_000;
+    const PUSH: &str =
+        "insert into pushes (repository, sender) values ('github.com/owner/name', 'ci')";
+    let database = postgres().await;
+    let pool = ledger::database::connect(&database.url)
+        .await
+        .expect("connect");
+    MIGRATIONS
+        .run_to(PRE_DELIVERY_ID_SCHEMA, &pool)
+        .await
+        .expect("apply the preceding schema");
+    let attestations = async || -> Vec<(String, String, String)> {
+        sqlx::query_as("select id::text, repository, overall from attestations order by id")
+            .fetch_all(&pool)
+            .await
+            .expect("read attestations through the columns of the previous release")
+    };
+    let pushes = async || -> Vec<(i64, String, String)> {
+        sqlx::query_as("select id, repository, sender from pushes order by id")
+            .fetch_all(&pool)
+            .await
+            .expect("read pushes through the columns of the previous release")
+    };
+    insert_attestation(&pool, &[])
+        .await
+        .expect("insert an attestation of the previous release");
+    sqlx::query(PUSH)
+        .execute(&pool)
+        .await
+        .expect("insert a push of the previous release");
+    let before = (attestations().await, pushes().await);
+
+    ledger::database::migrate(&pool)
+        .await
+        .expect("expand the schema");
+
+    assert_eq!((attestations().await, pushes().await), before);
+    insert_attestation(&pool, &[("id", OTHER_ID)])
+        .await
+        .expect("insert a second attestation through the columns of the previous release");
+    sqlx::query(PUSH)
+        .execute(&pool)
+        .await
+        .expect("insert a second push through the columns of the previous release");
+    for table in ["attestations", "pushes"] {
+        let deliver = async |row: &str| {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "update {table} set delivery_id = '0192f0a0-0000-7000-8000-00000000000d'
+                 where id = (select {row}(id::text) from {table})::{}",
+                if table == "pushes" { "bigint" } else { "uuid" }
+            )))
+            .execute(&pool)
+            .await
+        };
+        let first = deliver("min").await.expect("store an identity");
+        assert_eq!(first.rows_affected(), 1);
+        assert!(
+            deliver("max").await.is_err(),
+            "{table} refuse a repeated identity"
+        );
+    }
+}

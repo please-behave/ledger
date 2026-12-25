@@ -14,6 +14,8 @@ use support::postgres::postgres;
 const MIGRATIONS: Migrator = sqlx::migrate!();
 const BEFORE_POLICY_STATES: i64 = 20_261_227_000_001;
 const POLICY_STATES: i64 = 20_261_228_000_005;
+const COMPATIBLE: i64 = POLICY_STATES;
+const CONTRACTING: i64 = 20_261_229_000_000;
 const UNREACHABLE_DATABASE: &str = "postgres://ledger:ledger@127.0.0.1:1/ledger";
 const REGISTRATION: &str = "
     insert into policy_registrations (source, path, ref, version, commit_sha, document, digest, sender)
@@ -98,6 +100,15 @@ async fn schema_and_migrations(pool: &PgPool) -> (Vec<String>, Vec<String>) {
     (columns, applied)
 }
 
+/// Makes one applied migration pending again, so that a case does not depend on later migrations.
+async fn forget(pool: &PgPool, version: i64) {
+    sqlx::query("delete from _sqlx_migrations where version = $1")
+        .bind(version)
+        .execute(pool)
+        .await
+        .expect("forget the migration");
+}
+
 async fn applied_count(pool: &PgPool) -> i64 {
     sqlx::query_scalar("select count(*) from _sqlx_migrations")
         .fetch_one(pool)
@@ -117,37 +128,30 @@ async fn the_check_reports_what_is_pending_and_changes_nothing() {
     assert_eq!(pending(&empty).len(), MIGRATIONS.iter().count());
     assert_eq!(schema_and_migrations(&pool).await, (vec![], vec![]));
 
-    MIGRATIONS
-        .run_to(POLICY_STATES, &pool)
-        .await
-        .expect("apply the schema of release 2");
-    let before = schema_and_migrations(&pool).await;
-    let contracting = ledger(&server.url, &["migrate", "--check"]);
-    assert_eq!(contracting.status.code(), Some(11), "{contracting:?}");
-    assert_eq!(
-        pending(&contracting),
-        [(20_261_229_000_000, true), (20_261_230_000_000, true)]
-    );
-    let summary = log_lines(&contracting).pop().expect("a summary");
-    assert_eq!(
-        (summary["pending"].as_u64(), summary["contracting"].as_u64()),
-        (Some(2), Some(2))
-    );
-    assert_eq!(schema_and_migrations(&pool).await, before);
-
     database::migrate(&pool).await.expect("migrate");
     let current = ledger(&server.url, &["migrate", "--check"]);
     assert_eq!(current.status.code(), Some(0), "{current:?}");
     assert_eq!(pending(&current), []);
 
-    execute(
-        &pool,
-        "delete from _sqlx_migrations where version = 20261228000005",
-    )
-    .await;
+    forget(&pool, COMPATIBLE).await;
     let compatible = ledger(&server.url, &["migrate", "--check"]);
     assert_eq!(compatible.status.code(), Some(10), "{compatible:?}");
-    assert_eq!(pending(&compatible), [(POLICY_STATES, false)]);
+    assert_eq!(pending(&compatible), [(COMPATIBLE, false)]);
+
+    forget(&pool, CONTRACTING).await;
+    let before = schema_and_migrations(&pool).await;
+    let contracting = ledger(&server.url, &["migrate", "--check"]);
+    assert_eq!(contracting.status.code(), Some(11), "{contracting:?}");
+    assert_eq!(
+        pending(&contracting),
+        [(COMPATIBLE, false), (CONTRACTING, true)]
+    );
+    let summary = log_lines(&contracting).pop().expect("a summary");
+    assert_eq!(
+        (summary["pending"].as_u64(), summary["contracting"].as_u64()),
+        (Some(2), Some(1))
+    );
+    assert_eq!(schema_and_migrations(&pool).await, before);
 
     execute(
         &pool,
