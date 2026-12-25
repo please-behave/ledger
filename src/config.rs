@@ -33,6 +33,11 @@ pub fn log_filter() -> Result<EnvFilter> {
         .with_context(|| format!("{LOG} must be a tracing filter directive such as {DEFAULT_LOG}"))
 }
 
+#[must_use]
+pub fn default_log_filter() -> EnvFilter {
+    EnvFilter::new(DEFAULT_LOG)
+}
+
 /// The time zone whose calendar days the ledger computes, compares and accepts.
 #[derive(Clone, PartialEq, Eq)]
 pub struct TimeZone(String);

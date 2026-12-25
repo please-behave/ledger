@@ -28,32 +28,45 @@ enum Command {
 #[tokio::main]
 async fn main() -> Result<ExitCode> {
     match Cli::parse().command {
-        Some(Command::Healthcheck) => return Ok(check_health()),
-        Some(Command::Migrate { check }) => {
+        Some(Command::Healthcheck) => Ok(check_health()),
+        Some(Command::Migrate { check: true }) => {
             start_logging()?;
-            if check {
-                return check_migrations().await;
-            }
-            migrate().await?;
+            check_migrations().await
         }
-        None => {
-            start_logging()?;
-            serve().await?;
-        }
+        Some(Command::Migrate { check: false }) => Ok(run_logged(migrate()).await),
+        None => Ok(run_logged(serve()).await),
     }
-    Ok(ExitCode::SUCCESS)
 }
 
+async fn run_logged(work: impl Future<Output = Result<()>>) -> ExitCode {
+    let outcome = match start_logging() {
+        Ok(()) => work.await,
+        Err(error) => Err(error),
+    };
+    match outcome {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            tracing::error!(error = %format_args!("{error:#}"), "the ledger failed");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Logs with the default filter when the configured one is invalid, so that the failure is logged.
 fn start_logging() -> Result<()> {
+    let (filter, configured) = match config::log_filter() {
+        Ok(filter) => (filter, Ok(())),
+        Err(error) => (config::default_log_filter(), Err(error)),
+    };
     tracing_subscriber::fmt()
         .json()
         .flatten_event(true)
         .with_current_span(true)
         .with_span_list(false)
-        .with_env_filter(config::log_filter()?)
+        .with_env_filter(filter)
         .with_writer(std::io::stderr)
         .init();
-    Ok(())
+    configured
 }
 
 fn check_health() -> ExitCode {

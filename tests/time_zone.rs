@@ -771,11 +771,17 @@ async fn an_unknown_time_zone_stops_the_start() {
 
         assert!(!output.status.success());
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            stderr.contains(&format!(
-                "LEDGER_TIME_ZONE must be an IANA time zone name such as Europe/Berlin, and {name:?}"
-            )),
-            "{stderr}"
+        let failure: Value = stderr
+            .lines()
+            .last()
+            .and_then(|line| serde_json::from_str(line).ok())
+            .expect("a JSON log line");
+        assert_eq!(
+            failure["error"],
+            format!(
+                "LEDGER_TIME_ZONE must be an IANA time zone name such as Europe/Berlin, and \
+                 {name:?} is not one"
+            )
         );
     }
 }

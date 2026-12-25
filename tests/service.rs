@@ -88,6 +88,16 @@ fn assert_migration_logs(output: &std::process::Output, applied: &[&Migration]) 
     assert_eq!(migration_logs(output), expected);
 }
 
+/// The reason in the only record of a failed run, which exits with 1.
+fn logged_failure(output: &std::process::Output) -> String {
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let record: Value = serde_json::from_slice(&output.stderr).expect("one JSON record");
+    assert_eq!(record["level"], "ERROR", "{record}");
+    assert_eq!(record["target"], "ledger", "{record}");
+    assert_eq!(record["message"], "the ledger failed", "{record}");
+    record["error"].as_str().expect("a reason").to_owned()
+}
+
 // @verifies REQ-0003: liveness does not depend on the database.
 #[tokio::test(flavor = "multi_thread")]
 async fn healthz_answers_without_a_database() {
@@ -338,9 +348,11 @@ async fn the_migrate_subcommand_fails_when_a_migration_fails() {
 
     let output = ledger(Some(&postgres.url), &["migrate"]);
 
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("cannot apply the migrations"));
-    assert_eq!(migration_logs(&output), Vec::<serde_json::Value>::new());
+    let reason = logged_failure(&output);
+    assert!(
+        reason.starts_with("cannot apply the migrations: "),
+        "{reason}"
+    );
 }
 
 /// Kills the started ledger when the test ends, also when it fails.
@@ -420,12 +432,30 @@ fn the_backfill_subcommand_is_gone() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("unrecognized subcommand"));
 }
 
+// @verifies REQ-0084: a failed migration run is logged as one error record.
 #[test]
 fn the_migrate_subcommand_requires_a_database_url() {
     let output = ledger(None, &["migrate"]);
 
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("LEDGER_DATABASE_URL"));
+    assert_eq!(logged_failure(&output), "LEDGER_DATABASE_URL must be set");
+}
+
+// @verifies REQ-0084: a start that fails after its settings were read is one error record too.
+#[test]
+fn a_start_that_cannot_listen_is_logged_as_json() {
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let address = taken.local_addr().expect("address").to_string();
+
+    let output = ledger_command(Some(UNREACHABLE_DATABASE), &[])
+        .env("LEDGER_LISTEN_ADDRESS", &address)
+        .output()
+        .expect("run the ledger");
+
+    let reason = logged_failure(&output);
+    assert!(
+        reason.starts_with(&format!("cannot listen on {address}: ")),
+        "{reason}"
+    );
 }
 
 // @verifies REQ-0182: an empty required setting is missing, and an unreadable one is not printed.
@@ -440,10 +470,7 @@ fn an_empty_or_unreadable_database_url_fails_the_start_by_name() {
             .output()
             .expect("run the ledger");
 
-        assert_eq!(output.status.code(), Some(1), "{output:?}");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains(reason), "{stderr}");
-        assert!(!stderr.contains("secret"), "{stderr}");
+        assert_eq!(logged_failure(&output), reason);
     }
 }
 
@@ -500,10 +527,11 @@ fn an_invalid_log_filter_fails_the_start() {
         .output()
         .expect("run the ledger");
 
-    assert!(!output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("LEDGER_LOG"), "{stderr}");
-    assert!(!stderr.contains("LEDGER_DATABASE_URL"), "{stderr}");
+    let reason = logged_failure(&output);
+    assert!(
+        reason.starts_with("LEDGER_LOG must be a tracing filter directive"),
+        "{reason}"
+    );
 }
 
 // @verifies REQ-0084: the log filter is read from LEDGER_LOG.
