@@ -1714,6 +1714,80 @@ async fn history_pages_return_every_attestation_once() {
     assert_eq!(seen, expected);
 }
 
+// @verifies REQ-0014, REQ-0021: a late attestation takes the place of its receipt time in the history, and pages read meanwhile neither skip nor repeat an attestation.
+#[tokio::test(flavor = "multi_thread")]
+async fn history_pages_stay_in_order_while_older_attestations_arrive() {
+    let postgres = migrated_postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_open_service(pool.clone()).await;
+    let now = sync_now();
+    let deliver = |minutes: i64| {
+        let mut body = envelope("github.com/o/r", &["ci"], COMMIT, &[]);
+        body["received_at"] = json!(now - chrono::TimeDelta::minutes(minutes));
+        ingest(address, body)
+    };
+    let mut stored = Vec::new();
+    for minutes in [50, 40, 30, 20, 10] {
+        stored.insert(0, deliver(minutes).await);
+    }
+
+    let mut read = history_ids(address, "?limit=2").await;
+    deliver(15).await;
+    let between = deliver(35).await;
+    let cursor = read.last().expect("a last identifier").clone();
+    read.extend(history_ids(address, &format!("?limit=200&before={cursor}")).await);
+
+    stored.insert(3, between);
+    assert_eq!(read, stored);
+    let (status, history) = read_json(address, "/v1/attestations".to_owned()).await;
+    assert_eq!(status, 200);
+    let times: Vec<&str> = history
+        .as_array()
+        .expect("an array")
+        .iter()
+        .map(|summary| summary["received_at"].as_str().expect("a time"))
+        .collect();
+    assert_eq!(times.len(), 7);
+    assert!(
+        times.is_sorted_by(|newer, older| newer > older),
+        "{times:?}"
+    );
+}
+
+// @verifies REQ-0119: a push record that arrives late follows the records received after it.
+#[tokio::test(flavor = "multi_thread")]
+async fn commit_pushes_order_a_late_record_by_its_receipt_time() {
+    let postgres = migrated_postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_open_service(pool.clone()).await;
+    ingest(address, envelope("github.com/o/r", &["ci"], COMMIT, &[])).await;
+    let now = sync_now();
+    for (sender, minutes) in [("newest", 10), ("oldest", 30), ("middle", 20)] {
+        post_push(
+            address,
+            json!({
+                "repository": "github.com/o/r", "sender": sender, "truncated": false,
+                "received_at": now - chrono::TimeDelta::minutes(minutes),
+                "commits": [{"commit": COMMIT, "run_ids": []}],
+                "ref_updates": [{"ref": "refs/heads/main", "old": null, "new": COMMIT}]
+            }),
+        )
+        .await;
+    }
+
+    let path = format!("{COMMIT_PUSHES}?repository=github.com%2Fo%2Fr&commit={COMMIT}");
+    let (status, records) = read_json(address, path).await;
+
+    assert_eq!(status, 200, "{records}");
+    let senders: Vec<&Value> = records
+        .as_array()
+        .expect("an array")
+        .iter()
+        .map(|record| &record["sender"])
+        .collect();
+    assert_eq!(senders, ["newest", "middle", "oldest"]);
+}
+
 // @verifies REQ-0049, REQ-0117: filter by the identity, ignoring case, before taking each page.
 #[tokio::test(flavor = "multi_thread")]
 async fn history_pages_only_through_the_requested_repository() {

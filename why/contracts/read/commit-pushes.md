@@ -7,12 +7,12 @@ parameters with the parameter rules, matching and
 
 | Status | Meaning |
 | --- | --- |
-| `200` | An array of the up to 3 newest [push records](../ingest/push.md) whose outgoing commits contain the commit, newest first by storage order. An unknown repository or commit, or a repository the viewer cannot see, returns an empty array. |
+| `200` | An array of the up to 3 newest [push records](../ingest/push.md) whose outgoing commits contain the commit, newest first by receipt time and then storage order. An unknown repository or commit, or a repository the viewer cannot see, returns an empty array. |
 | `400` | A parameter is missing, repeated or unknown, the repository is empty or contains a NUL character, or the commit ID is malformed. |
 
 Each record has:
 
-- `received_at`, when the ledger received it, and the authenticated `sender`.
+- `received_at`, its receipt time, and the authenticated `sender`.
 - `truncated`, whether the outgoing range had more commits than the record
   carries. It is `null` for records stored before the ledger kept the flag,
   because their truncation is unknown.

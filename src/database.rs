@@ -2,6 +2,7 @@ use crate::attestation::Envelope;
 use crate::commit_link::CommitLink;
 use crate::commit_summaries;
 use crate::config::{OverviewConfig, TimeZone};
+use crate::delivery::{self, Stored};
 use crate::deployment_fact::{DeploymentFact, DeploymentOutcome};
 use crate::migration_checks;
 use crate::platform_facts;
@@ -250,14 +251,15 @@ pub async fn append_attestation(
     envelope: &Envelope,
     document: &Value,
     config: &OverviewConfig,
-) -> Result<Uuid, sqlx::Error> {
-    let id = Uuid::now_v7();
+) -> Result<Stored<Uuid>, sqlx::Error> {
+    let id = delivery::attestation_id(envelope.received_at);
     let attestation = &envelope.attestation;
     let mut transaction = pool.begin().await?;
-    sqlx::query(
+    let inserted = sqlx::query(
         "insert into attestations \
-         (id, sender, repository, commit_sha, execution_points, overall, schema_version, document, rule_sets, agent, run_id, context, ci_run_url) \
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+         (id, sender, repository, commit_sha, execution_points, overall, schema_version, document, rule_sets, agent, run_id, context, ci_run_url, received_at, delivery_id) \
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, coalesce($14, now()), $15) \
+         on conflict (delivery_id) where delivery_id is not null do nothing",
     )
     .bind(id)
     .bind(&envelope.sender)
@@ -272,8 +274,17 @@ pub async fn append_attestation(
     .bind(attestation.run_id.map(|run_id| run_id.0))
     .bind(&attestation.context)
     .bind(&envelope.ci_run_url)
+    .bind(envelope.received_at)
+    .bind(envelope.delivery_id)
     .execute(&mut *transaction)
     .await?;
+    if inserted.rows_affected() == 0 {
+        return sqlx::query_scalar("select id from attestations where delivery_id = $1")
+            .bind(envelope.delivery_id)
+            .fetch_one(&mut *transaction)
+            .await
+            .map(Stored::Repeated);
+    }
     for (position, result) in (0_i32..).zip(&attestation.results) {
         let rule = result.rule.as_ref();
         sqlx::query(
@@ -335,7 +346,7 @@ pub async fn append_attestation(
         .await?;
     }
     transaction.commit().await?;
-    Ok(id)
+    Ok(Stored::New(id))
 }
 
 pub(crate) async fn append_commit_links(
@@ -361,18 +372,25 @@ pub(crate) async fn append_commit_links(
 
 /// Appends a push record with its reference updates, its commits and one commit link per commit
 /// and run in one transaction, each in the order of the record.
-pub(crate) async fn append_push(pool: &PgPool, push: Push) -> Result<(), sqlx::Error> {
+pub(crate) async fn append_push(pool: &PgPool, push: Push) -> Result<Stored<()>, sqlx::Error> {
     let mut transaction = pool.begin().await?;
-    let push_id: i64 = sqlx::query_scalar(
-        "insert into pushes (repository, sender, run_id, truncated) values ($1, $2, $3, $4)
+    let push_id: Option<i64> = sqlx::query_scalar(
+        "insert into pushes (repository, sender, run_id, truncated, received_at, delivery_id)
+         values ($1, $2, $3, $4, coalesce($5, now()), $6)
+         on conflict (delivery_id) where delivery_id is not null do nothing
          returning id",
     )
     .bind(&push.repository)
     .bind(&push.sender)
     .bind(push.run_id.map(|run_id| run_id.0))
     .bind(push.truncated)
-    .fetch_one(&mut *transaction)
+    .bind(push.received_at)
+    .bind(push.delivery_id)
+    .fetch_optional(&mut *transaction)
     .await?;
+    let Some(push_id) = push_id else {
+        return Ok(Stored::Repeated(()));
+    };
     let mut names = Vec::new();
     let mut olds = Vec::new();
     let mut news = Vec::new();
@@ -437,7 +455,8 @@ pub(crate) async fn append_push(pool: &PgPool, push: Push) -> Result<(), sqlx::E
         &commits,
     )
     .await?;
-    transaction.commit().await
+    transaction.commit().await?;
+    Ok(Stored::New(()))
 }
 
 pub(crate) async fn record_release(
@@ -2929,7 +2948,7 @@ pub(crate) async fn commit_attestations(
         .collect()
 }
 
-/// The newest three push records that contain a commit, newest first by storage order, as the
+/// The newest three push records that contain a commit, newest first by receipt time, as the
 /// JSON array of the push records read (CON-0040).
 pub(crate) async fn commit_pushes(
     pool: &PgPool,
@@ -2942,7 +2961,7 @@ pub(crate) async fn commit_pushes(
              from pushes p
              where p.id in (select c.push_id from push_commits c
                             where c.repository = $1 and c.commit_sha = $2)
-             order by p.id desc limit 3
+             order by p.received_at desc, p.id desc limit 3
          )
          select coalesce(jsonb_agg(jsonb_build_object(
              'received_at', to_char(m.received_at at time zone 'utc', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),
@@ -2991,7 +3010,7 @@ pub(crate) async fn commit_pushes(
                      ), '[]'::jsonb)
                  ) order by c.position)
                  from push_commits c where c.push_id = m.id)
-         ) order by m.id desc), '[]'::jsonb)
+         ) order by m.received_at desc, m.id desc), '[]'::jsonb)
          from matched m",
     )
     .bind(repository)

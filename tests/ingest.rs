@@ -5,6 +5,7 @@ mod support {
     pub mod postgres;
 }
 
+use chrono::{DateTime, SubsecRound, TimeDelta, Utc};
 use ledger::{attestation::Envelope, http};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -1069,4 +1070,167 @@ async fn ingest_stores_an_optional_ci_run_address() {
         stored,
         [(id_of(&without), None), (id_of(&with), Some(longest))]
     );
+}
+
+fn commit_link() -> Value {
+    json!({
+        "repository": "github.com/owner/name", "commit": COMMIT, "sender": "ci",
+        "run_ids": ["0192f0a0-0000-7000-8000-000000000001"]
+    })
+}
+
+fn delivered(mut body: Value, received_at: DateTime<Utc>, delivery_id: Uuid) -> String {
+    body["received_at"] = json!(received_at);
+    body["delivery_id"] = json!(delivery_id.to_string());
+    body.to_string()
+}
+
+fn minutes_ago(minutes: i64) -> DateTime<Utc> {
+    Utc::now().trunc_subsecs(6) - TimeDelta::minutes(minutes)
+}
+
+// @verifies REQ-0183: the receipt time of the gateway is the one of the stored attestation and push record, and a commit link accepts it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delivery_keeps_the_receipt_time_of_the_gateway() {
+    let postgres = migrated_postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_service(pool.clone()).await;
+    let received_at = minutes_ago(90);
+
+    let (status, body) = ingest(
+        address,
+        delivered(envelope(), received_at, Uuid::from_u128(1)),
+    )
+    .await;
+    assert_eq!(status, 201, "{body}");
+    let push = delivered(push_record(), received_at, Uuid::from_u128(1));
+    assert_eq!(send_push(address, push).await, (201, String::new()));
+    let link = delivered(commit_link(), received_at, Uuid::from_u128(1));
+    let linked = tokio::task::spawn_blocking(move || post(address, "/v1/commit-links", &link))
+        .await
+        .expect("the request finishes");
+    assert_eq!(linked, (201, String::new()));
+
+    let stored: Vec<DateTime<Utc>> = sqlx::query_scalar(
+        "select received_at from attestations union all select received_at from pushes",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("read the receipt times");
+    assert_eq!(stored, [received_at, received_at]);
+}
+
+// @verifies REQ-0014: an attestation that arrives late sorts by its receipt time.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_attestation_gets_an_identifier_of_its_receipt_time() {
+    let postgres = migrated_postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_service(pool).await;
+
+    let mut ids = Vec::new();
+    for (minutes, delivery) in [(30, 1), (90, 2), (60, 3)] {
+        let body = delivered(envelope(), minutes_ago(minutes), Uuid::from_u128(delivery));
+        let (status, body) = ingest(address, body).await;
+        assert_eq!(status, 201, "{body}");
+        ids.push(id_of(&body));
+    }
+
+    assert!(ids.iter().all(|id| id.get_version_num() == 7));
+    assert!(ids[1] < ids[2] && ids[2] < ids[0], "{ids:?}");
+}
+
+// @verifies REQ-0183: a receipt time outside the bounds or format and a malformed delivery ID are refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn invalid_delivery_fields_are_rejected_without_storing_anything() {
+    let postgres = migrated_postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_service(pool.clone()).await;
+
+    for (field, value) in [
+        ("received_at", json!(minutes_ago(24 * 60 + 1))),
+        ("received_at", json!(minutes_ago(-6))),
+        ("received_at", json!(minutes_ago(1).timestamp())),
+        ("received_at", json!(null)),
+        ("delivery_id", json!("01920000000070008000000000000001")),
+        ("delivery_id", json!(null)),
+    ] {
+        for (route, document) in [
+            ("/v1/attestations", envelope()),
+            ("/v1/pushes", push_record()),
+            ("/v1/commit-links", commit_link()),
+        ] {
+            let mut document = document;
+            document[field] = value.clone();
+            let body = document.to_string();
+            let (status, _) = tokio::task::spawn_blocking(move || post(address, route, &body))
+                .await
+                .expect("the request finishes");
+            assert_eq!(status, 400, "{route} {field} {value}");
+        }
+    }
+    assert_nothing_stored(&pool).await;
+    assert_no_push_stored(&pool).await;
+}
+
+// @verifies REQ-0183: the contract schemas accept the delivery fields in the format that the ledger accepts.
+#[test]
+fn the_schemas_describe_the_delivery_fields() {
+    let link_schema = serde_json::from_str(include_str!(
+        "../why/contracts/ingest/commit-link.schema.json"
+    ))
+    .expect("parse the commit link schema");
+    let link_schema = jsonschema::validator_for(&link_schema).expect("compile the schema");
+    for (schema, document) in [
+        (ingest_schema(), envelope()),
+        (push_schema(), push_record()),
+        (link_schema, commit_link()),
+    ] {
+        for (field, value, valid) in [
+            ("received_at", json!("2026-12-25T10:00:00Z"), true),
+            ("received_at", json!("2026-12-25T10:00:00.123456Z"), true),
+            ("received_at", json!("2026-12-25T10:00:00+00:00"), false),
+            ("received_at", json!(null), false),
+            ("delivery_id", json!(Uuid::from_u128(1).to_string()), true),
+            ("delivery_id", json!("1"), false),
+            ("delivery_id", json!(null), false),
+        ] {
+            let mut document = document.clone();
+            document[field] = value.clone();
+            assert_eq!(schema.is_valid(&document), valid, "{field} {value}");
+        }
+    }
+}
+
+// @verifies REQ-0183: a repeated delivery changes nothing and gets the answer of the first one, one after the other and at the same time.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repeated_delivery_is_stored_once() {
+    let postgres = migrated_postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_service(pool.clone()).await;
+
+    let attestation = delivered(envelope(), minutes_ago(10), Uuid::from_u128(1));
+    let (first, second) = tokio::join!(
+        ingest(address, attestation.clone()),
+        ingest(address, attestation.clone())
+    );
+    let mut statuses = [first.0, second.0];
+    statuses.sort_unstable();
+    assert_eq!(statuses, [200, 201]);
+    assert_eq!(first.1, second.1);
+    assert_eq!(ingest(address, attestation).await, (200, first.1));
+    assert_eq!(count(&pool, "attestations").await, 1);
+    assert_eq!(count(&pool, "attestation_results").await, 3);
+
+    let push = delivered(push_record(), minutes_ago(10), Uuid::from_u128(1));
+    let (first, second) = tokio::join!(
+        send_push(address, push.clone()),
+        send_push(address, push.clone())
+    );
+    let mut answers = [first, second];
+    answers.sort_unstable();
+    assert_eq!(answers, [(200, String::new()), (201, String::new())]);
+    assert_eq!(send_push(address, push).await, (200, String::new()));
+    assert_eq!(count(&pool, "pushes").await, 1);
+    assert_eq!(count(&pool, "push_commits").await, 2);
+    assert_eq!(count(&pool, "commit_links").await, 3);
 }

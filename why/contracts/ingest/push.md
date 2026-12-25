@@ -15,13 +15,16 @@ forwards it to the ledger at `POST /v1/pushes` using
   object ID `commit` and the `run_ids` of the 0 to 100 Git-hook runs assigned
   to it, at most 1,000 run IDs in the record;
 - `truncated`, true when the outgoing range had more commits than the record
-  carries.
+  carries;
+- the optional `received_at` and `delivery_id` of the gateway
+  ([delivery](attestation.md#delivery)).
 
 Object IDs and run IDs use the syntax of the [commit link](commit-link.md).
 
 | Status | Meaning |
 | --- | --- |
 | `201` | The record was appended. The body is empty. |
+| `200` | The record was stored before under its `delivery_id`. Nothing changes, and the body is empty. |
 | `400` | The message is invalid. Nothing is stored. |
 | `500` | The record could not be stored. Nothing is stored. |
 

@@ -2,6 +2,7 @@ use crate::attestation::{Envelope, valid_commit, valid_rule_identity, valid_vers
 use crate::commit_link::CommitLink;
 use crate::config::{OverviewConfig, PolicyLimits, ViewerConfig};
 use crate::database;
+use crate::delivery::Stored;
 use crate::deployment_fact::{DeploymentFact, DeploymentOutcome};
 use crate::platform_facts::PlatformSync;
 use crate::policies_as_of;
@@ -320,7 +321,8 @@ async fn ingest(
     let document: Value = serde_json::from_slice(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
     let envelope = Envelope::deserialize(&document).map_err(|_| StatusCode::BAD_REQUEST)?;
     match database::append_attestation(&pool, &envelope, &document, &config).await {
-        Ok(id) => Ok((StatusCode::CREATED, Json(json!({ "id": id.to_string() })))),
+        Ok(Stored::New(id)) => Ok((StatusCode::CREATED, Json(json!({ "id": id.to_string() })))),
+        Ok(Stored::Repeated(id)) => Ok((StatusCode::OK, Json(json!({ "id": id.to_string() })))),
         Err(error) => Err(storage_failure(&error)),
     }
 }
@@ -341,11 +343,14 @@ async fn record_commit_link(
 
 async fn record_push(State(pool): State<PgPool>, body: Bytes) -> Result<StatusCode, StatusCode> {
     let push = Push::parse(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
-    database::append_push(&pool, push).await.map_err(|error| {
-        tracing::error!(%error, "cannot store the push record");
-        StatusCode::INTERNAL_SERVER_ERROR
-    })?;
-    Ok(StatusCode::CREATED)
+    match database::append_push(&pool, push).await {
+        Ok(Stored::New(())) => Ok(StatusCode::CREATED),
+        Ok(Stored::Repeated(())) => Ok(StatusCode::OK),
+        Err(error) => {
+            tracing::error!(%error, "cannot store the push record");
+            Err(StatusCode::INTERNAL_SERVER_ERROR)
+        }
+    }
 }
 
 async fn record_release(

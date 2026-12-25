@@ -27,6 +27,7 @@ files:
   - src/attestation.rs
   - src/commit_link.rs
   - src/contract.rs
+  - src/delivery.rs
   - src/push.rs
   - src/repository_identity.rs
   - why/contracts/ingest/attestation.schema.json
@@ -46,3 +47,4 @@ requirements:
   - REQ-0066
   - REQ-0117
   - REQ-0118
+  - REQ-0183

@@ -25,6 +25,7 @@ contracts:
       - REQ-0123
       - REQ-0146
       - REQ-0124
+      - REQ-0183
   - id: CON-0006
     name: Rule Registration
     document: rule-registration.md
@@ -87,6 +88,7 @@ contracts:
       - REQ-0065
       - REQ-0066
       - REQ-0117
+      - REQ-0183
   - id: CON-0039
     name: Push Record
     document: push.md
@@ -96,6 +98,7 @@ contracts:
       - REQ-0067
       - REQ-0117
       - REQ-0118
+      - REQ-0183
   - id: CON-0027
     name: Repository Monitoring Writes
     document: repository-monitoring.md

@@ -9,6 +9,7 @@ Producer: the gateway. Consumer: the ledger. All paths of this API start with `/
 | Status | Meaning |
 | --- | --- |
 | `201` | The attestation, its bound Rule Sets and all of its results are stored. The body is a JSON object with the attestation's `id`. |
+| `200` | The delivery was [stored before](#delivery). Nothing changes, and the body is the one of the first time. |
 | `400` | The body is not a valid envelope, contains an unknown field or violates a database constraint. Nothing is stored. |
 
 Any other failure to store is answered with `500` and stores nothing.
@@ -30,6 +31,30 @@ is refused with `400`. It belongs to the envelope, never to the `attestation`
 the client sent. The ledger stores it with the attestation, and omitting it
 leaves the address unknown. Attestations are never updated, so an attestation
 stored without an address never gains one.
+
+## Delivery
+
+The gateway may pass on a delivery later than it received it (why:DEC-0078).
+It may state two optional fields in the envelope of an attestation, a
+[commit link](commit-link.md) or a [push record](push.md), which it sets
+itself and never takes from the document of a client:
+
+- `received_at`, when the gateway received the delivery, in RFC 3339 UTC with
+  a literal `Z` suffix and up to six fractional digits as in the
+  [platform sync](platform-sync.md). It becomes the receipt time of the stored
+  attestation or push record. Omitting it leaves the time to the ledger. A
+  time more than 5 minutes in the future or more than 24 hours in the past is
+  refused with `400`.
+- `delivery_id`, a UUID in hyphenated hexadecimal form that identifies the
+  delivery. An attestation or push record whose `delivery_id` is stored
+  already for a record of its kind changes nothing and is answered with `200`
+  and the body of the first time, also when both arrive at the same time.
+  Without it the ledger does not detect a repetition.
+
+What depends on the newest attestation follows the receipt time: a delivery
+that arrives late replaces nothing that was received after it. The recorded
+history of statuses and Rule Set outcomes begins each entry when the ledger
+learns of it.
 
 ## Commit, agent and context
 
@@ -85,7 +110,7 @@ to 128 characters without NUL characters.
 
 ## Storage
 
-The attestation and its results are appended in one transaction. The position of a result in `results` is kept. The envelope is stored as received. Its `id` is a version 7 UUID that the ledger generates on receipt. Identifiers of later attestations are greater than those of earlier ones.
+The attestation and its results are appended in one transaction. The position of a result in `results` is kept. The envelope is stored as received. Its `id` is a version 7 UUID that the ledger generates for the receipt time. Identifiers of attestations received later are greater than those of attestations received earlier, to the millisecond, also when an earlier one is stored afterwards.
 
 The result row stores any supplied rule metadata alongside the run-scoped ID.
 Omitted metadata leaves the corresponding columns null. A supplied `duration_ms` is
@@ -96,4 +121,4 @@ all reported execution points and any unregistered versions. An omitted list
 is stored as an empty list. The stored envelope retains whether the list
 was supplied.
 
-The ledger does not authenticate, does not detect repeated deliveries and does not read attestations through this API.
+The ledger does not authenticate and does not read attestations through this API.

@@ -13,11 +13,11 @@ mod support {
     pub mod registered_rules;
 }
 
+use chrono::{DateTime, SecondsFormat, SubsecRound, TimeDelta, Utc};
 use ledger::config::OverviewConfig;
 use ledger::{backfill, http, repository_days};
 use serde_json::{Value, json};
-use sqlx::types::chrono::Utc;
-use sqlx::{AssertSqlSafe, PgPool};
+use sqlx::PgPool;
 use std::net::SocketAddr;
 use support::envelope::attestation_with_results;
 use support::http_get::get;
@@ -35,8 +35,6 @@ const SET_SOURCE: &str = "github.com/example/sets";
 const COMPLIANCE: &str =
     "/v1/rule-sets/compliance?source=github.com%2Fexample%2Fsets&path=.&id=baseline";
 const COMPLETED: &str = "/v1/repositories/completed-rule-sets";
-const NEWER: &str = "2026-12-02T00:00:00Z";
-const OLDER: &str = "2026-12-01T00:00:00Z";
 
 async fn start_service(pool: PgPool) -> SocketAddr {
     open_repositories(&pool).await;
@@ -125,6 +123,18 @@ async fn attest(
     attest_with_set(address, report).await
 }
 
+async fn attest_received_at(
+    address: SocketAddr,
+    received_at: DateTime<Utc>,
+    repository: &str,
+    checks: &[RegisteredCheck],
+    statuses: &[&str],
+) -> String {
+    let mut report = attestation_envelope(repository, &["check"], COMMIT, checks, statuses);
+    report["received_at"] = json!(received_at);
+    attest_with_set(address, report).await
+}
+
 async fn attest_with_set(address: SocketAddr, mut report: Value) -> String {
     report["attestation"]["rule_sets"] = json!([{
         "source": SET_SOURCE, "path": ".", "id": "baseline", "version": "1.0",
@@ -177,15 +187,6 @@ fn unverified(index: usize, reason: &str) -> Value {
     let rule = rule(index);
     json!({"source": rule["source"], "path": rule["path"], "id": rule["id"],
            "version": "1.0", "status": "PASS", "verification": reason})
-}
-
-async fn received_from(pool: &PgPool, time: &str) {
-    sqlx::query(AssertSqlSafe(format!(
-        "alter table attestations alter column received_at set default '{time}'::timestamptz"
-    )))
-    .execute(pool)
-    .await
-    .expect("set the receipt time");
 }
 
 async fn kept_rows(pool: &PgPool) -> Vec<Value> {
@@ -265,11 +266,11 @@ async fn an_older_attestation_arriving_later_does_not_replace_the_kept_rows() {
     let checks = seed_rules(&pool, 2).await;
     register_set(address, &checks, "Baseline").await;
     let repository = "github.com/o/name";
+    let newer = Utc::now().trunc_subsecs(6) - TimeDelta::hours(2);
+    let older = newer - TimeDelta::hours(1);
 
-    received_from(&pool, NEWER).await;
-    let newest = attest(address, repository, &checks, &["PASS", "PASS"]).await;
-    received_from(&pool, OLDER).await;
-    attest(address, repository, &checks, &["PASS", "FAIL"]).await;
+    let newest = attest_received_at(address, newer, repository, &checks, &["PASS", "PASS"]).await;
+    attest_received_at(address, older, repository, &checks, &["PASS", "FAIL"]).await;
 
     assert_eq!(
         compliance(address).await,
@@ -279,13 +280,19 @@ async fn an_older_attestation_arriving_later_does_not_replace_the_kept_rows() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["attestation_id"], newest);
 
-    received_from(&pool, "2026-12-03T00:00:00Z").await;
-    let failing = attest(address, repository, &checks, &["FAIL", "PASS"]).await;
+    let failing = attest_received_at(
+        address,
+        newer + TimeDelta::hours(1),
+        repository,
+        &checks,
+        &["FAIL", "PASS"],
+    )
+    .await;
     let rows = kept_rows(&pool).await;
     assert_eq!(rows.len(), 1);
     assert_eq!(
         read_json(address, COMPLIANCE).await[0]["first_seen_at"],
-        OLDER.replace('Z', ".000000Z"),
+        older.to_rfc3339_opts(SecondsFormat::Micros, true),
         "the version is dated by the oldest attestation that binds it"
     );
     assert_eq!(rows[0]["attestation_id"], failing);
@@ -407,10 +414,8 @@ async fn the_evidence_of_an_older_commit_counts_only_verified_passes() {
     let mut later = rule(0);
     later["version"] = json!("1.1");
     let result = unregistered_pass(0, &later);
-    received_from(&pool, OLDER).await;
     let report = attestation_with_results("github.com/o/name", &["check"], older, &[result]);
     attest_with_set(address, report).await;
-    received_from(&pool, NEWER).await;
     attest(address, "github.com/o/name", &checks, &["PASS"]).await;
     let evidence = || {
         read_path(

@@ -35,7 +35,7 @@ The history read declares `sender`, `overall`, `execution_point`, `context` and 
 
 ## Paging
 
-A reader pages by passing the identifier of the last summary it received as `before` and keeping the same filters, including `repository`. All filters are applied before the page limit. A page with fewer summaries than `limit` is the last one. Because identifiers are time-ordered, attestations received between two page reads are never inserted into the pages still to come, and every matching attestation that was stored when the first page was read is returned exactly once.
+A reader pages by passing the identifier of the last summary it received as `before` and keeping the same filters, including `repository`. All filters are applied before the page limit. A page with fewer summaries than `limit` is the last one. Identifiers follow the receipt time, so an attestation received between two page reads never enters the pages still to come; one that the gateway received earlier and [delivered late](../ingest/attestation.md#delivery) appears at its receipt time, in a page still to come or in none. Every matching attestation that was stored when the first page was read is returned exactly once.
 
 Only attestations of repositories the viewer can see ([visibility](viewer-access.md#visibility)) are in scope. A `repository` or organization filter naming another one matches nothing, as an unknown one does, and a `before` identifier of an invisible attestation pages through the visible ones as any other identifier does.
 

@@ -1,0 +1,21 @@
+id: REQ-0183
+name: Receipt Time and Identity of a Delivery
+area: attestations
+description: >-
+  The ledger must accept an optional `received_at` and `delivery_id` from the
+  gateway with an attestation, a commit link and a push record. The first is a
+  UTC time in the timestamp format of the platform sync, at most 24 hours in
+  the past and 5 minutes in the future, and must become the receipt time of the
+  stored attestation or push record; without it the time of the ledger applies.
+  The second is a hyphenated UUID: an attestation or push record whose
+  `delivery_id` is stored already must change nothing and be answered with
+  `200` and the body of the first time, also when both arrive at the same time.
+  On a commit link both fields have no effect. Any other value returns `400`
+  and stores nothing.
+rationale: >-
+  The gateway bridges short outages of the ledger and passes deliveries on
+  later, some of them twice when an answer was lost. They must count once and
+  at the time at which they were made.
+decisions:
+  - why:DEC-0075
+  - why:DEC-0078

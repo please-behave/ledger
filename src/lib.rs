@@ -5,6 +5,7 @@ mod commit_summaries;
 pub mod config;
 mod contract;
 pub mod database;
+pub mod delivery;
 mod deployment_fact;
 pub mod healthcheck;
 pub mod http;

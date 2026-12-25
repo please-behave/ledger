@@ -1,5 +1,7 @@
 use crate::contract::{Contract, is_valid, parse_schema, validator};
+use crate::delivery::{deserialize_delivery_id, deserialize_received_at};
 use crate::repository_identity::RepositoryIdentity;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, de::Error};
 use serde_json::Value;
 use std::sync::LazyLock;
@@ -32,6 +34,10 @@ pub struct Envelope {
     pub auth_method: Option<AuthMethod>,
     #[serde(default, deserialize_with = "deserialize_ci_run_url")]
     pub ci_run_url: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_received_at")]
+    pub received_at: Option<DateTime<Utc>>,
+    #[serde(default, deserialize_with = "deserialize_delivery_id")]
+    pub delivery_id: Option<Uuid>,
     pub attestation: Attestation,
 }
 

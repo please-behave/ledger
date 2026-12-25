@@ -4,7 +4,7 @@ area: attestations
 description: >-
   For an exact repository and commit, `GET /v1/commits/pushes` must return
   the up to 3 newest push records whose outgoing commits contain the commit,
-  newest first by storage order. Each record must carry its receipt time,
+  newest first by receipt time and then storage order. Each record must carry its receipt time,
   sender label and truncation flag, null when the record predates the flag,
   the summary of the stored attestation of its pre-push run or null, its
   reference updates in record order with the newest check attestation that

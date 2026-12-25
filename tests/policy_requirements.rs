@@ -332,15 +332,22 @@ impl World {
     }
 
     async fn detail(&self, repository: &str) -> Vec<Value> {
-        let path = format!("/v1/repositories/policy?repository=github.com%2F{repository}");
+        let body = self
+            .read(format!(
+                "/v1/repositories/policy?repository=github.com%2F{repository}"
+            ))
+            .await;
+        body["sets"].as_array().expect("sets").clone()
+    }
+
+    async fn read(&self, path: String) -> Value {
         let address = self.address;
         let (status, body) =
             tokio::task::spawn_blocking(move || get_as(address, &path, &[("X-Viewer-Id", "1")]))
                 .await
                 .expect("the read finishes");
         assert_eq!(status, 200, "{body}");
-        let body: Value = serde_json::from_str(&body).expect("a JSON body");
-        body["sets"].as_array().expect("sets").clone()
+        serde_json::from_str(&body).expect("a JSON body")
     }
 }
 
@@ -743,4 +750,93 @@ async fn a_rule_registration_that_verifies_a_result_updates_the_policy_summary()
     .await
     .expect("read the outcome history");
     assert_eq!(history[history.len() - 2..], ["failing", "met"]);
+}
+
+// @verifies REQ-0100, REQ-0107, REQ-0110: a check attestation that the gateway received before the
+// current one and delivers after it changes neither the status, the completeness nor the policy
+// requirements, and the history shows both at their receipt times.
+#[tokio::test]
+async fn a_late_older_attestation_leaves_the_current_state_as_it_is() {
+    let (mut world, _database) = World::start().await;
+    world.sync("acme", &[repository("app", "silver")]).await;
+    world
+        .register(
+            "1.0",
+            classes(),
+            json!([assignment("base", &["everyone"], &[(day(-30), "1.0")])]),
+        )
+        .await;
+    world.binding("/v1/policy-bindings").await;
+    let rule = json!({"source": "github.com/standards/rules", "path": ".please/checks",
+                      "id": "lint", "version": "1.0", "kind": "check"});
+    let check = RegisteredCheck::seed(&world.pool, rule, COMMIT).await;
+    let (status, body) = world
+        .submit(
+            "/v1/rule-set-registrations",
+            json!({"sender": "ci", "commit": COMMIT, "sets": [{
+                "source": SETS, "path": "sets", "id": "base", "version": "1.0", "definition": {},
+                "members": [check.member(true)]
+            }]}),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let newer = sync_now() - Duration::minutes(10);
+    let older = newer - Duration::minutes(10);
+    let deliver = |result: &'static str, received_at: DateTime<Utc>| {
+        let mut body = attestation_with_results(
+            "github.com/acme/app",
+            &["check"],
+            COMMIT,
+            &[check.result(0, result)],
+        );
+        body["received_at"] = json!(received_at);
+        body["attestation"]["overall"] = json!(result);
+        body["attestation"]["rule_sets"] = json!([{"source": SETS, "path": "sets", "id": "base",
+                                                   "version": "1.0", "execution_points": ["check"]}]);
+        world.submit("/v1/attestations", body)
+    };
+    let state = async || {
+        let overview = world.read("/v1/repositories/overview".to_owned()).await;
+        let completeness: Vec<Value> = sqlx::query_scalar(
+            "select to_jsonb(c) from repository_current_rule_set_completeness as c",
+        )
+        .fetch_all(&world.pool)
+        .await
+        .expect("read the kept completeness");
+        let intervals: i64 = sqlx::query_scalar("select count(*) from repository_state_intervals")
+            .fetch_one(&world.pool)
+            .await
+            .expect("count the state intervals");
+        (
+            overview["repositories"].clone(),
+            completeness,
+            intervals,
+            world.detail("acme%2Fapp").await,
+        )
+    };
+
+    let (status, body) = deliver("PASS", newer).await;
+    assert_eq!(status, 201, "{body}");
+    let before = state().await;
+    assert_eq!(before.0[0]["latest_check"]["overall"], "PASS", "{before:?}");
+    assert_eq!(before.1[0]["complete"], true, "{before:?}");
+    let (status, body) = deliver("FAIL", older).await;
+    assert_eq!(status, 201, "{body}");
+
+    assert_eq!(state().await, before);
+    let summaries = world
+        .assert_summaries_equal_fresh("a late older attestation", &[0])
+        .await;
+    assert_eq!(summaries[0][0].1, "met");
+    let history = world.read("/v1/attestations".to_owned()).await;
+    let shown: Vec<(&Value, DateTime<Utc>)> = history
+        .as_array()
+        .expect("an array")
+        .iter()
+        .map(|summary| {
+            let time = summary["received_at"].as_str().expect("a time");
+            (&summary["overall"], time.parse().expect("a receipt time"))
+        })
+        .collect();
+    assert_eq!(shown, [(&json!("PASS"), newer), (&json!("FAIL"), older)]);
 }

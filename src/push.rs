@@ -1,7 +1,10 @@
 use crate::attestation::{RunId, valid_commit};
+use crate::delivery::{deserialize_delivery_id, deserialize_received_at};
 use crate::repository_identity::RepositoryIdentity;
 use anyhow::{Result, ensure};
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer};
+use uuid::Uuid;
 
 const MAX_REF_UPDATES: usize = 20;
 const MAX_COMMITS: usize = 100;
@@ -20,6 +23,10 @@ pub(crate) struct Push {
     pub ref_updates: Vec<RefUpdate>,
     pub commits: Vec<PushedCommit>,
     pub truncated: bool,
+    #[serde(default, deserialize_with = "deserialize_received_at")]
+    pub received_at: Option<DateTime<Utc>>,
+    #[serde(default, deserialize_with = "deserialize_delivery_id")]
+    pub delivery_id: Option<Uuid>,
 }
 
 #[derive(Deserialize)]
