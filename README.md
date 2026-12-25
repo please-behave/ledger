@@ -4,9 +4,7 @@
 
 [![tests](https://christianpflugradt.github.io/badges-and-stuff/please-behave-ledger/tests.svg)](https://christianpflugradt.github.io/badges-and-stuff/) [![coverage](https://christianpflugradt.github.io/badges-and-stuff/please-behave-ledger/coverage.svg)](https://christianpflugradt.github.io/badges-and-stuff/) [![LOC](https://christianpflugradt.github.io/badges-and-stuff/please-behave-ledger/loc.svg)](https://christianpflugradt.github.io/badges-and-stuff/)
 
-The ledger of the Please Behave platform. It is a service in early development.
-
-> Please Behave is in early development and not ready for production use.
+The ledger of the Please Behave platform.
 
 ## Running
 
