@@ -1,5 +1,6 @@
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use chrono::TimeDelta;
+use std::env::VarError;
 use std::net::SocketAddr;
 use tracing_subscriber::EnvFilter;
 
@@ -15,11 +16,11 @@ const LOG: &str = "LEDGER_LOG";
 const DEFAULT_LOG: &str = "info";
 
 pub fn database_url() -> Result<String> {
-    std::env::var(DATABASE_URL).with_context(|| format!("{DATABASE_URL} must be set"))
+    optional_env(DATABASE_URL)?.with_context(|| format!("{DATABASE_URL} must be set"))
 }
 
 pub fn listen_address() -> Result<SocketAddr> {
-    let value = std::env::var(LISTEN_ADDRESS).unwrap_or_else(|_| DEFAULT_LISTEN_ADDRESS.into());
+    let value = optional_env(LISTEN_ADDRESS)?.unwrap_or_else(|| DEFAULT_LISTEN_ADDRESS.into());
     value.parse().with_context(|| {
         format!("{LISTEN_ADDRESS} must be an address such as {DEFAULT_LISTEN_ADDRESS}")
     })
@@ -195,9 +196,10 @@ fn policy_limit(name: &str, default: usize) -> Result<usize> {
 
 fn optional_env(name: &str) -> Result<Option<String>> {
     match std::env::var(name) {
-        Ok(value) => Ok(Some(value)),
-        Err(std::env::VarError::NotPresent) => Ok(None),
-        Err(error) => Err(error).with_context(|| format!("cannot read {name}")),
+        Ok(value) => Ok((!value.is_empty()).then_some(value)),
+        Err(VarError::NotPresent) => Ok(None),
+        // The error itself would print the value, which can be a credential.
+        Err(VarError::NotUnicode(_)) => bail!("{name} must be valid Unicode"),
     }
 }
 

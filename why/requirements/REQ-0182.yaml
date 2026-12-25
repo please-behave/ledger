@@ -1,0 +1,11 @@
+id: REQ-0182
+name: Empty Settings Count as Unset
+area: operations
+description: >-
+  A setting from an environment variable that is set but empty must count as
+  unset: an optional one takes its default, and a missing required one fails
+  the start with a message that names the variable. A message about a value
+  that is not valid Unicode must name the variable without the value.
+rationale: >-
+  Deployment tools pass a variable that has no value as an empty one, and an
+  unreadable value can be a credential.

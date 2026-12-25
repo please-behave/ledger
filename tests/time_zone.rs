@@ -755,7 +755,7 @@ async fn the_daily_rule_results_count_each_result_once_across_a_change() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_unknown_time_zone_stops_the_start() {
     let database = migrated_postgres().await;
-    for name in ["Europe/Atlantis", "Berlin-3", "+02:00", ""] {
+    for name in ["Europe/Atlantis", "Berlin-3", "+02:00"] {
         let url = database.url.clone();
         let output = tokio::task::spawn_blocking(move || {
             Command::new(env!("CARGO_BIN_EXE_ledger"))

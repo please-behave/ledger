@@ -9,8 +9,11 @@ use ledger::{database, http};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::migrate::{Migration, Migrator};
+use std::ffi::OsStr;
+use std::io::{BufRead, BufReader};
 use std::net::SocketAddr;
-use std::process::Command;
+use std::os::unix::ffi::OsStrExt;
+use std::process::{Command, Stdio};
 use support::http_get::get;
 use support::postgres::postgres;
 use tokio::net::TcpListener;
@@ -381,7 +384,7 @@ async fn starting_the_ledger_backfills_in_the_background() {
     let _ledger = Started(
         ledger_command(Some(&postgres.url), &[])
             .env("LEDGER_LISTEN_ADDRESS", address.to_string())
-            .stderr(std::process::Stdio::null())
+            .stderr(Stdio::null())
             .spawn()
             .expect("start the ledger"),
     );
@@ -423,6 +426,70 @@ fn the_migrate_subcommand_requires_a_database_url() {
 
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("LEDGER_DATABASE_URL"));
+}
+
+// @verifies REQ-0182: an empty required setting is missing, and an unreadable one is not printed.
+#[test]
+fn an_empty_or_unreadable_database_url_fails_the_start_by_name() {
+    for (value, reason) in [
+        (&b""[..], "LEDGER_DATABASE_URL must be set"),
+        (b"secret\xff", "LEDGER_DATABASE_URL must be valid Unicode"),
+    ] {
+        let output = ledger_command(None, &[])
+            .env("LEDGER_DATABASE_URL", OsStr::from_bytes(value))
+            .output()
+            .expect("run the ledger");
+
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(reason), "{stderr}");
+        assert!(!stderr.contains("secret"), "{stderr}");
+    }
+}
+
+// @verifies REQ-0182: the ledger starts with every optional setting empty. The health check covers
+// the listen address, because the default port may be taken.
+#[test]
+fn empty_optional_settings_take_their_defaults() {
+    let mut command = ledger_command(Some(UNREACHABLE_DATABASE), &[]);
+    for name in [
+        "LEDGER_LOG",
+        "LEDGER_TIME_ZONE",
+        "LEDGER_OVERVIEW_HEARTBEAT_STALE_SECONDS",
+        "LEDGER_OVERVIEW_GRACE_SECONDS",
+        "LEDGER_OVERVIEW_OVERDUE_STEP_SECONDS",
+        "LEDGER_VIEWER_ACCESS_MAX_AGE_SECONDS",
+        "LEDGER_POLICY_MAX_POLICIES",
+        "LEDGER_POLICY_MAX_CLASSES",
+        "LEDGER_POLICY_MAX_ASSIGNMENTS",
+        "LEDGER_POLICY_MAX_STAGES",
+        "LEDGER_POLICY_MAX_REPOSITORIES",
+        "LEDGER_POLICY_MAX_WAIVERS",
+        "LEDGER_POLICY_MAX_BINDINGS_PER_OWNER",
+    ] {
+        command.env(name, "");
+    }
+    let mut ledger = Started(
+        command
+            .env("LEDGER_LISTEN_ADDRESS", "127.0.0.1:0")
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start the ledger"),
+    );
+    let stderr = ledger.0.stderr.take().expect("the standard error");
+    let first = BufReader::new(stderr)
+        .lines()
+        .next()
+        .expect("a line")
+        .expect("read the line");
+    assert!(first.contains("the ledger is listening"), "{first}");
+
+    let output = ledger_command(None, &["healthcheck"])
+        .env("LEDGER_LISTEN_ADDRESS", "")
+        .output()
+        .expect("run the health check");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("LEDGER_LISTEN_ADDRESS"), "{stderr}");
 }
 
 // @verifies REQ-0084: a filter that cannot be parsed fails the start and names its variable.

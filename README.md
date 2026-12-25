@@ -8,7 +8,7 @@ The ledger of the Please Behave platform.
 
 ## Running
 
-The ledger stores its data in PostgreSQL and is configured through environment variables:
+The ledger stores its data in PostgreSQL and is configured through environment variables. A variable that is set but empty counts as unset:
 
 | Variable | Meaning |
 |---|---|
