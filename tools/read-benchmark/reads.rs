@@ -73,12 +73,10 @@ pub async fn cases(
     ];
     reads.push(uri("/v1/policy-bindings/summary", binding_query));
     // The policies of the bound owner as of today and as of a day within the policy period.
-    let past = (crate::dataset::epoch().date_naive() + chrono::TimeDelta::days(34)).to_string();
-    let today = chrono::Utc::now().date_naive().to_string();
-    for date in [today.as_str(), past.as_str()] {
+    for date in report_days() {
         reads.push(uri(
             "/v1/policy-bindings/as-of",
-            binding_query.into_iter().chain([("date", date)]),
+            binding_query.into_iter().chain([("date", date.as_str())]),
         ));
     }
     reads.push(policy_version_read(router, &uri("/v1/policy-registrations", policy)).await?);
@@ -93,12 +91,10 @@ pub async fn cases(
         reads.push(uri("/v1/commits/pushes", pushed));
         // The point in time of the repository with the longest history, which names the check in
         // force then among its many Git-hook runs, today and on a past day.
-        let past = (crate::dataset::epoch().date_naive() + chrono::TimeDelta::days(34)).to_string();
-        let today = chrono::Utc::now().date_naive().to_string();
-        for date in [today.as_str(), past.as_str()] {
+        for date in report_days() {
             reads.push(uri(
                 "/v1/reports/point-in-time",
-                [("repository", repository.as_str()), ("date", date)],
+                [("repository", repository.as_str()), ("date", date.as_str())],
             ));
         }
     }
@@ -160,6 +156,13 @@ pub async fn cases(
         reads.push(first);
     }
     Ok(reads)
+}
+
+/// Today and a day within the policy period.
+fn report_days() -> [String; 2] {
+    let past = crate::dataset::epoch().date_naive() + chrono::TimeDelta::days(34);
+    let today = chrono::Utc::now().date_naive();
+    [today.to_string(), past.to_string()]
 }
 
 /// The longest period of the reports, 400 days that end a month after the year of history that the
