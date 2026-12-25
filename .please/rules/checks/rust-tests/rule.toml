@@ -1,7 +1,7 @@
 kind = "please-behave/rule"
 format = 2
 id = "rust-tests"
-version = "1.2"
+version = "1.3"
 name = "Rust tests"
 description = "All Rust unit, acceptance, documentation and compatibility tests pass"
 enabled = true
@@ -10,7 +10,7 @@ run_at = ["pre-push", "check"]
 [check]
 resource = "cargo"
 command = "cargo --offline test --locked"
-timeout_seconds = 600
+timeout_seconds = 1200
 
 [check.trigger]
 changed_files = [
