@@ -105,7 +105,7 @@ async fn aggregates(pool: &PgPool) -> Aggregates {
 async fn recorded(pool: &PgPool) -> Recorded {
     sqlx::query_as(
         "select name, resume_after, completed_at is not null from backfills
-         where name not in ('repository-days', 'policy-summary-dates') order by name",
+         where name not in ('repository-days', 'policy-summary-dates', 'repository-identities') order by name",
     )
     .fetch_all(pool)
     .await

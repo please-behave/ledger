@@ -6,7 +6,7 @@ description: >-
   the background each backfill that the database does not record as complete,
   without delaying readiness or ingest. The backfills add what ingest has not
   maintained to the rule result aggregates, the commit summaries, the Rule Set
-  versions seen and the kept end-of-day state, and recompute the kept policy
+  versions seen, the kept end-of-day state and the identities of records (REQ-0188), and recompute the kept policy
   state after a change of the time zone (REQ-0176), a batch of repositories per
   transaction that also records where to resume, log their progress and record
   their completion. Only one instance runs a backfill at a time, a restart

@@ -36,12 +36,13 @@ must_not:
   - >-
     Migrate when a connection is opened.
   - >-
-    Update or delete a stored attestation.
+    Delete a stored attestation or change what it says. Only the identity of its repository may be set.
   - >-
     Build a statement from request values other than through bound parameters.
 files:
   - src/database.rs
   - src/migration_checks.rs
+  - src/repository_registry.rs
   - migrations/contracting.txt
   - src/policy_normalization.rs
   - src/release_verdict.sql
@@ -242,3 +243,4 @@ requirements:
   - REQ-0177
   - REQ-0185
   - REQ-0187
+  - REQ-0188

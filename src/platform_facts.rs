@@ -2,6 +2,7 @@ use crate::config::OverviewConfig;
 use crate::contract::{Contract, is_valid, parse_schema};
 use crate::policy_requirements;
 use crate::repository_identity::RepositoryIdentity;
+use crate::repository_registry;
 use anyhow::{Context, Result, anyhow, ensure};
 use chrono::{DateTime, Utc};
 use serde::de::{self, MapAccess, Visitor};
@@ -383,6 +384,13 @@ impl PlatformSync {
             let deleted = self
                 .store_inventory(&mut transaction, owner, scoped_name)
                 .await?;
+            repository_registry::register_present(
+                &mut transaction,
+                &self.platform,
+                &self.host,
+                owner,
+            )
+            .await?;
             self.store_access(&mut transaction, owner).await?;
             self.store_owner_administrators(&mut transaction, owner)
                 .await?;

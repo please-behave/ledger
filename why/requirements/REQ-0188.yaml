@@ -1,0 +1,20 @@
+id: REQ-0188
+name: Register Repositories from Platform Syncs
+area: platform
+description: >-
+  Each accepted sync must register the present repositories of its owner under
+  their identities (REQ-0187). A number the ledger knows under another name
+  renames its repository, and the name then leads to it. A name that belongs
+  to a repository with another number then leads to the repository with the
+  reported number, and the other one keeps its records. A
+  repository that was known by its name alone becomes registered with the
+  reported number, or its records go to the repository that already has the
+  number. Records that arrive during a registration must go to the repository
+  the name leads to afterwards. A sighting older than the current name must not
+  change it. A backfill of REQ-0126 must register the repositories of the
+  inventory and give every earlier record the repository of its name.
+rationale: >-
+  Only the code host knows which names belong to one repository. Registering
+  before anything reads the identities lets later releases rely on them.
+decisions:
+  - why:DEC-0081

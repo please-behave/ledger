@@ -1,5 +1,8 @@
 use crate::config::OverviewConfig;
-use crate::{commit_summaries, database, policy_requirements, repository_days, rule_results};
+use crate::{
+    commit_summaries, database, policy_requirements, repository_days, repository_registry,
+    rule_results,
+};
 use sqlx::{Connection, PgConnection, PgPool};
 use std::time::Duration;
 
@@ -15,6 +18,7 @@ const RETRY_AFTER: Duration = Duration::from_secs(30);
 /// repeated after a restart or after a run by hand counts once.
 #[derive(Clone, Copy)]
 enum Backfill {
+    RepositoryIdentities,
     RuleResultAggregates,
     CommitSummaries,
     RuleSetCompleteness,
@@ -24,7 +28,8 @@ enum Backfill {
 }
 
 /// Every backfill, in the order in which the ledger runs them.
-const BACKFILLS: [Backfill; 6] = [
+const BACKFILLS: [Backfill; 7] = [
+    Backfill::RepositoryIdentities,
     Backfill::RuleResultAggregates,
     Backfill::CommitSummaries,
     Backfill::RuleSetCompleteness,
@@ -48,6 +53,7 @@ const REPOSITORIES_WITH_SUMMARIES: &str = "
 impl Backfill {
     fn name(self) -> &'static str {
         match self {
+            Self::RepositoryIdentities => "repository-identities",
             Self::RuleResultAggregates => "rule-result-aggregates",
             Self::CommitSummaries => "commit-summaries",
             Self::RuleSetCompleteness => "enabled-rule-set-completeness",
@@ -60,6 +66,7 @@ impl Backfill {
     /// The statement that selects the next batch of the repositories the backfill covers.
     fn repositories(self) -> &'static str {
         match self {
+            Self::RepositoryIdentities => repository_registry::NAMES,
             Self::RepositoryDays => repository_days::REPOSITORIES_WITH_HISTORY,
             Self::PolicySummaryDates | Self::TimeZoneDates => REPOSITORIES_WITH_SUMMARIES,
             _ => REPOSITORIES_WITH_FACTS,
@@ -113,6 +120,9 @@ impl Backfill {
         config: &OverviewConfig,
     ) -> Result<(), sqlx::Error> {
         match self {
+            Self::RepositoryIdentities => {
+                repository_registry::backfill(connection, repositories).await
+            }
             Self::RuleResultAggregates => rule_results::backfill(connection, repositories).await,
             Self::CommitSummaries => commit_summaries::backfill(connection, repositories).await,
             Self::RuleSetCompleteness => {
