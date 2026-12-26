@@ -351,14 +351,16 @@ impl Drop for Started {
     }
 }
 
+/// Waits longer than the 30 seconds after which the ledger retries a backfill that could not start,
+/// as the one of the days cannot before the first daily close.
 async fn wait_until(what: &str, mut condition: impl AsyncFnMut() -> bool) {
-    for _ in 0..300 {
+    for _ in 0..900 {
         if condition().await {
             return;
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
-    panic!("{what} within 30 seconds");
+    panic!("{what} within 90 seconds");
 }
 
 // @verifies REQ-0126: starting the ledger runs the backfills in the background and records their
