@@ -137,6 +137,41 @@ async fn a_renamed_repository_keeps_its_identity_and_records() {
     assert_eq!(world.repositories().await, 1);
 }
 
+// @verifies REQ-0187, REQ-0188: a policy registered and bound under a name before the sync that reports the rename goes to the renamed repository.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_merged_repository_takes_its_policies_along() {
+    let world = World::start().await;
+    world.sync(1, &[("before", Some(7))]).await;
+    sqlx::raw_sql(
+        "insert into policy_states
+             (source, path, ref, commit_sha, document, digest, sender, became_current)
+         values ('github.com/o/after', '.', 'refs/heads/main', repeat('a', 40), '{}', 'digest',
+                 'github.com/o/after', true);
+         insert into policy_binding_events
+             (platform, host, owner, source, path, ref, event, actor_id, actor_name)
+         values ('github', 'github.com', 'o', 'github.com/o/after', '.', 'refs/heads/main', 'bound',
+                 5, 'Ada')",
+    )
+    .execute(&world.pool)
+    .await
+    .expect("write a policy and a binding");
+    assert_eq!(world.repositories().await, 2);
+
+    world.sync(2, &[("after", Some(7))]).await;
+
+    let numbers: Vec<Option<i64>> = sqlx::query_scalar(
+        "select r.platform_id
+         from (select repository_id from policy_states
+               union all select repository_id from policy_binding_events) as p
+         join repositories as r on r.id = p.repository_id",
+    )
+    .fetch_all(&world.pool)
+    .await
+    .expect("read the repositories");
+    assert_eq!(numbers, [Some(7), Some(7)]);
+    assert_eq!(world.repositories().await, 1);
+}
+
 // @verifies REQ-0188: a name that reappears with another number is another repository, and the earlier one keeps its records.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reused_name_leads_to_another_repository() {

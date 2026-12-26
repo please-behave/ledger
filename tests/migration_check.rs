@@ -28,7 +28,10 @@ const CONVERTED_STATE: &str = "
     select source, path, ref, version, commit_sha, document, digest, sender, registered_at, true
     from policy_registrations";
 // Harmless migrations that contain one of the guarded words, each with the reason.
-const HARMLESS: [(i64, &str); 0] = [];
+const HARMLESS: [(i64, &str); 1] = [(
+    20_270_104_000_001,
+    "a trigger fills the column for the release before",
+)];
 
 fn ledger(database_url: &str, arguments: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ledger"))

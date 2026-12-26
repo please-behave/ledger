@@ -118,10 +118,10 @@ const FRESH_WAIVERS: &str = concat!(
     ", evaluation_date as (select date '0001-01-01' as day), ",
     include_str!("../src/policy_evaluation.sql"),
     "
-     select (select name from public.repositories where id = repository_id), rule_set_id, policy_source, p.version, reason, expires::text
-     from waivers
+     select (select name from public.repositories where id = w.repository_id), rule_set_id, policy_source, p.version, reason, expires::text
+     from waivers as w
      join policy_states as p on p.id = policy_state
-     where (repository_id, rule_set_source, rule_set_path, rule_set_id) in (
+     where (w.repository_id, rule_set_source, rule_set_path, rule_set_id) in (
          select repository_id, rule_set_source, rule_set_path, rule_set_id from scoped)
      order by 1, 2"
 );

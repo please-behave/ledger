@@ -17,6 +17,7 @@ use tokio::net::TcpListener;
 const MIGRATIONS: Migrator = sqlx::migrate!();
 /// The schema of release 3.11.0, which keys state by the name of a repository.
 const PREVIOUS_RELEASE: i64 = 20_270_102_000_001;
+const KEYED_BY_REPOSITORY: i64 = 20_270_103_000_000;
 
 // `before` was renamed to `after` on 2026-12-10, `shop` was deleted and its name taken by another
 // repository on 2026-12-10, `gone` was deleted, `listed` is known to the inventory alone and no
@@ -171,19 +172,23 @@ const STATE: &str = "
            ('repository-days', now()), ('repository-identities', now());";
 
 const COMPUTED_STATE: &str = "
+    insert into policy_states
+        (source, path, ref, commit_sha, document, digest, sender, became_current)
+    values ('github.com/acme/after', 'policy', 'main', repeat('a', 40), '{}', 'digest',
+            'github.com/acme/after', true);
     insert into repository_policy_requirements
         (repository, rule_set_source, rule_set_path, rule_set_id, evidenced)
     select repository, 'rules', 'sets', 'base', true from repository_inventory;
     insert into repository_policy_requirement_stages
         (repository, rule_set_source, rule_set_path, rule_set_id, policy_source, policy_path,
          policy_ref, assignment, stage_date, minimum_version)
-    select repository, 'rules', 'sets', 'base', 'policies', 'policy', 'main', 0, '2026-12-01',
+    select repository, 'rules', 'sets', 'base', 'github.com/acme/after', 'policy', 'main', 0, '2026-12-01',
            case name when 'before' then '1.0' else '2.0' end
     from repository_inventory;
     insert into repository_policy_waivers
         (repository, rule_set_source, rule_set_path, rule_set_id, policy_source, policy_path,
          policy_ref, reason, expires)
-    select repository, 'rules', 'sets', 'base', 'policies', 'policy', 'main', 'Waived ' || name,
+    select repository, 'rules', 'sets', 'base', 'github.com/acme/after', 'policy', 'main', 'Waived ' || name,
            '2027-06-01'
     from repository_inventory;
     insert into repository_policy_summaries (repository, applies_from, outcome, reasons)
@@ -656,7 +661,10 @@ async fn the_tables_keep_their_checks_and_columns() {
     let (_database, pool) = previous_release().await;
     let mut checks: Vec<(String, String)> = all(&pool, CHECKS).await;
     let mut columns: Vec<(String, String)> = all(&pool, COLUMNS).await;
-    ledger::database::migrate(&pool).await.expect("migrate");
+    MIGRATIONS
+        .run_to(KEYED_BY_REPOSITORY, &pool)
+        .await
+        .expect("migrate");
     let kept_checks: Vec<(String, String)> = all(&pool, CHECKS).await;
     let kept_columns: Vec<(String, String)> = all(&pool, COLUMNS).await;
 

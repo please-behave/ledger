@@ -1,0 +1,2 @@
+alter table repository_policy_requirement_stages
+    validate constraint repository_policy_requirement_stages_policy_state_check;

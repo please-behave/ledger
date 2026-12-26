@@ -147,6 +147,13 @@ files:
   - migrations/20270102000000_create_repositories.sql
   - migrations/20270102000001_add_repository_ids_to_records.sql
   - migrations/20270103000000_key_state_by_repository.sql
+  - migrations/20270104000000_add_policy_repository_ids.sql
+  - migrations/20270104000001_identify_policy_repositories.sql
+  - migrations/20270104000002_index_policy_states_by_repository.sql
+  - migrations/20270104000003_require_kept_policy_state.sql
+  - migrations/20270104000004_validate_kept_policy_state.sql
+  - migrations/20270104000005_index_kept_stages_by_policy_state.sql
+  - migrations/20270104000006_key_kept_stages_by_policy_state.sql
 depends_on:
   - COMP-0001
   - COMP-0003
