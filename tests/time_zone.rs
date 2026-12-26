@@ -760,7 +760,7 @@ async fn an_unknown_time_zone_stops_the_start() {
         let output = tokio::task::spawn_blocking(move || {
             Command::new(env!("CARGO_BIN_EXE_ledger"))
                 .env("LEDGER_DATABASE_URL", url)
-                .env("LEDGER_LISTEN_ADDRESS", "127.0.0.1:0")
+                .env("LEDGER_BIND_ADDR", "127.0.0.1:0")
                 .env("LEDGER_TIME_ZONE", name)
                 .env_remove("LEDGER_LOG")
                 .output()

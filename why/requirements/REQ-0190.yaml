@@ -1,0 +1,10 @@
+id: REQ-0190
+name: Configure the Bind Address
+area: operations
+description: >-
+  `LEDGER_BIND_ADDR` must set the address and port to listen on, which default
+  to `0.0.0.0:8080`. A value under the former name `LEDGER_LISTEN_ADDRESS` must
+  stop the start with a message that names the new variable.
+rationale: >-
+  All components name this setting alike. Ignoring the former name would let
+  an instance listen on another address than its operator configured.

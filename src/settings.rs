@@ -2,7 +2,7 @@
 
 use std::env::{self, VarError};
 
-use anyhow::{Result, bail};
+use anyhow::{Result, bail, ensure};
 
 pub(crate) struct Setting<D> {
     pub(crate) name: &'static str,
@@ -26,8 +26,8 @@ macro_rules! settings {
 }
 
 settings! {
+    BIND_ADDR: &str = "LEDGER_BIND_ADDR", "0.0.0.0:8080";
     DATABASE_URL: RequiredSecret = "LEDGER_DATABASE_URL", RequiredSecret;
-    LISTEN_ADDRESS: &str = "LEDGER_LISTEN_ADDRESS", "0.0.0.0:8080";
     LOG: &str = "LEDGER_LOG", "info";
     OVERVIEW_GRACE_SECONDS: i64 = "LEDGER_OVERVIEW_GRACE_SECONDS", 3600;
     OVERVIEW_HEARTBEAT_STALE_SECONDS: i64 = "LEDGER_OVERVIEW_HEARTBEAT_STALE_SECONDS", 3600;
@@ -41,6 +41,22 @@ settings! {
     POLICY_MAX_WAIVERS: usize = "LEDGER_POLICY_MAX_WAIVERS", 256;
     TIME_ZONE: &str = "LEDGER_TIME_ZONE", "UTC";
     VIEWER_ACCESS_MAX_AGE_SECONDS: i64 = "LEDGER_VIEWER_ACCESS_MAX_AGE_SECONDS", 86_400;
+}
+
+/// The former name of `BIND_ADDR`, which is no setting any more.
+const FORMER_BIND_ADDR: Setting<()> = Setting {
+    name: "LEDGER_LISTEN_ADDRESS",
+    default: (),
+};
+
+pub(crate) fn refuse_former_names() -> Result<()> {
+    ensure!(
+        FORMER_BIND_ADDR.value()?.is_none(),
+        "{} is no longer read, set {} instead",
+        FORMER_BIND_ADDR.name,
+        BIND_ADDR.name
+    );
+    Ok(())
 }
 
 impl<D> Setting<D> {

@@ -12,8 +12,9 @@ pub fn database_url() -> Result<String> {
 }
 
 pub fn listen_address() -> Result<SocketAddr> {
-    let Setting { name, default } = settings::LISTEN_ADDRESS;
-    settings::LISTEN_ADDRESS
+    settings::refuse_former_names()?;
+    let Setting { name, default } = settings::BIND_ADDR;
+    settings::BIND_ADDR
         .text()?
         .parse()
         .with_context(|| format!("{name} must be an address such as {default}"))

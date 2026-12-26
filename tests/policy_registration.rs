@@ -779,7 +779,7 @@ async fn uses_operator_policy_limit_overrides() {
     let mut ledger = RunningLedger(
         Command::new(env!("CARGO_BIN_EXE_ledger"))
             .env("LEDGER_DATABASE_URL", &postgres.url)
-            .env("LEDGER_LISTEN_ADDRESS", address.to_string())
+            .env("LEDGER_BIND_ADDR", address.to_string())
             .env("LEDGER_POLICY_MAX_POLICIES", "1")
             .env("LEDGER_POLICY_MAX_CLASSES", "1")
             .env("LEDGER_POLICY_MAX_ASSIGNMENTS", "1")

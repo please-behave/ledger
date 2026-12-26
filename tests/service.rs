@@ -381,7 +381,7 @@ async fn starting_the_ledger_backfills_in_the_background() {
 
     let _ledger = Started(
         ledger_command(Some(&postgres.url), &[])
-            .env("LEDGER_LISTEN_ADDRESS", address.to_string())
+            .env("LEDGER_BIND_ADDR", address.to_string())
             .stderr(Stdio::null())
             .spawn()
             .expect("start the ledger"),
@@ -433,7 +433,7 @@ fn a_start_that_cannot_listen_is_logged_as_json() {
     let address = taken.local_addr().expect("address").to_string();
 
     let output = ledger_command(Some(UNREACHABLE_DATABASE), &[])
-        .env("LEDGER_LISTEN_ADDRESS", &address)
+        .env("LEDGER_BIND_ADDR", &address)
         .output()
         .expect("run the ledger");
 
@@ -460,7 +460,7 @@ fn an_empty_or_unreadable_database_url_fails_the_start_by_name() {
     }
 }
 
-// @verifies REQ-0182: the ledger starts with every optional setting empty. The health check covers
+// @verifies REQ-0182, REQ-0190: the ledger starts with every optional setting empty. The health check covers
 // the listen address, because the default port may be taken.
 #[test]
 fn empty_optional_settings_take_their_defaults() {
@@ -484,7 +484,7 @@ fn empty_optional_settings_take_their_defaults() {
     }
     let mut ledger = Started(
         command
-            .env("LEDGER_LISTEN_ADDRESS", "127.0.0.1:0")
+            .env("LEDGER_BIND_ADDR", "127.0.0.1:0")
             .stderr(Stdio::piped())
             .spawn()
             .expect("start the ledger"),
@@ -498,11 +498,40 @@ fn empty_optional_settings_take_their_defaults() {
     assert!(first.contains("the ledger is listening"), "{first}");
 
     let output = ledger_command(None, &["healthcheck"])
-        .env("LEDGER_LISTEN_ADDRESS", "")
+        .env("LEDGER_BIND_ADDR", "")
         .output()
         .expect("run the health check");
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(!stderr.contains("LEDGER_LISTEN_ADDRESS"), "{stderr}");
+    assert!(!stderr.contains("LEDGER_BIND_ADDR"), "{stderr}");
+}
+
+// @verifies REQ-0190: a value under the former name of the bind address stops the start and the
+// health check, and an empty one counts as unset.
+#[test]
+fn the_former_name_of_the_bind_address_names_the_new_one() {
+    let message = "LEDGER_LISTEN_ADDRESS is no longer read, set LEDGER_BIND_ADDR instead";
+    let former = |url, arguments: &[&str], value| {
+        ledger_command(url, arguments)
+            .env("LEDGER_BIND_ADDR", "no address")
+            .env("LEDGER_LISTEN_ADDRESS", value)
+            .output()
+            .expect("run the ledger")
+    };
+
+    let start = former(Some(UNREACHABLE_DATABASE), &[], "127.0.0.1:0");
+    assert_eq!(logged_failure(&start), message);
+    let check = former(None, &["healthcheck"], "127.0.0.1:0");
+    assert_eq!(check.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&check.stderr),
+        format!("not ready: {message}\n")
+    );
+
+    let empty = logged_failure(&former(Some(UNREACHABLE_DATABASE), &[], ""));
+    assert!(
+        empty.starts_with("LEDGER_BIND_ADDR must be an address such as 0.0.0.0:8080"),
+        "{empty}"
+    );
 }
 
 // @verifies REQ-0084: a filter that cannot be parsed fails the start and names its variable.

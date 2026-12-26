@@ -2,16 +2,16 @@
   "format": 1,
   "settings": [
     {
+      "name": "LEDGER_BIND_ADDR",
+      "required": false,
+      "default": "0.0.0.0:8080",
+      "secret": false
+    },
+    {
       "name": "LEDGER_DATABASE_URL",
       "required": true,
       "default": null,
       "secret": true
-    },
-    {
-      "name": "LEDGER_LISTEN_ADDRESS",
-      "required": false,
-      "default": "0.0.0.0:8080",
-      "secret": false
     },
     {
       "name": "LEDGER_LOG",

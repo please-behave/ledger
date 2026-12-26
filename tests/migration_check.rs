@@ -42,7 +42,7 @@ fn ledger(database_url: &str, arguments: &[&str]) -> Output {
 fn healthcheck(port: u16) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ledger"))
         .arg("healthcheck")
-        .env("LEDGER_LISTEN_ADDRESS", format!("0.0.0.0:{port}"))
+        .env("LEDGER_BIND_ADDR", format!("0.0.0.0:{port}"))
         .env_remove("LEDGER_DATABASE_URL")
         .output()
         .expect("run the health check")
