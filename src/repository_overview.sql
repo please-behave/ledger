@@ -1,19 +1,13 @@
 repositories as (
     -- The position orders the result. It is assigned to the narrow rows, so that the planner has no
     -- reason to keep the order of the identities through the joins, which costs more than hashing.
-    select repository, platform, host, owner, name, archived, gone_at, platform_id, ownership_file,
+    select repository, platform, host, owner, name, archived, gone_at, ownership_file,
            row_number() over (order by repository, platform) as position
-    from repository_inventory as listed
-    where (not archived or $1)
-      and (gone_at is null or $10 and not exists (
-          select from repository_inventory as present
-          where present.gone_at is null
-            and (present.platform, present.host, present.platform_id)
-                = (listed.platform, listed.host, listed.platform_id)))
-      and repository in (select repository from visible)
+    from repository_inventory
+    where (not archived or $1) and (gone_at is null or $10) and repository in (select repository from visible)
       and ($4::text is null and $8::text is null or repository in (select repository from filtered))
 ), overview as (
-    select r.position, r.repository, r.platform, r.archived, r.gone_at as deleted_at, former.names as former_names, r.ownership_file, heartbeat.completed_at,
+    select r.position, r.repository, r.platform, r.archived, r.gone_at as deleted_at, r.ownership_file, heartbeat.completed_at,
            latest_check.id as check_id, latest_check.commit as check_commit,
            latest_check.overall as check_overall, latest_check.received_at as check_received_at,
            head.branch as head_branch, head.commit as head_commit,
@@ -37,15 +31,6 @@ repositories as (
            viewer_access.permission as viewer_permission,
            administered_owner.owner is not null as viewer_administers_owner
     from repositories r
-    left join (
-        select platform, host, platform_id,
-               array_agg(repository order by gone_at desc, repository) as names
-        from repository_inventory
-        where gone_at is not null and platform_id is not null
-        group by platform, host, platform_id
-    ) former
-        on (former.platform, former.host, former.platform_id) = (r.platform, r.host, r.platform_id)
-        and r.gone_at is null
     left join repository_monitoring monitoring on monitoring.repository = r.repository
     left join (
         select person.platform, person.host, person.owner, person.name,

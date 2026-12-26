@@ -30,8 +30,6 @@ struct RepositoryEntry {
     archived: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     deleted_at: Option<DateTime<Utc>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    former_names: Option<Vec<String>>,
     state: RepositoryState,
     status_token: &'static str,
     heartbeat_completed_at: Option<DateTime<Utc>>,
@@ -195,7 +193,6 @@ struct RepositoryFacts {
     platform: Option<String>,
     archived: bool,
     deleted_at: Option<DateTime<Utc>>,
-    former_names: Option<Vec<String>>,
     completed_at: Option<DateTime<Utc>>,
     check_id: Option<String>,
     check_commit: Option<String>,
@@ -294,7 +291,6 @@ impl RepositoryFacts {
             managed: self.platform.is_some(),
             archived: self.archived,
             deleted_at: self.deleted_at,
-            former_names: self.former_names,
             platform: self.platform,
             state,
             status_token: state.token(),

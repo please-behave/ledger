@@ -43,9 +43,8 @@ pub(crate) async fn access(
 }
 
 /// The repositories a viewer may read: those whose fresh stored access lists the viewer, public ones
-/// of an owner for whose other repositories the viewer is listed, the former names of both, and the
-/// deleted ones of an owner that the viewer administers, as the platform states no access to them
-/// any more. A repository that
+/// of an owner for whose other repositories the viewer is listed, and the deleted ones of an owner
+/// that the viewer administers, as the platform states no access to them any more. A repository that
 /// is not marked public is never visible through its owner. The sets are united instead of
 /// or-ed, so that the planner can cost each of them. The listed repositories are named from the
 /// access rows, whose foreign key guarantees the inventory row, and not joined to the inventory:
@@ -75,15 +74,6 @@ macro_rules! visible_repositories_sql {
              from (select distinct platform, host, owner from listed) as owners
              join repository_inventory as inventory using (platform, host, owner)
              where coalesce(inventory.public, false) and inventory.gone_at is null
-             union
-             select former.repository
-             from repository_inventory as former
-             join repository_inventory as present using (platform, host, platform_id)
-             where former.gone_at is not null and present.gone_at is null
-               and ((platform, host, present.owner, present.name) in (
-                        select platform, host, owner, name from listed)
-                    or coalesce(present.public, false) and (platform, host, present.owner) in (
-                        select platform, host, owner from listed))
              union
              select inventory.repository
              from owner_administrator_users as administrator

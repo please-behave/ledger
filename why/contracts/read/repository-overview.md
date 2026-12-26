@@ -29,18 +29,6 @@ Only [visible repositories](viewer-access.md#visibility) contribute entries.
 The heartbeat summary and every count a consumer derives from the entries
 cover only them. A viewer who sees no repository receives an empty list.
 
-## Former names
-
-`former_names` lists the repository keys under which the repository was known
-before it was renamed or transferred, the most recently given up first
-(why:DEC-0080). They are the deleted repositories whose number the
-[platform sync](../ingest/platform-sync.md) also reports for this one. Such a
-repository contributes no entry of its own, with `include_deleted=true` neither.
-A viewer who can see the entry can also read what is stored under its former
-names, by naming them in the other reads. The entry omits the field when there
-are none. The field is optional in the schema, so adding it keeps the
-compatibility version.
-
 ## Monitoring
 
 Every entry includes the current `monitoring` mode (why:DEC-0064). Like the entry, it is visible only to a viewer who can see the repository (why:DEC-0069).

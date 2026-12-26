@@ -40,7 +40,6 @@
         "managed": { "type": "boolean" },
         "archived": { "type": "boolean" },
         "deleted_at": { "type": "string", "format": "date-time" },
-        "former_names": { "type": "array", "minItems": 1, "items": { "type": "string" } },
         "state": { "enum": ["unknown", "never_integrated", "current", "pending", "overdue"] },
         "status_token": {
           "enum": ["status-not-run", "status-failed", "status-passed", "status-allowed", "status-warning"]

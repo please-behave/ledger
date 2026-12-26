@@ -16,6 +16,8 @@ scope:
   - >-
     Plans every statement of every pool connection with its actual parameter values.
   - >-
+    Gives every repository an identity of its own and every stored record the identity of its repository.
+  - >-
     Gives every connection the time zone of the calendar days and checks its name.
 out_of_scope:
   - description: Validating documents against the ingest contracts.
@@ -141,7 +143,8 @@ files:
   - migrations/20261231000001_index_attestations_by_delivery.sql
   - migrations/20261231000002_index_pushes_by_delivery.sql
   - migrations/20270101000000_add_repository_platform_id.sql
-  - migrations/20270102000000_index_repository_inventory_by_platform_id.sql
+  - migrations/20270102000000_create_repositories.sql
+  - migrations/20270102000001_add_repository_ids_to_records.sql
 depends_on:
   - COMP-0001
   - COMP-0003
@@ -238,3 +241,4 @@ requirements:
   - REQ-0120
   - REQ-0177
   - REQ-0185
+  - REQ-0187
