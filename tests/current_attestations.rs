@@ -66,8 +66,10 @@ async fn latest(address: SocketAddr) -> Vec<(String, String)> {
 
 async fn current(pool: &PgPool) -> Vec<(String, Vec<String>, Option<String>, String)> {
     sqlx::query_as(
-        "select repository, execution_points, context, attestation_id::text
-         from repository_current_attestations order by repository, execution_points, context nulls first",
+        "select (select name from repositories where id = repository_id), execution_points, context,
+                attestation_id::text
+         from repository_current_attestations
+         order by 1, execution_points, context nulls first",
     )
     .fetch_all(pool)
     .await

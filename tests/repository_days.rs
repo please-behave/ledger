@@ -27,40 +27,40 @@ type Row = (
 /// `not_required`, `waived` and monitoring changes, and a repository whose history starts later.
 const HISTORY: &str = "
     insert into repository_state_intervals
-        (repository, dimension, rule_set_source, rule_set_path, rule_set_id, outcome, valid_from,
+        (repository_id, dimension, rule_set_source, rule_set_path, rule_set_id, outcome, valid_from,
          forecast)
     values
-        ('github.com/owner/changing', 'status', null, null, null, 'current:PASS',
+        (identify_repository('github.com/owner/changing'), 'status', null, null, null, 'current:PASS',
          '2026-11-01 10:00Z', false),
-        ('github.com/owner/changing', 'status', null, null, null, 'current:FAIL',
+        (identify_repository('github.com/owner/changing'), 'status', null, null, null, 'current:FAIL',
          '2026-11-02 09:00Z', false),
-        ('github.com/owner/changing', 'status', null, null, null, 'current:PASS',
+        (identify_repository('github.com/owner/changing'), 'status', null, null, null, 'current:PASS',
          '2026-11-02 11:00Z', false),
-        ('github.com/owner/changing', 'status', null, null, null, 'overdue:PASS',
+        (identify_repository('github.com/owner/changing'), 'status', null, null, null, 'overdue:PASS',
          '2026-11-03 12:00Z', true),
-        ('github.com/owner/changing', 'status', null, null, null, 'unknown',
+        (identify_repository('github.com/owner/changing'), 'status', null, null, null, 'unknown',
          '2099-01-01 00:00Z', true),
-        ('github.com/owner/changing', 'rule_set', 'src', 'x', 'x', 'met', '2026-11-01 10:00Z', false),
-        ('github.com/owner/changing', 'rule_set', 'src', 'x', 'x', 'failing',
+        (identify_repository('github.com/owner/changing'), 'rule_set', 'src', 'x', 'x', 'met', '2026-11-01 10:00Z', false),
+        (identify_repository('github.com/owner/changing'), 'rule_set', 'src', 'x', 'x', 'failing',
          '2026-11-02 08:00Z', false),
-        ('github.com/owner/changing', 'rule_set', 'src', 'x', 'x', 'met', '2026-11-02 20:00Z', false),
-        ('github.com/owner/changing', 'rule_set', 'src', 'x', 'x', 'not_required',
+        (identify_repository('github.com/owner/changing'), 'rule_set', 'src', 'x', 'x', 'met', '2026-11-02 20:00Z', false),
+        (identify_repository('github.com/owner/changing'), 'rule_set', 'src', 'x', 'x', 'not_required',
          '2026-11-03 00:30Z', false),
-        ('github.com/owner/changing', 'rule_set', 'src', 'y', 'y', 'waived',
+        (identify_repository('github.com/owner/changing'), 'rule_set', 'src', 'y', 'y', 'waived',
          '2026-11-01 10:00Z', false),
-        ('github.com/owner/late', 'status', null, null, null, 'never_integrated',
+        (identify_repository('github.com/owner/late'), 'status', null, null, null, 'never_integrated',
          '2026-11-03 06:00Z', false),
-        ('github.com/owner/steady', 'status', null, null, null, 'pending:ERROR',
+        (identify_repository('github.com/owner/steady'), 'status', null, null, null, 'pending:ERROR',
          '2026-11-01 00:00Z', false),
-        ('github.com/owner/steady', 'rule_set', 'src', 'x', 'x', 'outdated',
+        (identify_repository('github.com/owner/steady'), 'rule_set', 'src', 'x', 'x', 'outdated',
          '2026-11-01 00:00Z', false);
     insert into repository_monitoring_events
-        (repository, event, mode, note, actor_id, actor_name, occurred_at)
+        (repository_id, repository, event, mode, note, actor_id, actor_name, occurred_at)
     values
-        ('github.com/owner/changing', 'set', 'lenient', 'migration', '1', 'admin',
+        (identify_repository('github.com/owner/changing'), 'github.com/owner/changing', 'set', 'lenient', 'migration', '1', 'admin',
          '2026-11-02 12:00Z'),
-        ('github.com/owner/changing', 'clear', null, null, '1', 'admin', '2026-11-03 13:00Z'),
-        ('github.com/owner/steady', 'set', 'ignored', 'archived', '1', 'admin',
+        (identify_repository('github.com/owner/changing'), 'github.com/owner/changing', 'clear', null, null, '1', 'admin', '2026-11-03 13:00Z'),
+        (identify_repository('github.com/owner/steady'), 'github.com/owner/steady', 'set', 'ignored', 'archived', '1', 'admin',
          '2026-11-01 00:00Z');
 ";
 
@@ -84,7 +84,7 @@ async fn with_history() -> (support::migrated::TestDatabase, PgPool) {
 
 async fn rows(pool: &PgPool) -> Vec<Row> {
     sqlx::query_as(
-        "select repository, day, state, verdict, monitoring,
+        "select (select name from repositories where id = repository_id) as repository, day, state, verdict, monitoring,
                 array[met, failing, outdated, missing, no_evidence, waived], seen
          from repository_days order by repository, day",
     )
@@ -226,8 +226,8 @@ async fn a_close_keeps_rows_and_closes_a_day_once() {
     close(&pool, "2026-11-02T00:20:00Z").await;
     sqlx::query(
         "insert into repository_days
-             (repository, day, met, failing, outdated, missing, no_evidence, waived, seen)
-         values ($1, date '2026-11-02', 9, 9, 9, 9, 9, 9, 0)",
+             (repository_id, day, met, failing, outdated, missing, no_evidence, waived, seen)
+         values (identify_repository($1), date '2026-11-02', 9, 9, 9, 9, 9, 9, 0)",
     )
     .bind(CHANGING)
     .execute(&pool)
@@ -260,7 +260,7 @@ async fn the_day_backfill_waits_for_the_first_close_and_resumes_after_its_last_b
     close(&pool, "2026-11-04T00:20:00Z").await;
     // As if the ledger stopped after the batch that ended with the first repository.
     sqlx::query(
-        "insert into backfills (name, resume_after) values ('repository-days', $1)
+        "insert into backfills (name, resume_after) values ('repository-days', identify_repository($1))
          on conflict (name) do update set resume_after = excluded.resume_after",
     )
     .bind(CHANGING)

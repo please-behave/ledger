@@ -6,6 +6,8 @@ use sqlx::migrate::Migrator;
 use support::postgres::postgres;
 
 const MIGRATIONS: Migrator = sqlx::migrate!();
+/// The last schema that keys state by the name of a repository, which the statements here use.
+const KEYED_BY_NAME: i64 = 20_270_102_000_001;
 const PREVIOUS_RELEASE: i64 = 20_261_214_000_003;
 const ATTESTATION: &str = "
     insert into attestations
@@ -49,7 +51,10 @@ async fn the_rule_set_completeness_expansion_applies_to_the_previous_release_and
         .await
         .expect("store an attestation of the previous release");
 
-    ledger::database::migrate(&pool).await.expect("expand");
+    MIGRATIONS
+        .run_to(KEYED_BY_NAME, &pool)
+        .await
+        .expect("expand");
     sqlx::raw_sql(INCOMPLETE_SET)
         .execute(&pool)
         .await
@@ -96,7 +101,10 @@ async fn a_set_version_has_one_row_per_repository_and_an_unregistered_one_is_nev
     let pool = ledger::database::connect(&database.url)
         .await
         .expect("connect");
-    ledger::database::migrate(&pool).await.expect("migrate");
+    MIGRATIONS
+        .run_to(KEYED_BY_NAME, &pool)
+        .await
+        .expect("migrate");
     sqlx::raw_sql(ATTESTATION)
         .execute(&pool)
         .await

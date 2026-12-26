@@ -149,7 +149,7 @@ async fn reconciles_inventory_and_records_each_head_observation_once() {
         "select i.archived and i.fork and i.first_seen_at = $1::text::timestamptz
              and i.last_activity_at = $2::text::timestamptz
              and i.last_seen_at = $3::text::timestamptz and i.sender = 'github-collector'
-         from repository_inventory i join attestations a using (repository)
+         from repository_inventory i join attestations a using (repository_id)
          where i.platform = 'github'",
     )
     .bind(FIRST)
@@ -281,6 +281,7 @@ async fn reconciles_overlapping_scopes_by_completion_time() {
     report(address, &other_host).await;
     let mut other_platform = initial.clone();
     other_platform["platform"] = json!("another-platform");
+    other_platform["host"] = json!("code.example.org");
     report(address, &other_platform).await;
     report(address, &initial).await;
 
@@ -449,13 +450,15 @@ fn user(id: i64, permission: &str, administrator: bool) -> Value {
 
 async fn stored_access(pool: &PgPool, name: &str) -> (Option<(String, String)>, Vec<i64>) {
     let read =
-        sqlx::query_as("select coverage, read_at::text from repository_access where name = $1")
+        sqlx::query_as("select coverage, read_at::text
+             from repository_access join repository_inventory using (repository_id) where name = $1")
             .bind(name)
             .fetch_optional(pool)
             .await
             .expect("read the access metadata");
     let users = sqlx::query_scalar(
-        "select user_id from repository_access_users where name = $1 order by user_id",
+        "select user_id from repository_access_users join repository_inventory using (repository_id)
+         where name = $1 order by user_id",
     )
     .bind(name)
     .fetch_all(pool)
@@ -664,11 +667,13 @@ async fn stores_replaces_and_keeps_the_number_of_a_repository() {
         (THIRD, numbered(json!(8)), 8),
     ] {
         report(address, &sync("owner/name", completed_at, &[entry], &[])).await;
-        let number: Option<i64> =
-            sqlx::query_scalar("select platform_id from repository_inventory")
-                .fetch_one(&pool)
-                .await
-                .expect("read the stored number");
+        let number: Option<i64> = sqlx::query_scalar(
+            "select platform_id from repositories join repository_names on repository_id = id
+                 where repository_names.name = 'github.com/owner/name'",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("read the stored number");
         assert_eq!(number, Some(stored));
     }
 }

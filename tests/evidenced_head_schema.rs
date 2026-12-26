@@ -6,6 +6,8 @@ use sqlx::migrate::Migrator;
 use support::postgres::postgres;
 
 const MIGRATIONS: Migrator = sqlx::migrate!();
+/// The last schema that keys state by the name of a repository, which the statements here use.
+const KEYED_BY_NAME: i64 = 20_270_102_000_001;
 const PREVIOUS_RELEASE: i64 = 20_261_214_000_002;
 const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 const INSERT: &str = "
@@ -26,7 +28,10 @@ async fn the_evidenced_head_expansion_applies_to_the_previous_release_and_accept
         .await
         .expect("apply the previous release");
 
-    ledger::database::migrate(&pool).await.expect("expand");
+    MIGRATIONS
+        .run_to(KEYED_BY_NAME, &pool)
+        .await
+        .expect("expand");
     sqlx::raw_sql(INSERT)
         .execute(&pool)
         .await
@@ -50,7 +55,10 @@ async fn a_repository_has_one_evidenced_head() {
     let pool = ledger::database::connect(&database.url)
         .await
         .expect("connect");
-    ledger::database::migrate(&pool).await.expect("migrate");
+    MIGRATIONS
+        .run_to(KEYED_BY_NAME, &pool)
+        .await
+        .expect("migrate");
     sqlx::raw_sql(INSERT).execute(&pool).await.expect("first");
 
     let second = sqlx::raw_sql(INSERT).execute(&pool).await;

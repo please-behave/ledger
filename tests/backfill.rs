@@ -69,11 +69,12 @@ async fn stored_before_the_aggregates(pool: &PgPool) -> Aggregates {
 /// Forgets what ingest and backfill kept for the repositories from `from` on.
 async fn forget(pool: &PgPool, from: &str) {
     sqlx::query(
-        "with days as (delete from rule_result_days where repository >= $1),
-              totals as (delete from rule_result_totals where repository >= $1),
-              runs as (delete from commit_summary_runs where repository >= $1),
-              seen as (delete from rule_set_versions_seen where repository >= $1)
-         delete from commit_summaries where repository >= $1",
+        "with forgotten as (select id from repositories where name >= $1),
+              days as (delete from rule_result_days where repository_id in (table forgotten)),
+              totals as (delete from rule_result_totals where repository_id in (table forgotten)),
+              runs as (delete from commit_summary_runs where repository_id in (table forgotten)),
+              seen as (delete from rule_set_versions_seen where repository_id in (table forgotten))
+         delete from commit_summaries where repository_id in (table forgotten)",
     )
     .bind(from)
     .execute(pool)
@@ -83,14 +84,14 @@ async fn forget(pool: &PgPool, from: &str) {
 
 async fn aggregates(pool: &PgPool) -> Aggregates {
     let totals = sqlx::query_as(
-        "select repository, rule_local_id, execution_point, runs from rule_result_totals
+        "select (select name from repositories where id = repository_id) as repository, rule_local_id, execution_point, runs from rule_result_totals
          order by repository, rule_local_id, execution_point",
     )
     .fetch_all(pool)
     .await
     .expect("read the totals");
     let summaries = sqlx::query_as(
-        "select repository, commit_sha, first_check_at is not null from commit_summaries
+        "select (select name from repositories where id = repository_id) as repository, commit_sha, first_check_at is not null from commit_summaries
          order by repository, commit_sha",
     )
     .fetch_all(pool)
@@ -104,8 +105,10 @@ async fn aggregates(pool: &PgPool) -> Aggregates {
 /// `tests/repository_days.rs` and `tests/policy_evaluation.rs` cover.
 async fn recorded(pool: &PgPool) -> Recorded {
     sqlx::query_as(
-        "select name, resume_after, completed_at is not null from backfills
-         where name not in ('repository-days', 'policy-summary-dates', 'repository-identities') order by name",
+        "select backfills.name, repositories.name, completed_at is not null
+         from backfills join repositories on id = resume_after
+         where backfills.name not in ('repository-days', 'policy-summary-dates')
+         order by backfills.name",
     )
     .fetch_all(pool)
     .await
@@ -204,11 +207,14 @@ async fn a_restart_resumes_after_the_last_recorded_batch() {
         .expect("backfill");
     // As if the ledger stopped after the batch of the first repository.
     forget(&pool, SECOND).await;
-    sqlx::query("update backfills set resume_after = $1, completed_at = null")
-        .bind(FIRST)
-        .execute(&pool)
-        .await
-        .expect("record an interrupted backfill");
+    sqlx::query(
+        "update backfills
+         set resume_after = (select id from repositories where name = $1), completed_at = null",
+    )
+    .bind(FIRST)
+    .execute(&pool)
+    .await
+    .expect("record an interrupted backfill");
 
     let complete = backfill::run_pending(&pool, &OverviewConfig::default())
         .await

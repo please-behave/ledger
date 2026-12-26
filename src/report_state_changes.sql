@@ -4,10 +4,10 @@
 compared as (
     select s.repository,
            (select d.name from derived as d
-            where d.repository = s.repository and d.day <= $7::date
+            where d.repository_id = s.repository_id and d.day <= $7::date
             order by d.day desc limit 1) as first_state,
            (select d.name from derived as d
-            where d.repository = s.repository and d.day <= $8::date
+            where d.repository_id = s.repository_id and d.day <= $8::date
             order by d.day desc limit 1) as last_state
     from scoped as s
 )

@@ -11,7 +11,7 @@ ran as (
            sum(d.error_count)::bigint as errors,
            max(d.day) filter (where d.fail_count + d.error_count > 0) as last_failure
     from rule_result_days as d
-    where d.repository in (select repository from scoped)
+    where d.repository_id in (select repository_id from scoped)
       and d.day between $7 and $8
     group by 1, 2, 3, 4, 5
     having sum(d.runs) > 0

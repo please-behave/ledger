@@ -21,6 +21,7 @@ pub(crate) const MAX_PERIOD_DAYS: i64 = 400;
 
 /// The repositories a report sums over.
 pub(crate) enum Scope {
+    /// The visible repository that a name leads to.
     Repository(String),
     Policy {
         source: String,
@@ -113,11 +114,11 @@ macro_rules! report_statement {
             "with visible as (",
             visible_repositories_sql!("$1", "$2"),
             "), filtered as (
-                 select repository from visible
+                 select repository_id from visible
                  where $3 = 'selection' and ",
-            repository_selection_sql!("repository", "$10", "$11", "$12", "$13", "$14", "$15"),
+            repository_selection_sql!("repository_id", "$10", "$11", "$12", "$13", "$14", "$15"),
             "), pushable as (
-                 select repository from (",
+                 select repository_id from (",
             pushable_repositories_sql!("$1", "$2"),
             ") as own where $3 = 'selection' and $9::boolean
              ), ",
@@ -409,7 +410,7 @@ async fn kept_until(pool: &PgPool, scope: &Scope) -> Result<Option<Closed>, sqlx
 /// statement over the kept rows, or over the days after them when `open`.
 fn bind_days<'q>(
     statement: &'static str,
-    repositories: &'q [String],
+    repositories: &'q [i64],
     owners: Option<&'q [i32]>,
     (first, last): (NaiveDate, NaiveDate),
     closed: &Closed,
@@ -472,7 +473,7 @@ async fn kept_counts(
         if let Some(owner) = counts.last_mut() {
             owner.0 += 1;
         }
-        repositories.push(row.try_get::<String, _>("repository")?);
+        repositories.push(row.try_get::<i64, _>("repository_id")?);
         indexes.push(i32::try_from(keys.len() - 1).unwrap_or(i32::MAX));
     }
     let mut statements = vec![(KEPT_DAYS, false)];
@@ -889,9 +890,10 @@ pub(crate) async fn point_in_time(
         "with visible as (",
         visible_repositories_sql!("$1", "$2"),
         "), repositories as (
-             select platform, host, owner, name, repository, archived, fork
+             select platform, host, owner, repository_id, archived, fork
              from repository_inventory
-             where repository = $3 and repository in (select repository from visible)
+             where repository_id = (select repository_id from repository_names where name = $3)
+               and repository_id in (select repository_id from visible)
          ), evaluation_date as (select $4::date as day), ",
         include_str!("report_point_in_time.sql"),
         ", ",
@@ -968,22 +970,25 @@ async fn states_on_both_days(
         .fetch_all(pool)
         .await;
     };
-    let scoped: Vec<String> = bind_report(
+    let scoped: Vec<(i64, String)> = bind_report(
         report_statement!("report_scoped.sql"),
         visible,
         scope,
         period,
     )
-    .try_map(|row: sqlx::postgres::PgRow| row.try_get("repository"))
+    .try_map(|row: sqlx::postgres::PgRow| {
+        Ok((row.try_get("repository_id")?, row.try_get("repository")?))
+    })
     .fetch_all(pool)
     .await?;
+    let repositories: Vec<i64> = scoped.iter().map(|(repository, _)| *repository).collect();
     let mut states = Vec::with_capacity(2);
     for day in [period.first, period.last] {
         let open = day > closed.last_ended;
         let statement = if open { OPEN_STATES } else { KEPT_STATES };
-        let rows: Vec<(String, String)> =
-            bind_days(statement, &scoped, None, (day, day), &closed, open)
-                .try_map(|row| <(String, String)>::from_row(&row))
+        let rows: Vec<(i64, String)> =
+            bind_days(statement, &repositories, None, (day, day), &closed, open)
+                .try_map(|row| <(i64, String)>::from_row(&row))
                 .fetch_all(pool)
                 .await?;
         states.push(
@@ -993,10 +998,10 @@ async fn states_on_both_days(
     }
     Ok(scoped
         .into_iter()
-        .map(|repository| {
+        .map(|(repository, name)| {
             let first = states[0].get(&repository).cloned();
             let last = states[1].get(&repository).cloned();
-            (repository, first, last)
+            (name, first, last)
         })
         .collect())
 }

@@ -7,10 +7,10 @@ use uuid::Uuid;
 macro_rules! resolved_runs {
     ($filter:literal) => {
         concat!(
-            "select l.repository, l.commit_sha, point.execution_point, a.overall
+            "select l.repository_id, l.commit_sha, point.execution_point, a.overall
              from commit_links l
              join attestations a on a.run_id = l.run_id
-              and a.repository = l.repository and a.sender = l.sender
+              and a.repository_id = l.repository_id and a.sender = l.sender
              cross join lateral (
                  select distinct execution_point
                  from unnest(a.execution_points) as points(execution_point)
@@ -19,7 +19,7 @@ macro_rules! resolved_runs {
              where l.push_id is not null
                and l.id = (select max(newest.id) from commit_links newest
                            where newest.run_id = a.run_id
-                             and newest.repository = a.repository
+                             and newest.repository_id = a.repository_id
                              and newest.sender = a.sender)
                and ",
             $filter
@@ -31,8 +31,8 @@ macro_rules! count_runs {
     ($filter:literal) => {
         concat!(
             "insert into commit_summary_runs as counted
-                 (repository, commit_sha, execution_point, runs, runs_not_passed)
-             select repository, commit_sha, execution_point, count(*),
+                 (repository_id, commit_sha, execution_point, runs, runs_not_passed)
+             select repository_id, commit_sha, execution_point, count(*),
                     count(*) filter (where overall <> 'PASS')
              from (",
             resolved_runs!($filter),
@@ -45,7 +45,7 @@ macro_rules! count_runs {
 
 macro_rules! keep_earliest {
     () => {
-        " on conflict (repository, commit_sha) do update set
+        " on conflict (repository_id, commit_sha) do update set
              first_push_at = least(summary.first_push_at, excluded.first_push_at),
              first_check_at = least(summary.first_check_at, excluded.first_check_at)"
     };
@@ -53,7 +53,7 @@ macro_rules! keep_earliest {
 
 macro_rules! keep_seen_range {
     () => {
-        " on conflict (repository, rule_set_source, rule_set_path, rule_set_id, version)
+        " on conflict (repository_id, rule_set_source, rule_set_path, rule_set_id, version)
           do update set
               first_seen_at = least(seen.first_seen_at, excluded.first_seen_at),
               last_seen_at = greatest(seen.last_seen_at, excluded.last_seen_at)"
@@ -64,7 +64,7 @@ macro_rules! keep_seen_range {
 macro_rules! bound_versions {
     ($filter:literal) => {
         concat!(
-            "select a.repository, binding->>'source' as rule_set_source,
+            "select a.repository_id, binding->>'source' as rule_set_source,
                     binding->>'path' as rule_set_path, binding->>'id' as rule_set_id,
                     binding->>'version' as version, a.received_at
              from attestations a
@@ -78,11 +78,13 @@ macro_rules! bound_versions {
 
 /// Serializes the statements that resolve runs of a repository through their newest link, so that
 /// a run attestation and a push or link that resolves it in concurrent transactions count once.
-async fn lock(connection: &mut PgConnection, repository: &str) -> Result<(), sqlx::Error> {
-    sqlx::query("select pg_advisory_xact_lock(hashtextextended('commit-summaries/' || $1, 0))")
-        .bind(repository)
-        .execute(connection)
-        .await?;
+async fn lock(connection: &mut PgConnection, repository: i64) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "select pg_advisory_xact_lock(hashtextextended('commit-summaries/' || $1::bigint, 0))",
+    )
+    .bind(repository)
+    .execute(connection)
+    .await?;
     Ok(())
 }
 
@@ -90,14 +92,14 @@ async fn lock(connection: &mut PgConnection, repository: &str) -> Result<(), sql
 /// so that a run relinked by a newer link moves to its new commit.
 async fn recount(
     connection: &mut PgConnection,
-    repository: &str,
+    repository: i64,
     sender: &str,
     runs: &[Uuid],
     commits: &[String],
 ) -> Result<(), sqlx::Error> {
     let affected: Vec<String> = sqlx::query_scalar(
         "select commit_sha from commit_links
-         where repository = $1 and sender = $2 and run_id = any($3)
+         where repository_id = $1 and sender = $2 and run_id = any($3)
          union
          select unnest($4::text[])
          order by 1",
@@ -108,16 +110,20 @@ async fn recount(
     .bind(commits)
     .fetch_all(&mut *connection)
     .await?;
-    sqlx::query("delete from commit_summary_runs where repository = $1 and commit_sha = any($2)")
-        .bind(repository)
-        .bind(&affected)
-        .execute(&mut *connection)
-        .await?;
-    sqlx::query(count_runs!("l.repository = $1 and l.commit_sha = any($2)"))
-        .bind(repository)
-        .bind(&affected)
-        .execute(&mut *connection)
-        .await?;
+    sqlx::query(
+        "delete from commit_summary_runs where repository_id = $1 and commit_sha = any($2)",
+    )
+    .bind(repository)
+    .bind(&affected)
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query(count_runs!(
+        "l.repository_id = $1 and l.commit_sha = any($2)"
+    ))
+    .bind(repository)
+    .bind(&affected)
+    .execute(&mut *connection)
+    .await?;
     Ok(())
 }
 
@@ -126,15 +132,15 @@ async fn recount(
 pub(crate) async fn add_push(
     connection: &mut PgConnection,
     push: i64,
-    repository: &str,
+    repository: i64,
     sender: &str,
     runs: &[Uuid],
     commits: &[String],
 ) -> Result<(), sqlx::Error> {
     lock(connection, repository).await?;
     sqlx::query(concat!(
-        "insert into commit_summaries as summary (repository, commit_sha, first_push_at)
-         select distinct c.repository, c.commit_sha, p.received_at
+        "insert into commit_summaries as summary (repository_id, commit_sha, first_push_at)
+         select distinct c.repository_id, c.commit_sha, p.received_at
          from push_commits c join pushes p on p.id = c.push_id
          where c.push_id = $1
          order by 1, 2",
@@ -150,7 +156,7 @@ pub(crate) async fn add_push(
 /// ingest transaction, since a link newer than a push record's moves a run away from its commit.
 pub(crate) async fn add_commit_links(
     connection: &mut PgConnection,
-    repository: &str,
+    repository: i64,
     sender: &str,
     runs: &[Uuid],
 ) -> Result<(), sqlx::Error> {
@@ -164,7 +170,7 @@ pub(crate) async fn add_commit_links(
 pub(crate) async fn add_attestation(
     connection: &mut PgConnection,
     attestation: Uuid,
-    repository: &str,
+    repository: i64,
     has_run: bool,
     is_check: bool,
 ) -> Result<(), sqlx::Error> {
@@ -173,8 +179,8 @@ pub(crate) async fn add_attestation(
     }
     if is_check {
         sqlx::query(concat!(
-            "insert into commit_summaries as summary (repository, commit_sha, first_check_at)
-             select repository, commit_sha, received_at from attestations
+            "insert into commit_summaries as summary (repository_id, commit_sha, first_check_at)
+             select repository_id, commit_sha, received_at from attestations
              where id = $1 and commit_sha is not null",
             keep_earliest!()
         ))
@@ -185,7 +191,7 @@ pub(crate) async fn add_attestation(
     if has_run {
         sqlx::query(concat!(
             count_runs!("a.id = $1"),
-            " on conflict (repository, commit_sha, execution_point) do update set
+            " on conflict (repository_id, commit_sha, execution_point) do update set
                  runs = counted.runs + excluded.runs,
                  runs_not_passed = counted.runs_not_passed + excluded.runs_not_passed"
         ))
@@ -196,9 +202,9 @@ pub(crate) async fn add_attestation(
     if is_check {
         sqlx::query(concat!(
             "insert into rule_set_versions_seen as seen
-                 (repository, rule_set_source, rule_set_path, rule_set_id, version, first_seen_at,
+                 (repository_id, rule_set_source, rule_set_path, rule_set_id, version, first_seen_at,
                   last_seen_at)
-             select distinct repository, rule_set_source, rule_set_path, rule_set_id, version,
+             select distinct repository_id, rule_set_source, rule_set_path, rule_set_id, version,
                     received_at, received_at
              from (",
             bound_versions!("a.id = $1"),
@@ -219,24 +225,24 @@ pub(crate) async fn add_attestation(
 /// nothing.
 pub(crate) async fn backfill(
     connection: &mut PgConnection,
-    repositories: &[String],
+    repositories: &[i64],
 ) -> Result<(), sqlx::Error> {
-    for repository in repositories {
+    for &repository in repositories {
         lock(connection, repository).await?;
     }
     sqlx::query(concat!(
         "insert into commit_summaries as summary
-             (repository, commit_sha, first_push_at, first_check_at)
-         select repository, commit_sha, min(pushed_at), min(checked_at)
+             (repository_id, commit_sha, first_push_at, first_check_at)
+         select repository_id, commit_sha, min(pushed_at), min(checked_at)
          from (
-             select c.repository, c.commit_sha, p.received_at as pushed_at,
+             select c.repository_id, c.commit_sha, p.received_at as pushed_at,
                     null::timestamptz as checked_at
              from push_commits c join pushes p on p.id = c.push_id
-             where c.repository = any($1)
+             where c.repository_id = any($1)
              union all
-             select repository, commit_sha, null, received_at
+             select repository_id, commit_sha, null, received_at
              from attestations
-             where repository = any($1) and commit_sha is not null
+             where repository_id = any($1) and commit_sha is not null
                and execution_points @> array['check']
          ) times
          group by 1, 2
@@ -246,22 +252,22 @@ pub(crate) async fn backfill(
     .bind(repositories)
     .execute(&mut *connection)
     .await?;
-    sqlx::query("delete from commit_summary_runs where repository = any($1)")
+    sqlx::query("delete from commit_summary_runs where repository_id = any($1)")
         .bind(repositories)
         .execute(&mut *connection)
         .await?;
-    sqlx::query(count_runs!("l.repository = any($1)"))
+    sqlx::query(count_runs!("l.repository_id = any($1)"))
         .bind(repositories)
         .execute(&mut *connection)
         .await?;
     sqlx::query(concat!(
         "insert into rule_set_versions_seen as seen
-             (repository, rule_set_source, rule_set_path, rule_set_id, version, first_seen_at,
+             (repository_id, rule_set_source, rule_set_path, rule_set_id, version, first_seen_at,
               last_seen_at)
-         select repository, rule_set_source, rule_set_path, rule_set_id, version,
+         select repository_id, rule_set_source, rule_set_path, rule_set_id, version,
                 min(received_at), max(received_at)
          from (",
-        bound_versions!("a.repository = any($1)"),
+        bound_versions!("a.repository_id = any($1)"),
         ") bound
          group by 1, 2, 3, 4, 5
          order by 1, 2, 3, 4, 5",

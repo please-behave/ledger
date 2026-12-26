@@ -17,6 +17,16 @@ contract compares lowercase forms. Documents the ledger keeps as received,
 such as an attestation envelope or a policy document, keep the case in which
 they were submitted.
 
+## Names of repositories
+
+The ledger tells repositories apart by an internal identity (why:DEC-0081),
+and `host/owner/name` is a name of a repository. A name leads to the
+repository that holds it, or to the one that held it last when no other
+repository took it since. This holds for a fact on receipt, for a parameter
+that names a repository and for a list in a policy or waiver. A `repository`
+in a response is the current name, also when the fact arrived under a former
+one. Only a document returned as received carries the name it arrived with.
+
 ## Settings
 
 [`settings.json`](settings.json) lists every environment variable of the ledger for the operation guide of the platform repository ([REQ-0184](../requirements/REQ-0184.yaml)). It belongs to no API. `format` is the version of its structure. Each setting has a `name`, `required`, `default` (null without one) and `secret`, which marks a value that belongs in a secret store. A setting that is needed only together with another one is not `required`. The meanings are in the [README](../../README.md#running).

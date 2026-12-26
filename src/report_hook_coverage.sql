@@ -5,22 +5,22 @@
 -- senders are ranked from the lowest share of covered commits, then by most commits, with their
 -- number; only the first `$17` of each are returned.
 checked as materialized (
-    select c.repository, c.first_check_at::date as day, first.sender,
+    select s.repository_id, s.repository, c.first_check_at::date as day, first.sender,
            first.agent,
            exists (select 1 from commit_summary_runs as r
-                   where (r.repository, r.commit_sha) = (c.repository, c.commit_sha)
+                   where (r.repository_id, r.commit_sha) = (c.repository_id, c.commit_sha)
                      and r.runs > 0) as covered
     from commit_summaries as c
+    join scoped as s using (repository_id)
     cross join lateral (
         select a.sender, a.agent
         from attestations as a
-        where (a.repository, a.commit_sha) = (c.repository, c.commit_sha)
+        where (a.repository_id, a.commit_sha) = (c.repository_id, c.commit_sha)
           and a.execution_points @> array['check']
         order by a.received_at, a.id
         limit 1
     ) as first
-    where c.repository in (select repository from scoped)
-      and c.first_check_at >= (select starts from period)
+    where c.first_check_at >= (select starts from period)
       and c.first_check_at < (select ends from period)
 ), groups as (
     select 'day' as kind, day, null::text as repository, null::text as sender,
@@ -30,11 +30,11 @@ checked as materialized (
     union all
     select 'repository', null, repository, null, null, count(*), count(*) filter (where covered)
     from checked
-    group by repository
+    group by repository_id, repository
     union all
     select 'sender', null, repository, sender, agent, count(*), count(*) filter (where covered)
     from checked
-    group by repository, sender, agent
+    group by repository_id, repository, sender, agent
 ), ranked as (
     select groups.*,
            count(*) over (partition by kind) as total,

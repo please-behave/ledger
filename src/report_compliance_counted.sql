@@ -8,7 +8,7 @@
 -- `offset 0` keeps the owners of the repositories a subquery: inlined, the planner sorts the
 -- end-of-day rows for a merge join, which takes about twice as long for every visible repository.
 owners as (
-    select repository, owner from unnest($1::text[], $2::integer[]) as u (repository, owner) offset 0
+    select repository_id, owner from unnest($1::bigint[], $2::integer[]) as u (repository_id, owner) offset 0
 ), keyed as (
     select ((state * 4 + coalesce(verdict, -1) + 5) * 3 + coalesce(monitoring, -1) + 1) * 2
            + unmet::integer as key, name
@@ -23,7 +23,7 @@ owners as (
            sum(s.outdated) as outdated, sum(s.missing) as missing,
            sum(s.no_evidence) as no_evidence, sum(s.waived) as waived
     from states as s
-    join owners as o on o.repository = s.repository
+    join owners as o on o.repository_id = s.repository_id
     group by 1, 2, 3
 )
 select g.owner, g.day,

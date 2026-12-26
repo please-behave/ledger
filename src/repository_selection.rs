@@ -1,6 +1,6 @@
 // The class and custom property filters of a selection of repositories, shared by the reports
 // over a period and the repository overview. `repository_selection_sql!` expands to a condition on
-// a repository column that requires the CTE `visible` (column `repository`) and takes the class's
+// a column of repository identities that requires the CTE `visible` (column `repository_id`) and takes the class's
 // policy source, path, ref and class ID and the property name and value as six parameters, each
 // null when its filter is not used. The custom plan of each request folds away a filter that is
 // not used.
@@ -57,10 +57,10 @@ macro_rules! repository_selection_sql {
         concat!(
             "(", $source, "::text is null or ", $repository, " in (
                  with repositories as (
-                     select platform, host, owner, name, repository,
+                     select platform, host, owner, repository_id,
                             archived or gone_at is not null as archived, fork
                      from repository_inventory
-                     where repository in (select repository from visible)
+                     where repository_id in (select repository_id from visible)
                        and (platform, host, owner) in (
                            select platform, host, owner
                            from (
@@ -73,12 +73,11 @@ macro_rules! repository_selection_sql {
                  ), ",
             include_str!("policy_members.sql"),
             "
-                 select repository from members
+                 select repository_id from members
                  where (source, path, ref, class_id) = (", $source, ", ", $path, ", ", $reference, ", ", $class, ")
              )) and (", $property, "::text is null or ", $repository, " in (
-                 select inventory.repository
-                 from repository_inventory as inventory
-                 join repository_properties as stored using (platform, host, owner, name)
+                 select stored.repository_id
+                 from repository_properties as stored
                  where stored.coverage = 'known'
                    and (stored.properties -> ", $property, "::text) ? ", $value, "::text
              ))"

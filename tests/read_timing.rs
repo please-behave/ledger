@@ -38,15 +38,16 @@ async fn read_requests_log_timing_and_omit_request_data() {
     let pool = migrated_pool(&postgres).await;
     sqlx::raw_sql(
         "insert into repository_inventory
-             (platform, host, owner, name, sender, default_branch, archived, fork,
+             (repository_id, platform, host, owner, name, sender, default_branch, archived, fork,
               first_seen_at, last_seen_at)
-         values ('github', 'github.com', 'example', 'private-body', 'test', 'main', false, false,
+         values (identify_repository('github.com/example/private-body'),
+                 'github', 'github.com', 'example', 'private-body', 'test', 'main', false, false,
                  now(), now());
-         insert into repository_access (platform, host, owner, name, coverage, read_at)
-         values ('github', 'github.com', 'example', 'private-body', 'all', now());
+         insert into repository_access (repository_id, coverage, read_at)
+         values (identify_repository('github.com/example/private-body'), 'all', now());
          insert into repository_access_users
-             (platform, host, owner, name, user_id, permission, administrator)
-         values ('github', 'github.com', 'example', 'private-body', 1, 'pull', false)",
+             (repository_id, user_id, permission, administrator)
+         values (identify_repository('github.com/example/private-body'), 1, 'pull', false)",
     )
     .execute(&pool)
     .await

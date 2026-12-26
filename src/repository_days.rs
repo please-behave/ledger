@@ -13,9 +13,9 @@ const CHECK_EVERY: Duration = Duration::from_secs(300);
 
 /// The repositories after `after` that have a state interval or a monitoring event, in order.
 pub(crate) const REPOSITORIES_WITH_HISTORY: &str = "
-    select repository from repository_state_intervals where repository > $1
+    select repository_id from repository_state_intervals where repository_id > $1
     union
-    select repository from repository_monitoring_events where repository > $1
+    select repository_id from repository_monitoring_events where repository_id > $1
     order by 1 limit $2";
 
 /// Writes the rows of the repositories for the days from `first`, or from the start of their
@@ -23,7 +23,7 @@ pub(crate) const REPOSITORIES_WITH_HISTORY: &str = "
 /// the last closed day ended, and before `first` counts as seen on `first`.
 pub(crate) async fn write(
     connection: &mut PgConnection,
-    repositories: &[String],
+    repositories: &[i64],
     first: Option<NaiveDate>,
     last: NaiveDate,
     since: Option<DateTime<Utc>>,
@@ -128,14 +128,14 @@ pub async fn close_at(pool: &PgPool, now: DateTime<Utc>) -> Result<bool, sqlx::E
         ),
         None => (last, None),
     };
-    let mut after = String::new();
+    let mut after = 0_i64;
     loop {
-        let repositories: Vec<String> = sqlx::query_scalar(REPOSITORIES_WITH_HISTORY)
-            .bind(&after)
+        let repositories: Vec<i64> = sqlx::query_scalar(REPOSITORIES_WITH_HISTORY)
+            .bind(after)
             .bind(REPOSITORIES_PER_BATCH)
             .fetch_all(&mut *connection)
             .await?;
-        let Some(next) = repositories.last().cloned() else {
+        let Some(next) = repositories.last().copied() else {
             break;
         };
         let mut transaction = connection.begin().await?;
@@ -164,7 +164,7 @@ pub async fn close_in_background(pool: PgPool) {
 /// before the first close are kept too. Without a close there is nothing to backfill yet.
 pub(crate) async fn backfill(
     connection: &mut PgConnection,
-    repositories: &[String],
+    repositories: &[i64],
 ) -> Result<(), sqlx::Error> {
     if let Some(closed) = last_closed(&mut *connection).await? {
         write(connection, repositories, None, closed.last_ended, None).await?;

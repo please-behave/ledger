@@ -19,7 +19,7 @@ evaluated as materialized (
             select array[split_part(c.version, '.', 1)::numeric, split_part(c.version, '.', 2)::numeric,
                          coalesce(nullif(split_part(c.version, '.', 3), '')::numeric, 0)] as version_key
         ) as k
-        where c.repository = q.repository
+        where c.repository_id = q.repository_id
           and (c.rule_set_source, c.rule_set_path, c.rule_set_id)
               = (q.rule_set_source, q.rule_set_path, q.rule_set_id)
         order by k.version_key >= q.minimum_version_key desc, c.complete desc, k.version_key desc

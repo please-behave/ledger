@@ -29,14 +29,14 @@ intervals as (
 ), repository_spans as (
     -- For a scope that is a set of repositories, the spans of each repository, so that its state of
     -- `repository_states` is derived on each day at which one of its series changes.
-    select repository, dimension, outcome, greatest(starts, $7::date) as first_day, ends
+    select repository_id, dimension, outcome, greatest(starts, $7::date) as first_day, ends
     from (
-        select repository, dimension, outcome, valid_from::date as starts,
+        select repository_id, dimension, outcome, valid_from::date as starts,
                valid_until::date as ends
         from (select * from status_intervals union all select * from rule_set_intervals) as i
         where valid_from < (select ends from period)
         union all
-        select repository, 'monitoring', mode, occurred_at::date,
+        select repository_id, 'monitoring', mode, occurred_at::date,
                valid_until::date
         from monitoring_events
         where occurred_at < (select ends from period)
@@ -46,21 +46,21 @@ intervals as (
       and outcome <> 'not_required'
       and (ends is null or (ends > starts and ends > $7::date))
 ), state_days as (
-    select repository, first_day as day from repository_spans
+    select repository_id, first_day as day from repository_spans
     union
-    select repository, ends from repository_spans where ends <= $8::date
+    select repository_id, ends from repository_spans where ends <= $8::date
 ), derived as (
-    select d.repository, d.day, rs.name,
-           lag(rs.name) over (partition by d.repository order by d.day) as previous
+    select d.repository_id, d.day, rs.name,
+           lag(rs.name) over (partition by d.repository_id order by d.day) as previous
     from state_days as d
     left join lateral (
         select outcome from repository_spans as p
-        where p.repository = d.repository and p.dimension = 'status'
+        where p.repository_id = d.repository_id and p.dimension = 'status'
           and p.first_day <= d.day and (p.ends is null or p.ends > d.day)
     ) as status on true
     left join lateral (
         select outcome from repository_spans as p
-        where p.repository = d.repository and p.dimension = 'monitoring'
+        where p.repository_id = d.repository_id and p.dimension = 'monitoring'
           and p.first_day <= d.day and (p.ends is null or p.ends > d.day)
     ) as mode on true
     left join state_codes as sc on sc.name = split_part(status.outcome, ':', 1)
@@ -72,23 +72,23 @@ intervals as (
      and coalesce(rs.monitoring, -1) = coalesce(mc.code, -1)
      and rs.unmet = exists (
          select 1 from repository_spans as p
-         where p.repository = d.repository and p.dimension = 'rule_set'
+         where p.repository_id = d.repository_id and p.dimension = 'rule_set'
            and p.outcome in ('failing', 'outdated', 'missing')
            and p.first_day <= d.day and (p.ends is null or p.ends > d.day))
 ), state_changes as (
     select s.platform, s.host, s.owner, 'state' as dimension, d.name as outcome, d.day, 1 as change
     from derived as d
-    join scoped as s on s.repository = d.repository
+    join scoped as s on s.repository_id = d.repository_id
     where d.name is not null and d.name is distinct from d.previous
     union all
     select s.platform, s.host, s.owner, 'state', d.previous, d.day, -1
     from derived as d
-    join scoped as s on s.repository = d.repository
+    join scoped as s on s.repository_id = d.repository_id
     where d.previous is not null and d.name is distinct from d.previous
 ), ignored_overlaps as (
     -- For a scope that is a set of repositories, the days on which a Rule Set span of a repository
     -- and a span of its monitoring mode `ignored` overlap.
-    select r.repository, r.outcome, greatest(r.first_day, i.first_day) as first_day,
+    select r.repository_id, r.outcome, greatest(r.first_day, i.first_day) as first_day,
            case
                when r.ends is null then i.ends
                when i.ends is null then r.ends
@@ -96,7 +96,7 @@ intervals as (
            end as ends
     from repository_spans as r
     join repository_spans as i
-      on i.repository = r.repository and i.dimension = 'monitoring' and i.outcome = 'ignored'
+      on i.repository_id = r.repository_id and i.dimension = 'monitoring' and i.outcome = 'ignored'
     where r.dimension = 'rule_set'
       and (i.ends is null or i.ends > r.first_day)
       and (r.ends is null or r.ends > i.first_day)
@@ -108,10 +108,10 @@ intervals as (
     select s.platform, s.host, s.owner, 'rule_set' as dimension, o.outcome, o.first_day as day,
            -1 as change
     from ignored_overlaps as o
-    join scoped as s on s.repository = o.repository
+    join scoped as s on s.repository_id = o.repository_id
     union all
     select s.platform, s.host, s.owner, 'rule_set', o.outcome, o.ends, 1
     from ignored_overlaps as o
-    join scoped as s on s.repository = o.repository
+    join scoped as s on s.repository_id = o.repository_id
     where o.ends is not null and o.ends <= $8::date
 )

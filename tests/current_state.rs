@@ -51,15 +51,19 @@ async fn deploy(address: SocketAddr, version: &str) {
 }
 
 async fn current_releases(pool: &PgPool) -> Vec<(String, String)> {
-    sqlx::query_as("select repository, version from repository_current_releases order by 1")
-        .fetch_all(pool)
-        .await
-        .expect("read the current releases")
+    sqlx::query_as(
+        "select (select name from repositories where id = repository_id), version
+         from repository_current_releases order by 1",
+    )
+    .fetch_all(pool)
+    .await
+    .expect("read the current releases")
 }
 
 async fn current_deployments(pool: &PgPool) -> Vec<(String, String, Option<String>)> {
     sqlx::query_as(
-        "select repository, target_name, version from repository_current_deployments order by 1, 2",
+        "select (select name from repositories where id = repository_id), target_name, version
+         from repository_current_deployments order by 1, 2",
     )
     .fetch_all(pool)
     .await
@@ -67,10 +71,13 @@ async fn current_deployments(pool: &PgPool) -> Vec<(String, String, Option<Strin
 }
 
 async fn current_heads(pool: &PgPool) -> Vec<(String, String)> {
-    sqlx::query_as("select name, commit_sha from repository_current_heads order by 1")
-        .fetch_all(pool)
-        .await
-        .expect("read the current heads")
+    sqlx::query_as(
+        "select name, commit_sha
+         from repository_current_heads join repository_inventory using (repository_id) order by 1",
+    )
+    .fetch_all(pool)
+    .await
+    .expect("read the current heads")
 }
 
 // @verifies REQ-0103, REQ-0105: the newest release and the current deployment are kept at ingest, an older one does not replace them, and the reads answer from them.

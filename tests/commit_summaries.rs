@@ -118,7 +118,7 @@ async fn link(address: SocketAddr, commit: &str, run_ids: &[&str]) {
 async fn times(pool: &PgPool, commit: &str) -> Option<Times> {
     sqlx::query_as(
         "select first_push_at, first_check_at from commit_summaries
-         where repository = $1 and commit_sha = $2",
+         where repository_id = (select repository_id from repository_names where name = $1) and commit_sha = $2",
     )
     .bind(REPOSITORY)
     .bind(commit)
@@ -130,7 +130,7 @@ async fn times(pool: &PgPool, commit: &str) -> Option<Times> {
 async fn summaries(pool: &PgPool) -> Vec<Summary> {
     sqlx::query_as(
         "select commit_sha, first_push_at, first_check_at from commit_summaries
-         where repository = $1 order by commit_sha",
+         where repository_id = (select repository_id from repository_names where name = $1) order by commit_sha",
     )
     .bind(REPOSITORY)
     .fetch_all(pool)
@@ -141,7 +141,7 @@ async fn summaries(pool: &PgPool) -> Vec<Summary> {
 async fn runs(pool: &PgPool) -> Vec<Runs> {
     sqlx::query_as(
         "select commit_sha, execution_point, runs, runs_not_passed from commit_summary_runs
-         where repository = $1 order by commit_sha, execution_point",
+         where repository_id = (select repository_id from repository_names where name = $1) order by commit_sha, execution_point",
     )
     .bind(REPOSITORY)
     .fetch_all(pool)
@@ -152,7 +152,7 @@ async fn runs(pool: &PgPool) -> Vec<Runs> {
 async fn seen(pool: &PgPool) -> Vec<Seen> {
     sqlx::query_as(
         "select rule_set_id, version, first_seen_at, last_seen_at from rule_set_versions_seen
-         where repository = $1 order by rule_set_id, version",
+         where repository_id = (select repository_id from repository_names where name = $1) order by rule_set_id, version",
     )
     .bind(REPOSITORY)
     .fetch_all(pool)
@@ -488,11 +488,11 @@ async fn a_long_repository_name_is_kept_in_the_report_tables() {
     .await;
 
     let counts: (i64, i64, i64, i64) = sqlx::query_as(
-        "select (select count(*) from rule_result_days where repository = $1),
-                (select count(*) from rule_result_totals where repository = $1),
-                (select count(*) from commit_summaries where repository = $1
+        "select (select count(*) from rule_result_days where repository_id = (select repository_id from repository_names where name = $1)),
+                (select count(*) from rule_result_totals where repository_id = (select repository_id from repository_names where name = $1)),
+                (select count(*) from commit_summaries where repository_id = (select repository_id from repository_names where name = $1)
                    and first_push_at is not null and first_check_at is not null),
-                (select count(*) from commit_summary_runs where repository = $1)",
+                (select count(*) from commit_summary_runs where repository_id = (select repository_id from repository_names where name = $1))",
     )
     .bind(&repository)
     .fetch_one(&pool)

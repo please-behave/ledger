@@ -541,9 +541,10 @@ async fn policy_registrations(
 ) -> Result<Json<Value>, StatusCode> {
     let registrations = if visible
         .0
-        .includes(&pool, &source.source)
+        .repository(&pool, &source.source)
         .await
         .map_err(|error| read_failure(&error))?
+        .is_some()
     {
         database::policy_registrations(&pool, &source)
             .await
@@ -598,11 +599,12 @@ async fn policy_registration(
     let registration = PolicyStateQuery::registration_id(&query.registration)
         .filter(|_| valid)
         .ok_or(StatusCode::BAD_REQUEST)?;
-    if !visible
+    if visible
         .0
-        .includes(&pool, &source.source)
+        .repository(&pool, &source.source)
         .await
         .map_err(|error| read_failure(&error))?
+        .is_none()
     {
         return Err(StatusCode::NOT_FOUND);
     }
@@ -1029,6 +1031,8 @@ struct OverviewQuery {
     include_archived: bool,
     #[serde(default)]
     include_deleted: bool,
+    #[serde(default)]
+    include_unverified: bool,
     policy_source: Option<String>,
     policy_path: Option<String>,
     policy_ref: Option<String>,
@@ -1096,6 +1100,7 @@ async fn repository_overview(
     let included = Included {
         archived: query.include_archived,
         deleted: query.include_deleted,
+        unverified: query.include_unverified,
     };
     let additions = Additions {
         verdict: requested(query.verdict.as_deref())?,
@@ -1144,17 +1149,26 @@ struct CommitQuery {
 }
 
 impl CommitQuery {
-    /// Whether the viewer may read the commit, after the parameters are checked.
-    async fn readable(&self, pool: &PgPool, visible: &Visible) -> Result<bool, StatusCode> {
-        if self.repository.is_empty()
-            || self.repository.contains('\0')
-            || !valid_commit(&self.commit)
-        {
+    /// The repository of the commit when the viewer may read it, after the parameters are checked.
+    async fn readable(&self, pool: &PgPool, visible: &Visible) -> Result<Option<i64>, StatusCode> {
+        if self.repository.is_empty() {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        self.readable_or_unnamed(pool, visible).await
+    }
+
+    /// As `readable`, but an empty repository is one that nobody can read.
+    async fn readable_or_unnamed(
+        &self,
+        pool: &PgPool,
+        visible: &Visible,
+    ) -> Result<Option<i64>, StatusCode> {
+        if self.repository.contains('\0') || !valid_commit(&self.commit) {
             return Err(StatusCode::BAD_REQUEST);
         }
         visible
             .0
-            .includes(pool, &self.repository)
+            .repository(pool, &self.repository)
             .await
             .map_err(|error| read_failure(&error))
     }
@@ -1165,10 +1179,10 @@ async fn commit_detail(
     visible: Visible,
     Query(query): Query<CommitQuery>,
 ) -> Result<Json<Vec<database::CommitAttestation>>, StatusCode> {
-    if !query.readable(&pool, &visible).await? {
+    let Some(repository) = query.readable(&pool, &visible).await? else {
         return Ok(Json(Vec::new()));
-    }
-    database::commit_attestations(&pool, &query.repository, &query.commit)
+    };
+    database::commit_attestations(&pool, repository, &query.commit)
         .await
         .map(Json)
         .map_err(|error| read_failure(&error))
@@ -1179,10 +1193,10 @@ async fn commit_pushes(
     visible: Visible,
     Query(query): Query<CommitQuery>,
 ) -> Result<Json<Value>, StatusCode> {
-    if !query.readable(&pool, &visible).await? {
+    let Some(repository) = query.readable(&pool, &visible).await? else {
         return Ok(Json(json!([])));
-    }
-    database::commit_pushes(&pool, &query.repository, &query.commit)
+    };
+    database::commit_pushes(&pool, repository, &query.commit)
         .await
         .map(Json)
         .map_err(|error| read_failure(&error))
@@ -1193,20 +1207,12 @@ async fn commit_evidence(
     visible: Visible,
     Query(query): Query<CommitQuery>,
 ) -> Result<Json<Value>, StatusCode> {
-    if query.repository.contains('\0') || !valid_commit(&query.commit) {
-        return Err(StatusCode::BAD_REQUEST);
-    }
-    let evidence = if visible
-        .0
-        .includes(&pool, &query.repository)
-        .await
-        .map_err(|error| read_failure(&error))?
-    {
-        database::commit_evidence(&pool, &query.repository, &query.commit)
+    let repository = query.readable_or_unnamed(&pool, &visible).await?;
+    let evidence = match repository {
+        Some(repository) => database::commit_evidence(&pool, repository, &query.commit)
             .await
-            .map_err(|error| read_failure(&error))?
-    } else {
-        None
+            .map_err(|error| read_failure(&error))?,
+        None => None,
     };
     Ok(Json(json!({ "evidence": evidence })))
 }
@@ -1216,15 +1222,7 @@ async fn commit_verdict(
     visible: Visible,
     Query(query): Query<CommitQuery>,
 ) -> Result<Json<Value>, StatusCode> {
-    if query.repository.contains('\0') || !valid_commit(&query.commit) {
-        return Err(StatusCode::BAD_REQUEST);
-    }
-    let seen = visible
-        .0
-        .includes(&pool, &query.repository)
-        .await
-        .map_err(|error| read_failure(&error))?;
-    let repository: Option<&str> = seen.then_some(&query.repository);
+    let repository = query.readable_or_unnamed(&pool, &visible).await?;
     let today = database::today(&pool)
         .await
         .map_err(|error| read_failure(&error))?;
@@ -1364,16 +1362,6 @@ async fn release_list(
         .map_err(|_| StatusCode::BAD_REQUEST)?
         .map(|JsonObject(key)| key);
     let before = cursor.as_ref().map(ReleaseKey::parts).transpose()?;
-    if let Some((cursor_repository, _)) = before
-        && !page.filters.repositories.is_empty()
-        && !page
-            .filters
-            .repositories
-            .iter()
-            .any(|r| r.as_str() == cursor_repository)
-    {
-        return Err(StatusCode::BAD_REQUEST);
-    }
     let mut result =
         database::release_page(pool, list, before, page.limit, &page.filters, visible.0).await;
     if page.verdict

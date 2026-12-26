@@ -6,7 +6,7 @@ recorded as (
     cross join lateral (
         select t.first_run_at as moment
         from rule_result_totals as t
-        where t.repository = s.repository
+        where t.repository_id = s.repository_id
         order by t.first_run_at
         limit 1
     ) as earliest

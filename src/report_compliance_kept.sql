@@ -3,8 +3,8 @@
 -- The repositories are passed as an array, so that the scan of the rows is planned without a
 -- materialized scope and can run in parallel.
 states as (
-    select repository, day, state, verdict, monitoring, met, failing, outdated, missing,
+    select repository_id, day, state, verdict, monitoring, met, failing, outdated, missing,
            no_evidence, waived
     from repository_days
-    where repository = any($1::text[]) and day between $3::date and least($4::date, $5::date)
+    where repository_id = any($1::bigint[]) and day between $3::date and least($4::date, $5::date)
 )

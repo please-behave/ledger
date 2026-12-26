@@ -36,8 +36,10 @@
       ],
       "properties": {
         "repository": { "type": "string" },
+        "repository_id": { "type": "string", "pattern": "^[1-9][0-9]*$" },
         "platform": { "type": ["string", "null"] },
         "managed": { "type": "boolean" },
+        "unverified": { "const": true },
         "archived": { "type": "boolean" },
         "deleted_at": { "type": "string", "format": "date-time" },
         "state": { "enum": ["unknown", "never_integrated", "current", "pending", "overdue"] },

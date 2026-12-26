@@ -10,24 +10,24 @@
 -- when that day was closed in a time zone further east, and what held only in between is marked as
 -- seen on $2. A row written before is kept as it is. Requires `repository_day_codes.sql`.
 series as (
-    select i.repository, i.dimension, i.outcome, i.valid_from,
+    select i.repository_id, i.dimension, i.outcome, i.valid_from,
            lead(i.valid_from) over (
-               partition by i.repository, i.dimension, coalesce(i.rule_set_source, ''),
+               partition by i.repository_id, i.dimension, coalesce(i.rule_set_source, ''),
                             coalesce(i.rule_set_path, ''), coalesce(i.rule_set_id, '')
                order by i.valid_from, i.id) as valid_until
     from repository_state_intervals as i
-    where i.repository = any($1::text[])
+    where i.repository_id = any($1::bigint[])
       and i.valid_from < ($3::date + 1 - interval '1 microsecond')::timestamptz
                          + interval '1 microsecond'
     union all
-    select e.repository, 'monitoring', e.mode, e.occurred_at,
-           lead(e.occurred_at) over (partition by e.repository order by e.occurred_at, e.id)
+    select e.repository_id, 'monitoring', e.mode, e.occurred_at,
+           lead(e.occurred_at) over (partition by e.repository_id order by e.occurred_at, e.id)
     from repository_monitoring_events as e
-    where e.repository = any($1::text[])
+    where e.repository_id = any($1::bigint[])
       and e.occurred_at < ($3::date + 1 - interval '1 microsecond')::timestamptz
                          + interval '1 microsecond'
 ), held as (
-    select s.repository, held.day::date as day, s.dimension, s.outcome,
+    select s.repository_id, held.day::date as day, s.dimension, s.outcome,
            s.valid_until is null or s.valid_until::date > held.day::date
                as at_end
     from series as s
@@ -40,9 +40,9 @@ series as (
     where s.valid_until is null or s.valid_until > s.valid_from
 )
 insert into repository_days
-    (repository, day, state, verdict, monitoring, met, failing, outdated, missing, no_evidence,
+    (repository_id, day, state, verdict, monitoring, met, failing, outdated, missing, no_evidence,
      waived, seen)
-select repository, day,
+select repository_id, day,
        max(sc.code) filter (where dimension = 'status' and at_end),
        max(vc.code) filter (where dimension = 'status' and at_end),
        max(mc.code) filter (where dimension = 'monitoring' and at_end),
@@ -64,5 +64,5 @@ left join state_codes as sc
 left join verdict_codes as vc
   on dimension = 'status' and vc.name = split_part(outcome, ':', 2)
 left join mode_codes as mc on dimension = 'monitoring' and mc.name = outcome
-group by repository, day
-on conflict (repository, day) do nothing
+group by repository_id, day
+on conflict (repository_id, day) do nothing

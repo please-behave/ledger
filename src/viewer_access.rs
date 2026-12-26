@@ -25,8 +25,8 @@ pub(crate) async fn access(
         "select exists (
              select 1
              from repository_access_users as person
-             join repository_access as access using (platform, host, owner, name)
-             join repository_inventory as inventory using (platform, host, owner, name)
+             join repository_access as access using (repository_id)
+             join repository_inventory as inventory using (repository_id)
              where person.user_id = $1
                and inventory.gone_at is null
                and access.read_at >= now() - make_interval(secs => $2)
@@ -42,40 +42,41 @@ pub(crate) async fn access(
     })
 }
 
-/// The repositories a viewer may read: those whose fresh stored access lists the viewer, public ones
-/// of an owner for whose other repositories the viewer is listed, and the deleted ones of an owner
-/// that the viewer administers, as the platform states no access to them any more. A repository that
-/// is not marked public is never visible through its owner. The sets are united instead of
-/// or-ed, so that the planner can cost each of them. The listed repositories are named from the
-/// access rows, whose foreign key guarantees the inventory row, and not joined to the inventory:
-/// the planner cannot estimate a join of the four identity columns with the access rows and
-/// would expect a twentieth of the visible repositories.
+/// The registered repositories a viewer may read: those whose fresh stored access lists the viewer,
+/// public ones of an owner for whose other repositories the viewer is listed, and the deleted ones
+/// of an owner that the viewer administers, as the platform states no access to them any more. A
+/// repository that is not marked public is never visible through its owner. The sets are united
+/// instead of or-ed, so that the planner can cost each of them. The access rows are compared by
+/// identity alone, never by name, so that no repository inherits the viewers of one that had its
+/// name before.
 macro_rules! visible_repositories_sql {
     ($viewer:literal, $max_age:literal) => {
         concat!(
             "with listed as (
-                 select person.platform, person.host, person.owner, person.name
+                 select person.repository_id
                  from repository_access_users as person
-                 join repository_access as access using (platform, host, owner, name)
+                 join repository_access as access using (repository_id)
                  where person.user_id = ",
             $viewer,
             "
                    and access.read_at >= now() - make_interval(secs => ",
             $max_age,
             ")
-                   and (person.platform, person.host, person.owner, person.name) not in (
-                       select platform, host, owner, name
+                   and person.repository_id not in (
+                       select repository_id
                        from repository_inventory
                        where gone_at is not null))
-             select listed.host || '/' || listed.owner || '/' || listed.name as repository
-             from listed
+             select repository_id from listed
              union
-             select inventory.repository
-             from (select distinct platform, host, owner from listed) as owners
+             select inventory.repository_id
+             from (
+                 select distinct platform, host, owner
+                 from listed join repository_inventory using (repository_id)
+             ) as owners
              join repository_inventory as inventory using (platform, host, owner)
              where coalesce(inventory.public, false) and inventory.gone_at is null
              union
-             select inventory.repository
+             select inventory.repository_id
              from owner_administrator_users as administrator
              join owner_administrators as administrators using (platform, host, owner)
              join repository_inventory as inventory using (platform, host, owner)
@@ -92,16 +93,58 @@ macro_rules! visible_repositories_sql {
 }
 pub(crate) use visible_repositories_sql;
 
+/// The repositories that no collector has registered and whose name states an owner that the viewer
+/// administers (why:DEC-0081). They are in no list, count or policy unless a read asks for them.
+macro_rules! unverified_repositories_sql {
+    ($viewer:literal, $max_age:literal) => {
+        concat!(
+            "select unverified.id as repository_id
+             from owner_administrator_users as administrator
+             join owner_administrators as administrators using (platform, host, owner)
+             join repositories as unverified
+               on unverified.platform is null
+              and split_part(unverified.name, '/', 1) = administrators.host
+              and split_part(unverified.name, '/', 2) = administrators.owner
+             where administrator.user_id = ",
+            $viewer,
+            "
+               and administrators.coverage = 'known'
+               and administrators.read_at >= now() - make_interval(secs => ",
+            $max_age,
+            ")"
+        )
+    };
+}
+pub(crate) use unverified_repositories_sql;
+
+/// The repositories a viewer may read when the condition holds that the read names one, and
+/// otherwise the visible ones alone.
+macro_rules! named_repositories_sql {
+    ($viewer:literal, $max_age:literal, $named:literal) => {
+        concat!(
+            "select repository_id from (",
+            crate::viewer_access::visible_repositories_sql!($viewer, $max_age),
+            ") as visible
+             union all
+             select repository_id from (",
+            crate::viewer_access::unverified_repositories_sql!($viewer, $max_age),
+            ") as unverified where ",
+            $named
+        )
+    };
+}
+pub(crate) use named_repositories_sql;
+
 /// The repositories that are the viewer's own: those whose fresh stored access lists the viewer
 /// with push access or more and that are not marked gone, the rule of `viewer_permission` on the
 /// repository overview. The `mine` selection of the reports and of the attestation history.
 macro_rules! pushable_repositories_sql {
     ($viewer:literal, $max_age:literal) => {
         concat!(
-            "select inventory.repository
+            "select repository_id
              from repository_access_users as person
-             join repository_access as access using (platform, host, owner, name)
-             join repository_inventory as inventory using (platform, host, owner, name)
+             join repository_access as access using (repository_id)
+             join repository_inventory as inventory using (repository_id)
              where person.user_id = ",
             $viewer,
             "
@@ -132,21 +175,22 @@ impl Visibility {
         }
     }
 
-    /// Whether the viewer may read one repository.
-    pub(crate) async fn includes(
+    /// The repository that a name leads to, when the viewer may read it.
+    pub(crate) async fn repository(
         self,
         pool: &PgPool,
-        repository: &str,
-    ) -> Result<bool, sqlx::Error> {
+        name: &str,
+    ) -> Result<Option<i64>, sqlx::Error> {
         sqlx::query_scalar(concat!(
-            "select $3 in (",
-            visible_repositories_sql!("$1", "$2"),
+            "select repository_id from repository_names
+             where name = $3 and repository_id in (",
+            named_repositories_sql!("$1", "$2", "true"),
             ")"
         ))
         .bind(self.viewer)
         .bind(self.max_age_seconds)
-        .bind(repository)
-        .fetch_one(pool)
+        .bind(name)
+        .fetch_optional(pool)
         .await
     }
 }

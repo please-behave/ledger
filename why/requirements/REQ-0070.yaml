@@ -3,7 +3,7 @@ name: Repository Monitoring Storage
 area: platform
 description: >-
   The ledger schema must support one current monitoring setting per repository
-  overview key (`host/owner/name`). A stored setting must contain `lenient` or
+  (REQ-0187). A stored setting must contain `lenient` or
   `ignored`, a plain-text note of at most 1,000 characters with at least one
   non-whitespace character, the actor's immutable provider ID and display name,
   and the time it was set. The absence of a row represents `full`.

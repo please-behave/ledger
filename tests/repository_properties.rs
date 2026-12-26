@@ -56,7 +56,7 @@ async fn sync(
 
 async fn current(pool: &PgPool, name: &str) -> Option<(Value, DateTime<Utc>, String)> {
     sqlx::query_as(
-        "select properties, since, coverage from repository_properties
+        "select properties, since, coverage from repository_properties join repository_inventory using (repository_id)
          where owner = 'acme' and name = $1",
     )
     .bind(name)

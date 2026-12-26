@@ -1,4 +1,5 @@
 mod support {
+    pub mod identified_records;
     pub mod migrated;
     pub mod postgres;
 }
@@ -6,9 +7,13 @@ mod support {
 use ledger::viewer_access::Visibility;
 use sqlx::PgPool;
 use sqlx::migrate::Migrator;
+use support::identified_records::identify_records;
 use support::migrated::{migrated_pool, migrated_postgres};
 use support::postgres::postgres;
 
+const MIGRATIONS: Migrator = sqlx::migrate!();
+/// The last schema that keys state by the name of a repository, which the statements here use.
+const KEYED_BY_NAME: i64 = 20_270_102_000_001;
 const ATTESTATION_ID: &str = "'0192f0a0-0000-7000-8000-000000000001'::uuid";
 const OTHER_ID: &str = "'0192f0a0-0000-7000-8000-000000000002'::uuid";
 const SHA1: &str = "'0123456789abcdef0123456789abcdef01234567'";
@@ -132,7 +137,6 @@ async fn migrate_creates_the_schema_and_is_idempotent() {
 // @verifies REQ-0028: legacy results read as unregistered after the schema is expanded.
 #[tokio::test]
 async fn rule_identity_migrations_preserve_existing_rows_and_legacy_inserts() {
-    const MIGRATIONS: Migrator = sqlx::migrate!();
     const ORIGINAL_SCHEMA: i64 = 20_261_121_000_000;
     let database = postgres().await;
     let pool = ledger::database::connect(&database.url)
@@ -147,7 +151,8 @@ async fn rule_identity_migrations_preserve_existing_rows_and_legacy_inserts() {
         .expect("an attestation");
     insert_result(&pool, &[]).await.expect("an existing result");
 
-    ledger::database::migrate(&pool)
+    MIGRATIONS
+        .run_to(KEYED_BY_NAME, &pool)
         .await
         .expect("expand the schema");
     insert_result(&pool, &[("position", "1")])
@@ -185,6 +190,9 @@ async fn rule_identity_migrations_preserve_existing_rows_and_legacy_inserts() {
     .execute(&pool)
     .await
     .expect("list the viewer on the repository");
+    ledger::database::migrate(&pool)
+        .await
+        .expect("migrate to the newest schema");
     let attestation =
         ledger::database::attestation(&pool, id, Visibility::new(1, chrono::TimeDelta::hours(1)))
             .await
@@ -208,7 +216,6 @@ async fn rule_identity_migrations_preserve_existing_rows_and_legacy_inserts() {
 
 #[tokio::test]
 async fn rule_registry_migration_preserves_attestations_and_keys_versions() {
-    const MIGRATIONS: Migrator = sqlx::migrate!();
     const PRE_REGISTRY_SCHEMA: i64 = 20_261_122_000_001;
     let database = postgres().await;
     let pool = ledger::database::connect(&database.url)
@@ -224,7 +231,8 @@ async fn rule_registry_migration_preserves_attestations_and_keys_versions() {
     insert_result(&pool, &[]).await.expect("an existing result");
     assert!(!exists(&pool, "rule_registrations").await);
 
-    ledger::database::migrate(&pool)
+    MIGRATIONS
+        .run_to(KEYED_BY_NAME, &pool)
         .await
         .expect("add the rule registry");
     insert_attestation(&pool, &[("id", OTHER_ID)])
@@ -263,7 +271,6 @@ async fn rule_registry_migration_preserves_attestations_and_keys_versions() {
 
 #[tokio::test]
 async fn rule_set_registry_migration_preserves_rules_and_stores_set_versions() {
-    const MIGRATIONS: Migrator = sqlx::migrate!();
     const PRE_SET_REGISTRY_SCHEMA: i64 = 20_261_122_000_002;
     const SOURCE: &str = "github.com/owner/name";
     const DIGEST: &str =
@@ -295,7 +302,8 @@ async fn rule_set_registry_migration_preserves_rules_and_stores_set_versions() {
     insert_rule("1.0").await.expect("an existing rule");
     assert!(!exists(&pool, "rule_set_registrations").await);
 
-    ledger::database::migrate(&pool)
+    MIGRATIONS
+        .run_to(KEYED_BY_NAME, &pool)
         .await
         .expect("add the Rule Set registry");
     insert_rule("1.1").await.expect("a legacy rule insert");
@@ -363,7 +371,6 @@ async fn rule_set_registry_migration_preserves_rules_and_stores_set_versions() {
 
 #[tokio::test]
 async fn registration_version_migrations_preserve_legacy_reads_and_writes() {
-    const MIGRATIONS: Migrator = sqlx::migrate!();
     const PRE_EXPANSION_SCHEMA: i64 = 20_261_209_000_000;
     const VALIDATED_SCHEMA: i64 = 20_261_212_000_001;
     const DIGEST: &str =
@@ -433,7 +440,6 @@ async fn registration_version_migrations_preserve_legacy_reads_and_writes() {
 
 #[tokio::test]
 async fn rule_manifest_migration_preserves_legacy_reads_and_writes() {
-    const MIGRATIONS: Migrator = sqlx::migrate!();
     const PRE_MANIFEST_SCHEMA: i64 = 20_261_212_000_001;
     const MANIFEST_SCHEMA: i64 = 20_261_212_000_002;
     const V1_DIGEST: &str =
@@ -514,7 +520,6 @@ async fn rule_manifest_migration_preserves_legacy_reads_and_writes() {
 
 #[tokio::test]
 async fn rule_set_definition_migration_preserves_legacy_reads_and_writes() {
-    const MIGRATIONS: Migrator = sqlx::migrate!();
     const PRE_DEFINITION_SCHEMA: i64 = 20_261_212_000_002;
     const DEFINITION_SCHEMA: i64 = 20_261_212_000_003;
     const V1_DIGEST: &str =
@@ -599,7 +604,6 @@ async fn rule_set_definition_migration_preserves_legacy_reads_and_writes() {
 
 #[tokio::test]
 async fn rule_set_binding_migration_preserves_attestations_and_legacy_inserts() {
-    const MIGRATIONS: Migrator = sqlx::migrate!();
     const PRE_BINDING_SCHEMA: i64 = 20_261_125_000_000;
 
     let database = postgres().await;
@@ -615,7 +619,8 @@ async fn rule_set_binding_migration_preserves_attestations_and_legacy_inserts() 
         .expect("an existing attestation");
     insert_result(&pool, &[]).await.expect("an existing result");
 
-    ledger::database::migrate(&pool)
+    MIGRATIONS
+        .run_to(KEYED_BY_NAME, &pool)
         .await
         .expect("add Rule Set bindings");
     insert_attestation(&pool, &[("id", OTHER_ID)])
@@ -671,7 +676,6 @@ async fn rule_set_binding_migration_preserves_attestations_and_legacy_inserts() 
 
 #[tokio::test]
 async fn release_fact_migration_preserves_attestations_and_keys_releases_by_repository() {
-    const MIGRATIONS: Migrator = sqlx::migrate!();
     const PRE_RELEASE_FACT_SCHEMA: i64 = 20_261_125_000_001;
     const REPOSITORY: &str = "example.com/owner/project";
     const VERSION: &str = "November release";
@@ -691,7 +695,8 @@ async fn release_fact_migration_preserves_attestations_and_keys_releases_by_repo
         .expect("insert an existing attestation");
     assert!(!exists(&pool, "release_facts").await);
 
-    ledger::database::migrate(&pool)
+    MIGRATIONS
+        .run_to(KEYED_BY_NAME, &pool)
         .await
         .expect("add release fact storage");
     insert_attestation(&pool, &[("id", OTHER_ID)])
@@ -759,7 +764,6 @@ async fn release_fact_migration_preserves_attestations_and_keys_releases_by_repo
 
 #[tokio::test]
 async fn deployment_target_migration_preserves_attestations_and_keys_targets_by_owner() {
-    const MIGRATIONS: Migrator = sqlx::migrate!();
     const PRE_TARGET_SCHEMA: i64 = 20_261_125_000_002;
     const OWNER: &str = "github.com/owner/project";
     const NAME: &str = "production.eu-west_1";
@@ -778,7 +782,8 @@ async fn deployment_target_migration_preserves_attestations_and_keys_targets_by_
         .expect("insert an existing attestation");
     assert!(!exists(&pool, "deployment_targets").await);
 
-    ledger::database::migrate(&pool)
+    MIGRATIONS
+        .run_to(KEYED_BY_NAME, &pool)
         .await
         .expect("add deployment target storage");
     insert_attestation(&pool, &[("id", OTHER_ID)])
@@ -838,7 +843,6 @@ async fn deployment_target_migration_preserves_attestations_and_keys_targets_by_
 
 #[tokio::test]
 async fn deployment_event_migration_preserves_targets_and_accepts_rollback_history() {
-    const MIGRATIONS: Migrator = sqlx::migrate!();
     const PRE_DEPLOYMENT_SCHEMA: i64 = 20_261_126_000_000;
     const OWNER: &str = "github.com/owner/infra";
     const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -858,7 +862,8 @@ async fn deployment_event_migration_preserves_targets_and_accepts_rollback_histo
         .expect("register a target before migration");
     assert!(!exists(&pool, "deployment_events").await);
 
-    ledger::database::migrate(&pool)
+    MIGRATIONS
+        .run_to(KEYED_BY_NAME, &pool)
         .await
         .expect("add deployment event storage");
     sqlx::query("insert into deployment_targets (owner, name) values ($1, 'staging')")
@@ -921,7 +926,6 @@ async fn deployment_event_migration_preserves_targets_and_accepts_rollback_histo
 
 #[tokio::test]
 async fn platform_fact_migration_preserves_attestations_and_keys_facts() {
-    const MIGRATIONS: Migrator = sqlx::migrate!();
     const PRE_PLATFORM_FACTS_SCHEMA: i64 = 20_261_126_000_002;
     const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
     const OTHER_COMMIT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -938,7 +942,8 @@ async fn platform_fact_migration_preserves_attestations_and_keys_facts() {
         .await
         .expect("insert an existing attestation");
 
-    ledger::database::migrate(&pool)
+    MIGRATIONS
+        .run_to(KEYED_BY_NAME, &pool)
         .await
         .expect("add platform fact storage");
     insert_attestation(&pool, &[("id", OTHER_ID)])
@@ -1031,7 +1036,6 @@ async fn platform_fact_migration_preserves_attestations_and_keys_facts() {
 // @verifies REQ-0001: migrate expands the previous release's schema without touching its data.
 #[tokio::test]
 async fn policy_normalization_migrations_preserve_registrations_and_store_properties() {
-    const MIGRATIONS: Migrator = sqlx::migrate!();
     const PRE_NORMALIZED_POLICIES_SCHEMA: i64 = 20_261_213_000_003;
     const NORMALIZED_POLICIES_SCHEMA: i64 = 20_261_213_000_008;
 
@@ -1159,6 +1163,7 @@ async fn policy_normalization_migrations_preserve_registrations_and_store_proper
 async fn valid_rows_are_accepted() {
     let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
+    identify_records(&pool).await;
 
     insert_attestation(&pool, &[])
         .await
@@ -1185,7 +1190,6 @@ async fn valid_rows_are_accepted() {
 // @verifies REQ-0005: a non-check attestation can omit its commit and carry an agent.
 #[tokio::test]
 async fn optional_attestation_fields_migration_preserves_existing_and_legacy_rows() {
-    const MIGRATIONS: Migrator = sqlx::migrate!();
     const PRE_AGENT_SCHEMA: i64 = 20_261_126_000_003;
     const COMMIT: &str = "0123456789ABCDEF0123456789ABCDEF01234567";
 
@@ -1202,7 +1206,8 @@ async fn optional_attestation_fields_migration_preserves_existing_and_legacy_row
         .await
         .expect("insert an existing attestation");
 
-    ledger::database::migrate(&pool)
+    MIGRATIONS
+        .run_to(KEYED_BY_NAME, &pool)
         .await
         .expect("expand attestation storage");
     insert_attestation(&pool, &[("id", OTHER_ID)])
@@ -1266,7 +1271,6 @@ async fn optional_attestation_fields_migration_preserves_existing_and_legacy_row
 // @verifies REQ-0065: the expansion preserves legacy rows and can store links before an attestation.
 #[tokio::test]
 async fn run_storage_migrations_preserve_legacy_rows_and_keep_links_in_receipt_order() {
-    const MIGRATIONS: Migrator = sqlx::migrate!();
     const PRE_RUN_SCHEMA: i64 = 20_261_203_000_000;
     const FIRST_COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
     const SECOND_COMMIT: &str = "89abcdef0123456789abcdef0123456789abcdef";
@@ -1283,7 +1287,8 @@ async fn run_storage_migrations_preserve_legacy_rows_and_keep_links_in_receipt_o
         .await
         .expect("insert an existing attestation");
 
-    ledger::database::migrate(&pool)
+    MIGRATIONS
+        .run_to(KEYED_BY_NAME, &pool)
         .await
         .expect("expand the schema");
     insert_attestation(&pool, &[("id", OTHER_ID)])
@@ -1334,7 +1339,6 @@ async fn run_storage_migrations_preserve_legacy_rows_and_keep_links_in_receipt_o
 // @verifies REQ-0065: the push expansion keeps the old shape of commit links and stores push records.
 #[tokio::test]
 async fn push_storage_migrations_keep_the_old_commit_link_shape() {
-    const MIGRATIONS: Migrator = sqlx::migrate!();
     const PRE_PUSH_SCHEMA: i64 = 20_261_216_000_000;
     const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
@@ -1357,10 +1361,10 @@ async fn push_storage_migrations_keep_the_old_commit_link_shape() {
     .await
     .expect("store a link of the previous release");
 
-    ledger::database::migrate(&pool)
+    MIGRATIONS
+        .run_to(KEYED_BY_NAME, &pool)
         .await
         .expect("expand the schema");
-    assert!(ledger::database::schema_ready(&pool).await);
     sqlx::query(
         "insert into commit_links (run_id, repository, sender, commit_sha)
          values ($1, 'github.com/owner/name', 'ci', $2)",
@@ -1428,7 +1432,6 @@ async fn push_storage_migrations_keep_the_old_commit_link_shape() {
 // inserts that omit it stay valid.
 #[tokio::test]
 async fn push_truncated_migration_keeps_pushes_without_the_flag() {
-    const MIGRATIONS: Migrator = sqlx::migrate!();
     const PUSH_SCHEMA: i64 = 20_261_217_000_007;
     let insert_push =
         "insert into pushes (repository, sender) values ('github.com/owner/name', 'ci')
@@ -1447,10 +1450,10 @@ async fn push_truncated_migration_keeps_pushes_without_the_flag() {
         .await
         .expect("store a push of the previous release");
 
-    ledger::database::migrate(&pool)
+    MIGRATIONS
+        .run_to(KEYED_BY_NAME, &pool)
         .await
         .expect("expand the schema");
-    assert!(ledger::database::schema_ready(&pool).await);
     let omitted: i64 = sqlx::query_scalar(insert_push)
         .fetch_one(&pool)
         .await
@@ -1477,7 +1480,6 @@ async fn push_truncated_migration_keeps_pushes_without_the_flag() {
 // @verifies REQ-0070: the expansion leaves existing data and reads intact and creates no settings.
 #[tokio::test]
 async fn monitoring_migration_preserves_existing_reads_and_writes() {
-    const MIGRATIONS: Migrator = sqlx::migrate!();
     const PRE_MONITORING_SCHEMA: i64 = 20_261_204_000_001;
     let database = postgres().await;
     let pool = ledger::database::connect(&database.url)
@@ -1501,7 +1503,8 @@ async fn monitoring_migration_preserves_existing_reads_and_writes() {
     };
     let before = latest().await;
 
-    ledger::database::migrate(&pool)
+    MIGRATIONS
+        .run_to(KEYED_BY_NAME, &pool)
         .await
         .expect("expand the schema");
 
@@ -1523,7 +1526,6 @@ async fn monitoring_migration_preserves_existing_reads_and_writes() {
 // @verifies REQ-0077: the expansion leaves inventory reads and writes intact and creates no access.
 #[tokio::test]
 async fn access_migration_preserves_inventory_and_legacy_writes() {
-    const MIGRATIONS: Migrator = sqlx::migrate!();
     const PRE_ACCESS_SCHEMA: i64 = 20_261_207_000_000;
     let database = postgres().await;
     let pool = ledger::database::connect(&database.url)
@@ -1548,7 +1550,8 @@ async fn access_migration_preserves_inventory_and_legacy_writes() {
     };
     insert_inventory("before").await;
 
-    ledger::database::migrate(&pool)
+    MIGRATIONS
+        .run_to(KEYED_BY_NAME, &pool)
         .await
         .expect("expand the schema");
 
@@ -1572,7 +1575,6 @@ async fn access_migration_preserves_inventory_and_legacy_writes() {
 // @verifies REQ-0081: the column is additive, old writes leave it unset and new writes keep old reads intact.
 #[tokio::test]
 async fn visibility_migration_preserves_inventory_and_legacy_writes() {
-    const MIGRATIONS: Migrator = sqlx::migrate!();
     const PRE_VISIBILITY_SCHEMA: i64 = 20_261_208_000_000;
     let database = postgres().await;
     let pool = ledger::database::connect(&database.url)
@@ -1597,7 +1599,8 @@ async fn visibility_migration_preserves_inventory_and_legacy_writes() {
     };
     insert_inventory("before").await;
 
-    ledger::database::migrate(&pool)
+    MIGRATIONS
+        .run_to(KEYED_BY_NAME, &pool)
         .await
         .expect("expand the schema");
 
@@ -1620,7 +1623,6 @@ async fn visibility_migration_preserves_inventory_and_legacy_writes() {
 // inserts and updates of the previous release stay valid.
 #[tokio::test]
 async fn ownership_file_migration_preserves_inventory_and_legacy_writes() {
-    const MIGRATIONS: Migrator = sqlx::migrate!();
     const PRE_OWNERSHIP_FILE_SCHEMA: i64 = 20_261_222_000_002;
     let database = postgres().await;
     let pool = ledger::database::connect(&database.url)
@@ -1645,7 +1647,8 @@ async fn ownership_file_migration_preserves_inventory_and_legacy_writes() {
     };
     insert_inventory("before").await;
 
-    ledger::database::migrate(&pool)
+    MIGRATIONS
+        .run_to(KEYED_BY_NAME, &pool)
         .await
         .expect("expand the schema");
 
@@ -1688,8 +1691,8 @@ async fn repository_monitoring_requires_a_mode_and_bounded_note() {
     let pool = migrated_pool(&database).await;
     let insert = |repository: &'static str, mode: &'static str, note: Option<&str>| {
         sqlx::query_as::<_, (String, String, String, String, bool)>(
-            "insert into repository_monitoring (repository, mode, note, set_by, set_by_name, set_at)
-             values ($1, $2, $3, '12345', 'Operator', '2026-12-05 10:00:00+00')
+            "insert into repository_monitoring (repository_id, mode, note, set_by, set_by_name, set_at)
+             values (identify_repository($1), $2, $3, '12345', 'Operator', '2026-12-05 10:00:00+00')
              returning mode, note, set_by, set_by_name, set_at = '2026-12-05 10:00:00+00'",
         )
         .bind(repository)
@@ -1721,7 +1724,6 @@ async fn repository_monitoring_requires_a_mode_and_bounded_note() {
 
     let long_note = "é".repeat(1_001);
     for (repository, mode, note) in [
-        ("owner/invalid", "lenient", Some("Reason")),
         ("github.com/owner/invalid", "full", Some("Reason")),
         ("github.com/owner/invalid", "unknown", Some("Reason")),
         ("github.com/owner/invalid", "lenient", Some("")),
@@ -1750,6 +1752,7 @@ async fn repository_monitoring_requires_a_mode_and_bounded_note() {
 async fn missing_fields_are_rejected() {
     let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
+    identify_records(&pool).await;
     insert_attestation(&pool, &[])
         .await
         .expect("a valid attestation");
@@ -1772,6 +1775,7 @@ async fn missing_fields_are_rejected() {
 async fn invalid_commits_are_rejected() {
     let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
+    identify_records(&pool).await;
 
     for commit in [
         "''".to_string(),
@@ -1793,6 +1797,7 @@ async fn invalid_commits_are_rejected() {
 async fn invalid_overall_statuses_are_rejected() {
     let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
+    identify_records(&pool).await;
 
     for (index, overall) in ["PASS", "FAIL", "ERROR"].into_iter().enumerate() {
         let id = format!("'0192f0a0-0000-7000-8000-00000000010{index}'::uuid");
@@ -1811,6 +1816,7 @@ async fn invalid_overall_statuses_are_rejected() {
 async fn invalid_rule_result_values_are_rejected() {
     let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
+    identify_records(&pool).await;
     insert_attestation(&pool, &[])
         .await
         .expect("a valid attestation");
@@ -1858,6 +1864,7 @@ async fn invalid_rule_result_values_are_rejected() {
 async fn rule_results_keep_their_integrity() {
     let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
+    identify_records(&pool).await;
     insert_attestation(&pool, &[])
         .await
         .expect("a valid attestation");
@@ -1882,6 +1889,7 @@ async fn rule_results_keep_their_integrity() {
 async fn the_ci_run_address_of_an_attestation_is_optional_and_bounded() {
     let database = migrated_postgres().await;
     let pool = migrated_pool(&database).await;
+    identify_records(&pool).await;
     let validated: bool = sqlx::query_scalar(
         "select convalidated from pg_constraint where conname = 'attestations_ci_run_url_check'",
     )
@@ -1922,7 +1930,6 @@ async fn the_ci_run_address_of_an_attestation_is_optional_and_bounded() {
 // rewritten, and attestations written and read with the columns of the previous release stay valid.
 #[tokio::test]
 async fn ci_run_address_migration_keeps_the_attestations_of_the_previous_release() {
-    const MIGRATIONS: Migrator = sqlx::migrate!();
     const PRE_CI_RUN_URL_SCHEMA: i64 = 20_261_226_000_001;
     let database = postgres().await;
     let pool = ledger::database::connect(&database.url)
@@ -1949,7 +1956,8 @@ async fn ci_run_address_migration_keeps_the_attestations_of_the_previous_release
     };
     let (stored, before) = (storage().await, read().await);
 
-    ledger::database::migrate(&pool)
+    MIGRATIONS
+        .run_to(KEYED_BY_NAME, &pool)
         .await
         .expect("expand the schema");
 
@@ -1970,7 +1978,6 @@ async fn ci_run_address_migration_keeps_the_attestations_of_the_previous_release
 // push records: rows of the previous release stay valid, and only a present identity is unique.
 #[tokio::test]
 async fn delivery_identity_migration_keeps_the_records_of_the_previous_release() {
-    const MIGRATIONS: Migrator = sqlx::migrate!();
     const PRE_DELIVERY_ID_SCHEMA: i64 = 20_261_230_000_000;
     const PUSH: &str =
         "insert into pushes (repository, sender) values ('github.com/owner/name', 'ci')";
@@ -2003,7 +2010,8 @@ async fn delivery_identity_migration_keeps_the_records_of_the_previous_release()
         .expect("insert a push of the previous release");
     let before = (attestations().await, pushes().await);
 
-    ledger::database::migrate(&pool)
+    MIGRATIONS
+        .run_to(KEYED_BY_NAME, &pool)
         .await
         .expect("expand the schema");
 

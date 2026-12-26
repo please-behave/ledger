@@ -2,13 +2,15 @@
 -- current then, as `report_point_in_time.sql` decides them, with the class
 -- definitions, the assignments with their stages, started or ahead on that day, and the waivers of
 -- that state. Requires the CTE `visible` of the viewer; an owner of whom the viewer sees no
--- repository has no policies and no recorded bindings. Repository identities in classes and
--- waivers are listed only for repositories the viewer can see.
-seen as (
+-- repository has no policies and no recorded bindings. Classes and waivers list only the
+-- names that lead to repositories the viewer can see.
+visible_names as (
+    select name from repository_names where repository_id in (select repository_id from visible)
+), seen as (
     select exists (
         select 1 from repository_inventory
         where (platform, host, owner) = ($1, $2, $3)
-          and repository in (select repository from visible)
+          and repository_id in (select repository_id from visible)
     ) as owner_seen
 ), day_end as (
     select ($6::date + 1 - interval '1 microsecond')::timestamptz + interval '1 microsecond' as at
@@ -58,7 +60,7 @@ select jsonb_build_object(
                                    select jsonb_agg(v.value order by v.value)
                                    from policy_state_class_values as v
                                    where (v.state_id, v.class_id) = (c.state_id, c.class_id)
-                                     and v.value in (select repository from visible)
+                                     and v.value in (select name from visible_names)
                                ), '[]'::jsonb))
                            else '{}'::jsonb
                        end
@@ -110,7 +112,7 @@ select jsonb_build_object(
                     order by w.repository, w.rule_set_source, w.rule_set_path, w.rule_set_id)
                 from policy_state_waivers as w
                 where w.state_id = a.state_id
-                  and w.repository in (select repository from visible)
+                  and w.repository in (select name from visible_names)
             ), '[]'::jsonb))
             order by a.source, a.path, a.ref)
         from active as a

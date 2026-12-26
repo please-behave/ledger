@@ -6,7 +6,7 @@ recorded as (
     cross join lateral (
         select c.first_push_at as moment
         from commit_summaries as c
-        where c.repository = s.repository and c.first_push_at is not null
+        where c.repository_id = s.repository_id and c.first_push_at is not null
         order by c.first_push_at
         limit 1
     ) as earliest

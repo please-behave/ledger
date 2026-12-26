@@ -14,27 +14,27 @@ closed_end as (
                          interval '1 day') as d
     where d::date <= now()::date
 ), changes as (
-    select i.repository, i.dimension, coalesce(i.rule_set_source, '') as source,
+    select i.repository_id, i.dimension, coalesce(i.rule_set_source, '') as source,
            coalesce(i.rule_set_path, '') as path, coalesce(i.rule_set_id, '') as id, i.outcome,
            i.valid_from as at, i.id as sequence
     from repository_state_intervals as i
-    where i.repository = any($1::text[])
+    where i.repository_id = any($1::bigint[])
       and i.valid_from >= (select at from closed_end)
       and i.valid_from <= now()
       and exists (select 1 from open_days)
     union all
-    select e.repository, 'monitoring', '', '', '', e.mode, e.occurred_at, e.id
+    select e.repository_id, 'monitoring', '', '', '', e.mode, e.occurred_at, e.id
     from repository_monitoring_events as e
-    where e.repository = any($1::text[])
+    where e.repository_id = any($1::bigint[])
       and e.occurred_at >= (select at from closed_end)
       and exists (select 1 from open_days)
 ), series as (
-    select distinct repository, dimension, source, path, id from changes
+    select distinct repository_id, dimension, source, path, id from changes
 ), ended as (
-    select s.repository, s.source, s.path, s.id, (
+    select s.repository_id, s.source, s.path, s.id, (
         select i.outcome
         from repository_state_intervals as i
-        where i.repository = s.repository and i.dimension = 'rule_set'
+        where i.repository_id = s.repository_id and i.dimension = 'rule_set'
           and coalesce(i.rule_set_source, '') = s.source
           and coalesce(i.rule_set_path, '') = s.path
           and coalesce(i.rule_set_id, '') = s.id
@@ -45,14 +45,14 @@ closed_end as (
     from series as s
     where s.dimension = 'rule_set'
 ), current as (
-    select s.repository, s.dimension, s.source, s.path, s.id, d.day, newest.outcome
+    select s.repository_id, s.dimension, s.source, s.path, s.id, d.day, newest.outcome
     from series as s
     cross join open_days as d
     cross join lateral (
         select c.outcome
         from changes as c
-        where (c.repository, c.dimension, c.source, c.path, c.id)
-              = (s.repository, s.dimension, s.source, s.path, s.id)
+        where (c.repository_id, c.dimension, c.source, c.path, c.id)
+              = (s.repository_id, s.dimension, s.source, s.path, s.id)
           and c.at < d.ends
         order by c.at desc, c.sequence desc
         limit 1
@@ -60,27 +60,27 @@ closed_end as (
 ), base as (
     select k.*
     from repository_days as k
-    where k.repository = any($1::text[]) and k.day = $5::date and exists (select 1 from open_days)
+    where k.repository_id = any($1::bigint[]) and k.day = $5::date and exists (select 1 from open_days)
 ), adjusted as (
-    select r.repository, d.day,
-           case when status.repository is null then k.state else sc.code end as state,
-           case when status.repository is null then k.verdict else vc.code end as verdict,
-           case when mode.repository is null then k.monitoring else mc.code end as monitoring,
+    select r.repository_id, d.day,
+           case when status.repository_id is null then k.state else sc.code end as state,
+           case when status.repository_id is null then k.verdict else vc.code end as verdict,
+           case when mode.repository_id is null then k.monitoring else mc.code end as monitoring,
            coalesce(k.met, 0) + coalesce(moved.met, 0) as met,
            coalesce(k.failing, 0) + coalesce(moved.failing, 0) as failing,
            coalesce(k.outdated, 0) + coalesce(moved.outdated, 0) as outdated,
            coalesce(k.missing, 0) + coalesce(moved.missing, 0) as missing,
            coalesce(k.no_evidence, 0) + coalesce(moved.no_evidence, 0) as no_evidence,
            coalesce(k.waived, 0) + coalesce(moved.waived, 0) as waived
-    from (select repository from base union select repository from series) as r
+    from (select repository_id from base union select repository_id from series) as r
     cross join open_days as d
-    left join base as k on k.repository = r.repository
+    left join base as k on k.repository_id = r.repository_id
     left join current as status
-      on (status.repository, status.dimension, status.day) = (r.repository, 'status', d.day)
+      on (status.repository_id, status.dimension, status.day) = (r.repository_id, 'status', d.day)
     left join state_codes as sc on sc.name = split_part(status.outcome, ':', 1)
     left join verdict_codes as vc on vc.name = split_part(status.outcome, ':', 2)
     left join current as mode
-      on (mode.repository, mode.dimension, mode.day) = (r.repository, 'monitoring', d.day)
+      on (mode.repository_id, mode.dimension, mode.day) = (r.repository_id, 'monitoring', d.day)
     left join mode_codes as mc on mc.name = mode.outcome
     left join lateral (
         select sum((c.outcome = 'met')::int - (e.outcome is not distinct from 'met')::int) as met,
@@ -95,12 +95,12 @@ closed_end as (
                sum((c.outcome = 'waived')::int - (e.outcome is not distinct from 'waived')::int)
                    as waived
         from current as c
-        join ended as e on (e.repository, e.source, e.path, e.id)
-                           = (c.repository, c.source, c.path, c.id)
-        where c.repository = r.repository and c.dimension = 'rule_set' and c.day = d.day
+        join ended as e on (e.repository_id, e.source, e.path, e.id)
+                           = (c.repository_id, c.source, c.path, c.id)
+        where c.repository_id = r.repository_id and c.dimension = 'rule_set' and c.day = d.day
     ) as moved on true
 ), states as (
-    select repository, day, state, verdict, monitoring, met, failing, outdated, missing,
+    select repository_id, day, state, verdict, monitoring, met, failing, outdated, missing,
            no_evidence, waived
     from adjusted
 )

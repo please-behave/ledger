@@ -194,8 +194,8 @@ impl World {
     /// A recorded status of the repository since `from`, so that its state is known from then.
     async fn recorded(&self, repository: &str, from: DateTime<Utc>) {
         sqlx::query(
-            "insert into repository_state_intervals (repository, dimension, outcome, valid_from)
-             values ($1, 'status', 'current:PASS', $2)",
+            "insert into repository_state_intervals (repository_id, dimension, outcome, valid_from)
+             values (identify_repository($1), 'status', 'current:PASS', $2)",
         )
         .bind(repository)
         .bind(from)
@@ -870,9 +870,10 @@ async fn the_releases_of_a_scope_are_limited_with_the_total() {
     )
     .await;
     sqlx::query(
-        "insert into release_facts (repository, version, commit_sha, sender, auth_method, received_at)
+        "insert into release_facts (repository, version, commit_sha, sender, auth_method, received_at,
+                                    repository_id)
          select 'github.com/acme/a', 'v' || n, $1, 'release-ci', 'api_key',
-                $2 + n * interval '1 minute'
+                $2 + n * interval '1 minute', identify_repository('github.com/acme/a')
          from generate_series(1, 501) as n",
     )
     .bind(sha('1'))
@@ -1316,8 +1317,8 @@ async fn the_overview_states_the_verdict_of_the_head_on_request() {
     let world = staged_world(false).await;
     sqlx::query(
         "insert into repository_current_heads
-             (platform, host, owner, name, branch, commit_sha, committed_at, observed_at)
-         select platform, host, owner, name, 'main', $1, now(), now() from repository_inventory",
+             (repository_id, branch, commit_sha, committed_at, observed_at)
+         select repository_id, 'main', $1, now(), now() from repository_inventory",
     )
     .bind(sha('2'))
     .execute(&world.pool)
@@ -1480,8 +1481,9 @@ async fn the_deployments_of_a_scope_are_limited_with_the_total() {
         .await;
     sqlx::query(
         "insert into deployment_events
-             (sender, target_name, repository, version, auth_method, received_at)
-         select 'ops', 'live', $1, 'w' || n, 'api_key', $2 + n * interval '1 minute'
+             (sender, target_name, repository, version, auth_method, received_at, repository_id)
+         select 'ops', 'live', $1, 'w' || n, 'api_key', $2 + n * interval '1 minute',
+                identify_repository($1)
          from generate_series(1, 500) as n",
     )
     .bind(A)

@@ -178,9 +178,9 @@ impl World {
     ) {
         sqlx::query(
             "insert into repository_state_intervals
-                 (repository, dimension, rule_set_source, rule_set_path, rule_set_id, outcome,
+                 (repository_id, dimension, rule_set_source, rule_set_path, rule_set_id, outcome,
                   valid_from, forecast)
-             values ($1, case when $2::text is null then 'status' else 'rule_set' end,
+             values (identify_repository($1), case when $2::text is null then 'status' else 'rule_set' end,
                      case when $2::text is null then null else $3 end,
                      case when $2::text is null then null else 'sets' end, $2, $4, $5, $6)",
         )
@@ -198,8 +198,8 @@ impl World {
     async fn monitoring(&self, repository: &str, mode: Option<&str>, occurred_at: DateTime<Utc>) {
         sqlx::query(
             "insert into repository_monitoring_events
-                 (repository, event, mode, note, actor_id, actor_name, occurred_at)
-             values ($1, case when $2::text is null then 'clear' else 'set' end, $2,
+                 (repository_id, repository, event, mode, note, actor_id, actor_name, occurred_at)
+             values (identify_repository($1), $1, case when $2::text is null then 'clear' else 'set' end, $2,
                      case when $2::text is null then null else 'Migrating to the new CI.' end,
                      '5', 'Ada', $3)",
         )
@@ -977,7 +977,7 @@ async fn the_compliance_report_reads_the_kept_days_as_the_intervals_count_them()
     world.close(Utc::now()).await;
     assert_kept_equals_intervals(&world, "every day before today closed").await;
 
-    sqlx::query("delete from repository_days where repository = 'github.com/acme/a'")
+    sqlx::query("delete from repository_days where repository_id = (select repository_id from repository_names where name = 'github.com/acme/a')")
         .execute(&world.pool)
         .await
         .expect("forget the kept days of one repository");
@@ -1251,7 +1251,7 @@ async fn the_aggregate_reports_state_the_first_recorded_day() {
             .backdate(
                 table,
                 column,
-                "repository = 'github.com/acme/c'",
+                "repository_id = (select id from repositories where name = 'github.com/acme/c')",
                 at(-100, 9),
             )
             .await;
@@ -1259,7 +1259,7 @@ async fn the_aggregate_reports_state_the_first_recorded_day() {
             .backdate(
                 table,
                 column,
-                "repository = 'github.com/acme/a'",
+                "repository_id = (select id from repositories where name = 'github.com/acme/a')",
                 at(-40, 9),
             )
             .await;
@@ -1701,10 +1701,10 @@ async fn the_exemption_report_lists_monitoring_and_waived_intervals() {
 fn rows_statement(series: &str, report: &str) -> String {
     format!(
         "select coalesce(jsonb_agg(to_jsonb(r)), '[]'::jsonb) from (
-             with visible as (select repository from repository_inventory), filtered as (
-                 select repository from visible
+             with visible as (select repository_id from repository_inventory), filtered as (
+                 select repository_id from visible
                  where coalesce($10::text, $11::text, $12::text, $13::text, $14::text, $15::text) is not null
-             ), pushable as (select repository from visible where $9::boolean), {}, {series}{report}
+             ), pushable as (select repository_id from visible where $9::boolean), {}, {series}{report}
          ) as r",
         include_str!("../src/report_scope.sql")
     )
@@ -2289,12 +2289,12 @@ async fn the_rule_effectiveness_report_counts_errors_and_ranks_by_them() {
     let world = hook_world().await;
     sqlx::query(
         "insert into rule_result_days
-             (repository, day, rule_source, rule_path, rule_local_id, rule_version,
+             (repository_id, day, rule_source, rule_path, rule_local_id, rule_version,
               execution_point, runs, pass_count, fail_count, error_count, not_run_count)
-         values ('github.com/acme/b', $1, $2, 'checks', 'erroring', '1.0', 'pre-commit', 6, 0, 1, 3, 2),
-                ('github.com/acme/b', $1, $2, 'checks', 'failing', '1.0', 'pre-commit', 9, 0, 9, 0, 0),
-                ('github.com/acme/b', $1, $2, 'checks', 'broken', '1.0', 'pre-commit', 2, 0, 0, 2, 0),
-                ('github.com/acme/b', $1, $2, 'checks', 'idle', '1.0', 'pre-commit', 5, 1, 0, 0, 4)",
+         values (identify_repository('github.com/acme/b'), $1, $2, 'checks', 'erroring', '1.0', 'pre-commit', 6, 0, 1, 3, 2),
+                (identify_repository('github.com/acme/b'), $1, $2, 'checks', 'failing', '1.0', 'pre-commit', 9, 0, 9, 0, 0),
+                (identify_repository('github.com/acme/b'), $1, $2, 'checks', 'broken', '1.0', 'pre-commit', 2, 0, 0, 2, 0),
+                (identify_repository('github.com/acme/b'), $1, $2, 'checks', 'idle', '1.0', 'pre-commit', 5, 1, 0, 0, 4)",
     )
     .bind(day(-1))
     .bind(RULES)
@@ -2394,9 +2394,9 @@ async fn the_rule_effectiveness_report_bounds_its_lists() {
     let world = hook_world().await;
     sqlx::query(
         "insert into rule_result_days
-             (repository, day, rule_source, rule_path, rule_local_id, rule_version,
+             (repository_id, day, rule_source, rule_path, rule_local_id, rule_version,
               execution_point, runs, pass_count)
-         select 'github.com/acme/b', $1, '', '', 'generated-' || n, '', 'pre-commit', 1, 1
+         select identify_repository('github.com/acme/b'), $1, '', '', 'generated-' || n, '', 'pre-commit', 1, 1
          from generate_series(1, 120) as n",
     )
     .bind(day(-1))
@@ -3120,11 +3120,11 @@ async fn the_state_changes_list_those_that_became_to_fix_first() {
         .collect();
     world.sync("acme", &listed).await;
     sqlx::query(
-        "insert into repository_state_intervals (repository, dimension, outcome, valid_from)
-         select 'github.com/acme/' || name, 'status', 'current:PASS', $1
+        "insert into repository_state_intervals (repository_id, dimension, outcome, valid_from)
+         select identify_repository('github.com/acme/' || name), 'status', 'current:PASS', $1
          from unnest($3::text[]) as name
          union all
-         select 'github.com/acme/' || name, 'status', 'current:FAIL', $2
+         select identify_repository('github.com/acme/' || name), 'status', 'current:FAIL', $2
          from unnest($3::text[]) as name where name in ('r100', 'r500')",
     )
     .bind(at(-5, 10))
@@ -3514,9 +3514,9 @@ impl World {
     async fn seen(&self, repository: &str, id: &str, version: &str, first: i64, last: i64) {
         sqlx::query(
             "insert into rule_set_versions_seen
-                 (repository, rule_set_source, rule_set_path, rule_set_id, version, first_seen_at,
+                 (repository_id, rule_set_source, rule_set_path, rule_set_id, version, first_seen_at,
                   last_seen_at)
-             values ($1, $2, 'sets', $3, $4, $5, $6)",
+             values (identify_repository($1), $2, 'sets', $3, $4, $5, $6)",
         )
         .bind(format!("github.com/{repository}"))
         .bind(SETS)

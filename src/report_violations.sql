@@ -5,17 +5,17 @@
 -- each. An interval ends where the next one of its Rule Set begins and is open while none has. One
 -- that begins with the history of its repository may have begun before.
 history as (
-    select s.repository,
+    select s.repository_id, s.repository,
            (select min(h.valid_from) from repository_state_intervals as h
-            where h.repository = s.repository) as began
+            where h.repository_id = s.repository_id) as began
     from scoped as s
 )
-select i.repository, i.rule_set_source, i.rule_set_path, i.rule_set_id,
+select h.repository, i.rule_set_source, i.rule_set_path, i.rule_set_id,
        to_char(i.valid_from at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as start,
        to_char(i.valid_until at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as "end",
        i.outcome, i.next_outcome, i.valid_from = h.began as history_start
 from rule_set_intervals as i
-join history as h on h.repository = i.repository
+join history as h on h.repository_id = i.repository_id
 where case $17
           when 'failing' then i.outcome = 'failing'
           when 'unmet' then i.outcome in ('no_evidence', 'missing', 'outdated', 'failing')

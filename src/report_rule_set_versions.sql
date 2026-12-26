@@ -7,22 +7,22 @@
 -- first day and after the last day, summed in date order, instead of one row per repository and
 -- day.
 seen as materialized (
-    select repository,
+    select repository_id,
            array[split_part(version, '.', 1)::numeric, split_part(version, '.', 2)::numeric,
                  coalesce(nullif(split_part(version, '.', 3), '')::numeric, 0)] as version_key,
            version, first_seen_at, last_seen_at
     from rule_set_versions_seen
     where (rule_set_source, rule_set_path, rule_set_id) = ($3, $4, $5)
-      and repository in (select repository from visible)
-      and ($8::boolean or repository not in (
-          select repository from repository_inventory where archived))
-      and repository not in (select repository from repository_inventory where gone_at is not null)
+      and repository_id in (select repository_id from visible)
+      and ($8::boolean or repository_id not in (
+          select repository_id from repository_inventory where archived))
+      and repository_id not in (select repository_id from repository_inventory where gone_at is not null)
 ), used as (
-    select repository, version_key,
+    select repository_id, version_key,
            min(first_seen_at)::date as first_day,
            max(last_seen_at)::date as last_day
     from seen
-    group by repository, version_key
+    group by repository_id, version_key
 ), versions as (
     select u.version_key,
            (select s.version from seen as s where s.version_key = u.version_key

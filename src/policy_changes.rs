@@ -9,7 +9,7 @@ use sqlx::{FromRow, PgExecutor};
 #[derive(FromRow, Serialize)]
 pub(crate) struct PolicyChange {
     #[serde(skip)]
-    pub repository: String,
+    pub repository_id: i64,
     date: NaiveDate,
     kind: String,
     set: Json<Value>,
@@ -22,10 +22,10 @@ pub(crate) struct PolicyChange {
 /// the kept summary of that date has for its Rule Set.
 pub(crate) async fn all(
     executor: impl PgExecutor<'_>,
-    repositories: &[String],
+    repositories: &[i64],
 ) -> Result<Vec<PolicyChange>, sqlx::Error> {
     sqlx::query_as(concat!(
-        "with selected as (select unnest($1::text[]) as repository), ",
+        "with selected as (select unnest($1::bigint[]) as repository_id), ",
         include_str!("policy_changes.sql"),
         ", judged as (
              select c.*, coalesce((
@@ -37,14 +37,14 @@ pub(crate) async fn all(
                     ), 'met') as outcome
              from policy_changes as c
              join repository_policy_summaries as s
-               on (s.repository, s.applies_from) = (c.repository, c.day)
+               on (s.repository_id, s.applies_from) = (c.repository_id, c.day)
          )
-         select repository, day as date, kind,
+         select repository_id, day as date, kind,
                 jsonb_build_object('source', rule_set_source, 'path', rule_set_path,
                                    'id', rule_set_id) as set,
                 minimum_version, outcome, outcome in ('met', 'waived') as ready
          from judged
-         order by repository, day, rule_set_source, rule_set_path, rule_set_id, kind"
+         order by repository_id, day, rule_set_source, rule_set_path, rule_set_id, kind"
     ))
     .bind(repositories)
     .fetch_all(executor)
@@ -55,9 +55,9 @@ pub(crate) async fn all(
 /// changes of that date.
 pub(crate) async fn next(
     executor: impl PgExecutor<'_>,
-    repository: &str,
+    repository: i64,
 ) -> Result<Option<(NaiveDate, Value)>, sqlx::Error> {
-    let changes = all(executor, &[repository.to_owned()]).await?;
+    let changes = all(executor, &[repository]).await?;
     let Some(date) = changes.first().map(|change| change.date) else {
         return Ok(None);
     };

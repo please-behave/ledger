@@ -8,29 +8,29 @@
 -- statement counts the Rule Sets day by day to state that rule independently of the overlaps the
 -- report computes.
 intervals as (
-    select s.platform, s.host, s.owner, s.repository, i.dimension, i.outcome,
+    select s.platform, s.host, s.owner, s.repository_id, i.dimension, i.outcome,
            (i.valid_from at time zone 'utc')::date as starts,
            (lead(i.valid_from) over (
-                partition by i.repository, i.dimension, coalesce(i.rule_set_source, ''),
+                partition by i.repository_id, i.dimension, coalesce(i.rule_set_source, ''),
                              coalesce(i.rule_set_path, ''), coalesce(i.rule_set_id, '')
                 order by i.valid_from, i.id) at time zone 'utc')::date as ends
     from scoped as s
-    join repository_state_intervals as i on i.repository = s.repository
+    join repository_state_intervals as i on i.repository_id = s.repository_id
     where i.valid_from <= now()
       and i.valid_from < (select ends from period)
       and (i.dimension = 'status'
            or $3 in ('selection', 'repository')
            or (i.rule_set_source, i.rule_set_path, i.rule_set_id) in (select * from scoped_sets))
     union all
-    select s.platform, s.host, s.owner, s.repository, 'monitoring', e.mode,
+    select s.platform, s.host, s.owner, s.repository_id, 'monitoring', e.mode,
            (e.occurred_at at time zone 'utc')::date,
            (lead(e.occurred_at) over (
-                partition by e.repository order by e.occurred_at, e.id) at time zone 'utc')::date
+                partition by e.repository_id order by e.occurred_at, e.id) at time zone 'utc')::date
     from scoped as s
-    join repository_monitoring_events as e on e.repository = s.repository
+    join repository_monitoring_events as e on e.repository_id = s.repository_id
     where e.occurred_at < (select ends from period)
 ), spans as (
-    select platform, host, owner, repository, dimension, outcome,
+    select platform, host, owner, repository_id, dimension, outcome,
            greatest(starts, $7::date) as first_day, ends
     from intervals
     where outcome is not null
@@ -44,7 +44,7 @@ intervals as (
     where r.dimension = 'rule_set'
       and not ($3 in ('selection', 'repository') and exists (
           select 1 from spans as m
-          where m.repository = r.repository and m.dimension = 'monitoring'
+          where m.repository_id = r.repository_id and m.dimension = 'monitoring'
             and m.outcome = 'ignored'
             and m.first_day <= d::date and (m.ends is null or m.ends > d::date)))
     group by 1, 2, 3, 4, 5

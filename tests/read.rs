@@ -1597,9 +1597,10 @@ fn sequential_id(number: i64) -> String {
 async fn insert_sequential(pool: &PgPool, count: i64) {
     sqlx::query(
         "insert into attestations \
-         (id, received_at, sender, repository, commit_sha, execution_points, overall, schema_version, document) \
+         (id, received_at, sender, repository, commit_sha, execution_points, overall, schema_version, document, repository_id) \
          select ('0190a8c2-0000-7000-8000-' || lpad(to_hex(n), 12, '0'))::uuid, \
-                timestamptz '2026-01-01 00:00:00+00', 'ci', 'github.com/o/r', $1, array['ci'], 'PASS', 1, '{}'::jsonb \
+                timestamptz '2026-01-01 00:00:00+00', 'ci', 'github.com/o/r', $1, array['ci'], 'PASS', 1, '{}'::jsonb, \
+                identify_repository('github.com/o/r') \
          from generate_series(1, $2::bigint) n",
     )
     .bind(commit('a'))
@@ -2564,7 +2565,8 @@ async fn commit_pushes_return_an_unknown_truncation_as_null() {
     let address = start_open_service(pool.clone()).await;
     let repository = "github.com/owner/project";
     let push_id: i64 = sqlx::query_scalar(
-        "insert into pushes (repository, sender) values ($1, 'ci') returning id",
+        "insert into pushes (repository, sender, repository_id)
+         values ($1, 'ci', identify_repository($1)) returning id",
     )
     .bind(repository)
     .fetch_one(&pool)
@@ -2580,8 +2582,8 @@ async fn commit_pushes_return_an_unknown_truncation_as_null() {
     .await
     .unwrap();
     sqlx::query(
-        "insert into push_commits (push_id, repository, position, commit_sha)
-         values ($1, $2, 0, $3)",
+        "insert into push_commits (push_id, repository, position, commit_sha, repository_id)
+         values ($1, $2, 0, $3, identify_repository($2))",
     )
     .bind(push_id)
     .bind(repository)
@@ -2706,9 +2708,9 @@ async fn write_monitoring(address: SocketAddr, path: &'static str, request: Valu
 async fn grant_administrator(pool: &PgPool, repository: &str, user: i64) {
     sqlx::query(
         "insert into repository_access_users
-             (platform, host, owner, name, user_id, permission, administrator)
-         select platform, host, owner, name, $2, 'admin', true
-         from repository_inventory where repository = $1",
+             (repository_id, user_id, permission, administrator)
+         select repository_id, $2, 'admin', true
+         from repository_names where name = $1",
     )
     .bind(repository)
     .bind(user)
@@ -3097,8 +3099,9 @@ async fn repository_overview_selects_reports_and_uses_covering_heartbeats() {
     assert_eq!(entry["heartbeat_completed_at"], json!(stale));
 
     let stored: (bool, i64) = sqlx::query_as(
-        "select archived, (select count(*) from attestations a where a.repository = i.repository)
-         from repository_inventory i where i.repository = $1",
+        "select archived, (select count(*) from attestations a where a.repository_id = i.repository_id)
+         from repository_inventory i join repository_names n using (repository_id)
+         where n.name = $1",
     )
     .bind(archived)
     .fetch_one(&pool)
@@ -4005,9 +4008,11 @@ async fn newest_by_point_plan_uses_the_dedicated_index() {
     let pool = migrated_pool(&postgres).await;
     sqlx::raw_sql(
         "insert into attestations
-             (id, repository, sender, execution_points, context, overall, schema_version, document, received_at)
+             (id, repository, sender, execution_points, context, overall, schema_version, document, received_at,
+              repository_id)
          select gen_random_uuid(), 'github.com/o/' || (n % 600), 'ci', array['pre-commit'],
-                (n % 3)::text, 'PASS', 1, '{}', now() - make_interval(secs => n)
+                (n % 3)::text, 'PASS', 1, '{}', now() - make_interval(secs => n),
+                identify_repository('github.com/o/' || (n % 600))
          from generate_series(1, 60000) n;
          ",
     )

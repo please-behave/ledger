@@ -24,9 +24,9 @@ assignment_today as (
     from stage_counts
     group by policy_source, policy_path, policy_ref, assignment
 ), evidenced_repositories as materialized (
-    select distinct k.repository
+    select distinct k.repository_id
     from repository_policy_requirements as k
-    where k.repository = any (array(select repository from assignment_stages group by repository))
+    where k.repository_id = any (array(select repository_id from assignment_stages group by repository_id))
       and k.evidenced
 ), upcoming as materialized (
     select s.*
@@ -34,11 +34,11 @@ assignment_today as (
     join stage_days as d using (policy_source, policy_path, policy_ref, assignment)
     where s.stage_date = d.next_day
 ), upcoming_readiness as materialized (
-    select u.repository, u.policy_source, u.policy_path, u.policy_ref, u.assignment,
-           u.repository in (select repository from evidenced_repositories) and exists (
+    select u.repository_id, u.policy_source, u.policy_path, u.policy_ref, u.assignment,
+           u.repository_id in (select repository_id from evidenced_repositories) and exists (
                select 1
                from repository_current_rule_set_completeness as c
-               where c.repository = u.repository
+               where c.repository_id = u.repository_id
                  and (c.rule_set_source, c.rule_set_path, c.rule_set_id)
                      = (u.rule_set_source, u.rule_set_path, u.rule_set_id)
                  and c.registered and c.complete
@@ -48,7 +48,7 @@ assignment_today as (
            ) as ready
     from upcoming as u
 ), requirements as materialized (
-    select q.*, q.repository in (select repository from evidenced_repositories) as evidenced,
+    select q.*, q.repository_id in (select repository_id from evidenced_repositories) as evidenced,
            w.reason as waiver_reason, w.expires as waiver_expires
     from (
         select s.*
@@ -57,7 +57,7 @@ assignment_today as (
         where s.stage_date = d.current_day
     ) as q
     left join repository_policy_waivers as w
-      on (w.repository, w.rule_set_source, w.rule_set_path, w.rule_set_id)
-         = (q.repository, q.rule_set_source, q.rule_set_path, q.rule_set_id)
+      on (w.repository_id, w.rule_set_source, w.rule_set_path, w.rule_set_id)
+         = (q.repository_id, q.rule_set_source, q.rule_set_path, q.rule_set_id)
      and w.expires > (select day from assignment_today)
 )

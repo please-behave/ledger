@@ -7,6 +7,8 @@ use sqlx::migrate::Migrator;
 use support::postgres::postgres;
 
 const MIGRATIONS: Migrator = sqlx::migrate!();
+/// The last schema that keys state by the name of a repository, which the statements here use.
+const KEYED_BY_NAME: i64 = 20_270_102_000_001;
 const PREVIOUS_RELEASE: i64 = 20_261_227_000_001;
 const STATE_EXPANSION: i64 = 20_261_228_000_005;
 const VERSION_KEYED_REMOVAL: i64 = 20_261_229_000_000;
@@ -133,7 +135,10 @@ async fn a_state_without_a_version_is_stored_with_all_its_rows() {
     let pool = ledger::database::connect(&database.url)
         .await
         .expect("connect");
-    ledger::database::migrate(&pool).await.expect("migrate");
+    MIGRATIONS
+        .run_to(KEYED_BY_NAME, &pool)
+        .await
+        .expect("migrate");
 
     execute(&pool, STATE_WITHOUT_VERSION).await;
     execute(&pool, KEPT_ROWS_WITHOUT_VERSION).await;
@@ -239,7 +244,10 @@ async fn dropping_the_kept_versions_keeps_the_previous_release_working() {
     .await;
     execute(&pool, KEPT_ROWS_WITHOUT_VERSION).await;
 
-    ledger::database::migrate(&pool).await.expect("contract");
+    MIGRATIONS
+        .run_to(KEYED_BY_NAME, &pool)
+        .await
+        .expect("contract");
     execute(&pool, KEPT_ROWS_WITHOUT_VERSION).await;
 
     let versions: (String, String) = sqlx::query_as(

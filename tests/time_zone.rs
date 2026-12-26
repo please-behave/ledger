@@ -138,9 +138,9 @@ impl Ledger {
     async fn interval(&self, rule_set: Option<&str>, outcome: &str, from: DateTime<Utc>) {
         sqlx::query(
             "insert into repository_state_intervals
-                 (repository, dimension, rule_set_source, rule_set_path, rule_set_id, outcome,
+                 (repository_id, dimension, rule_set_source, rule_set_path, rule_set_id, outcome,
                   valid_from, forecast)
-             values ($1, case when $2::text is null then 'status' else 'rule_set' end,
+             values (identify_repository($1), case when $2::text is null then 'status' else 'rule_set' end,
                      case when $2::text is not null then $3 end,
                      case when $2::text is not null then 'sets' end, $2, $4, $5, false)",
         )
@@ -226,8 +226,8 @@ fn failing_from(days: &[(String, Value)]) -> Option<&str> {
 async fn release(ledger: &Ledger, version: &str, received_at: &str) {
     sqlx::query(
         "insert into release_facts
-             (repository, version, commit_sha, sender, auth_method, received_at)
-         values ($1, $2, $3, 'ci', 'api_key', $4::text::timestamptz)",
+             (repository, version, commit_sha, sender, auth_method, received_at, repository_id)
+         values ($1, $2, $3, 'ci', 'api_key', $4::text::timestamptz, identify_repository($1))",
     )
     .bind(REPOSITORY)
     .bind(version)
@@ -299,8 +299,8 @@ async fn the_first_recorded_day_and_the_days_of_the_series_are_local() {
     let berlin = Ledger::start(&database, BERLIN).await;
     berlin.sync().await;
     sqlx::query(
-        "insert into commit_summaries (repository, commit_sha, first_push_at)
-         values ($1, $2, '2026-11-10 23:30Z')",
+        "insert into commit_summaries (repository_id, commit_sha, first_push_at)
+         values (identify_repository($1), $2, '2026-11-10 23:30Z')",
     )
     .bind(REPOSITORY)
     .bind(COMMIT)

@@ -2,16 +2,20 @@ id: REQ-0187
 name: Identify Repositories Independently of Their Names
 area: platform
 description: >-
-  The ledger must give every repository an internal identity and store it with
+  The ledger must give every repository an internal identity, store it with
   every attestation, commit link, push record, release fact, deployment event,
-  monitoring event, head observation and custom property observation. On
-  receipt it must resolve the name of a record to the repository that holds
-  the name or held it last, and create a repository for a name it does not
-  know. Records of one name that arrive at the same time must get one
-  repository. The record must keep the name as received. The ledger must keep the number
-  under which a collector reports a repository.
+  monitoring event, head observation and custom property observation, and keep
+  and match all state of a repository by it. On receipt it must resolve the
+  name of a record to the repository that holds the name or held it last, and
+  create a repository for a name it does not know. Records of one name that
+  arrive at the same time must get one repository. The record must keep the
+  name as received. Reads must show the current name of a repository and
+  accept each of its names as its address, and must give the identity only
+  with a deleted repository whose name leads to another one. The ledger must
+  keep the number under which a collector reports a repository.
 rationale: >-
-  A name changes and can be given to another repository. An identity stored
-  with the record keeps one history per repository without changing evidence.
+  A name changes and can be given to another repository. An identity keeps one
+  history per repository without changing evidence.
 decisions:
+  - why:DEC-0080
   - why:DEC-0081

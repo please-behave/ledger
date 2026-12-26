@@ -191,8 +191,10 @@ fn unverified(index: usize, reason: &str) -> Value {
 
 async fn kept_rows(pool: &PgPool) -> Vec<Value> {
     sqlx::query_scalar(
-        "select to_jsonb(c) from repository_current_rule_set_completeness c
-         order by repository, rule_set_id, version",
+        "select to_jsonb(c) - 'repository_id' || jsonb_build_object('repository', r.name)
+         from repository_current_rule_set_completeness c
+         join repositories r on r.id = c.repository_id
+         order by r.name, rule_set_id, version",
     )
     .fetch_all(pool)
     .await

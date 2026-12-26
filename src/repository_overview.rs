@@ -3,11 +3,13 @@ use crate::database;
 use crate::overview_details::{self, FailingSets, Named};
 use crate::policy_changes::{self, PolicyChange as LaterChange};
 use crate::repository_selection::{SelectionFilters, repository_selection_sql};
-use crate::viewer_access::{Visibility, visible_repositories_sql};
+use crate::viewer_access::{Visibility, unverified_repositories_sql, visible_repositories_sql};
 use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::{FromRow, PgConnection, PgPool, types::Json};
+use sqlx::{
+    FromRow, PgConnection, PgPool, Postgres, postgres::PgArguments, query::QueryAs, types::Json,
+};
 use std::collections::HashMap;
 
 #[derive(Serialize)]
@@ -24,9 +26,15 @@ struct Heartbeat {
 
 #[derive(Serialize)]
 struct RepositoryEntry {
+    #[serde(skip)]
+    identity: i64,
     repository: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    repository_id: Option<String>,
     platform: Option<String>,
     managed: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    unverified: bool,
     archived: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     deleted_at: Option<DateTime<Utc>>,
@@ -189,7 +197,9 @@ struct Deployment {
 #[derive(FromRow)]
 struct RepositoryFacts {
     now: DateTime<Utc>,
+    repository_id: i64,
     repository: String,
+    name_reused: bool,
     platform: Option<String>,
     archived: bool,
     deleted_at: Option<DateTime<Utc>>,
@@ -287,8 +297,11 @@ impl RepositoryFacts {
                     .map(|outcome| (outcome, self.status_step))
         });
         RepositoryEntry {
+            identity: self.repository_id,
             repository: self.repository,
+            repository_id: self.name_reused.then(|| self.repository_id.to_string()),
             managed: self.platform.is_some(),
+            unverified: self.platform.is_none(),
             archived: self.archived,
             deleted_at: self.deleted_at,
             platform: self.platform,
@@ -374,7 +387,7 @@ fn status(
 /// The inputs of the status of one repository at `now`, as the status history reads them.
 #[derive(FromRow)]
 pub(crate) struct StatusFacts {
-    pub repository: String,
+    pub repository_id: i64,
     now: DateTime<Utc>,
     verdict: Option<String>,
     head: bool,
@@ -446,8 +459,8 @@ pub(crate) struct AssignmentFilter {
 macro_rules! selection_filtered {
     () => {
         concat!(
-            "filtered as (select repository from visible where ",
-            repository_selection_sql!("repository", "$4", "$5", "$6", "$7", "$8", "$9"),
+            "filtered as (select repository_id from visible where ",
+            repository_selection_sql!("repository_id", "$4", "$5", "$6", "$7", "$8", "$9"),
             "), "
         )
     };
@@ -476,7 +489,7 @@ async fn name_failures(
         for reason in entry.policy.iter().flat_map(|policy| &policy.reasons) {
             if reason.outcome == "failing" {
                 let set = &reason.set;
-                failing.push(&entry.repository, &set.source, &set.path, &set.id);
+                failing.push(entry.identity, &set.source, &set.path, &set.id);
             }
         }
     }
@@ -507,20 +520,20 @@ async fn list_policy_changes(
     connection: &mut PgConnection,
     entries: &mut [RepositoryEntry],
 ) -> Result<(), sqlx::Error> {
-    let repositories: Vec<String> = entries
+    let repositories: Vec<i64> = entries
         .iter()
         .filter(|entry| entry.policy_next.is_some())
-        .map(|entry| entry.repository.clone())
+        .map(|entry| entry.identity)
         .collect();
-    let mut changes: HashMap<String, Vec<LaterChange>> = HashMap::new();
+    let mut changes: HashMap<i64, Vec<LaterChange>> = HashMap::new();
     for change in policy_changes::all(connection, &repositories).await? {
         changes
-            .entry(change.repository.clone())
+            .entry(change.repository_id)
             .or_default()
             .push(change);
     }
     for entry in entries {
-        entry.policy_changes = Some(changes.remove(&entry.repository).unwrap_or_default());
+        entry.policy_changes = Some(changes.remove(&entry.identity).unwrap_or_default());
     }
     Ok(())
 }
@@ -538,7 +551,7 @@ async fn state_head_verdicts(
         .iter()
         .filter_map(|entry| {
             let head = entry.head.as_ref()?;
-            Some((entry.repository.clone(), head.commit.clone(), today))
+            Some((entry.identity, head.commit.clone(), today))
         })
         .collect();
     let mut verdicts = Vec::with_capacity(commits.len());
@@ -557,6 +570,25 @@ async fn state_head_verdicts(
 pub(crate) struct Included {
     pub(crate) archived: bool,
     pub(crate) deleted: bool,
+    pub(crate) unverified: bool,
+}
+
+/// Binds the parameters $1 to $10, which the statements of both reads share.
+fn bind_shared<'q>(
+    query: QueryAs<'q, Postgres, RepositoryFacts, PgArguments>,
+    included: Included,
+    visible: Visibility,
+    selection: &'q SelectionFilters,
+) -> QueryAs<'q, Postgres, RepositoryFacts, PgArguments> {
+    let query = query
+        .bind(included.archived)
+        .bind(visible.viewer)
+        .bind(visible.max_age_seconds);
+    selection
+        .parameters()
+        .into_iter()
+        .fold(query, QueryAs::bind)
+        .bind(included.deleted)
 }
 
 pub(crate) async fn read(
@@ -568,44 +600,31 @@ pub(crate) async fn read(
     selection: &SelectionFilters,
     additions: Additions,
 ) -> Result<RepositoryOverview, sqlx::Error> {
-    let [
-        class_source,
-        class_path,
-        class_ref,
-        class_id,
-        property,
-        value,
-    ] = selection.parameters();
     // One snapshot for the entries and what is added to them.
     let mut transaction = pool
         .begin_with("begin isolation level repeatable read, read only")
         .await?;
     let rows: Vec<RepositoryFacts> = match filter {
         None => {
-            sqlx::query_as(concat!(
+            bind_shared(sqlx::query_as(concat!(
                 "with visible as (",
                 visible_repositories_sql!("$2", "$3"),
-                "), ",
+                "), unverified as (
+                     select repository_id from (",
+                unverified_repositories_sql!("$2", "$3"),
+                ") as own where $11 and $4::text is null and $8::text is null
+                 ), ",
                 selection_filtered!(),
                 include_str!("repository_overview.sql")
-            ))
-            .bind(included.archived)
-            .bind(visible.viewer)
-            .bind(visible.max_age_seconds)
-            .bind(class_source)
-            .bind(class_path)
-            .bind(class_ref)
-            .bind(class_id)
-            .bind(property)
-            .bind(value)
-            .bind(included.deleted)
+            )), included, visible, selection)
+            .bind(included.unverified)
             .fetch_all(&mut *transaction)
             .await?
         }
         // The repositories of the assignment replace the visible ones, so the rest of the
-        // statement is the one of the unfiltered read.
+        // statement is the one of the unfiltered read. No policy applies to an unverified one.
         Some(filter) => {
-            sqlx::query_as(concat!(
+            bind_shared(sqlx::query_as(concat!(
                 "with viewable as (",
                 visible_repositories_sql!("$2", "$3"),
                 "), assignment_stages as materialized (
@@ -613,29 +632,21 @@ pub(crate) async fn read(
                      select s.*
                      from repository_policy_requirement_stages as s
                      where (s.policy_source, s.policy_path, s.policy_ref, s.assignment) = ($11, $12, $13, $14)
-                       and s.repository in (select repository from viewable)
+                       and s.repository_id in (select repository_id from viewable)
                  ), ",
                 include_str!("policy_assignment_state.sql"),
                 ", ",
                 include_str!("policy_outcome.sql"),
                 ", visible as (
-                     select repository from evaluated where outcome = $15
+                     select repository_id from evaluated where outcome = $15
                      union
-                     select repository from assignment_stages where $15::text is null
+                     select repository_id from assignment_stages where $15::text is null
+                 ), unverified as (
+                     select null::bigint as repository_id where false
                  ), ",
                 selection_filtered!(),
                 include_str!("repository_overview.sql")
-            ))
-            .bind(included.archived)
-            .bind(visible.viewer)
-            .bind(visible.max_age_seconds)
-            .bind(class_source)
-            .bind(class_path)
-            .bind(class_ref)
-            .bind(class_id)
-            .bind(property)
-            .bind(value)
-            .bind(included.deleted)
+            )), included, visible, selection)
             .bind(&filter.source)
             .bind(&filter.path)
             .bind(&filter.reference)

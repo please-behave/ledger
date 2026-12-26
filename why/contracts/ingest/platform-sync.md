@@ -33,7 +33,7 @@ that differ only in case are duplicates.
 - `inventory` lists every repository found in the scope exactly once,
   with its name, default branch, archive and fork flags, and the
   platform's last-activity time. Use `null` when that time is unavailable.
-  The ledger keeps one inventory row per qualified repository, with the
+  The ledger keeps one inventory row per repository, with the
   first and last completion times at which it was seen. A newer sighting
   replaces the repository attributes and records its sender.
   The first completed omission after a sighting marks the row gone at
@@ -81,9 +81,15 @@ that differ only in case are duplicates.
   ignores a list whose `read_at` is not later than the stored one.
 - An inventory entry may carry `platform_id`, the positive integer under which
   the platform keeps the repository across renames and transfers
-  (why:DEC-0081). A newer sighting that carries it replaces the stored value.
-  An entry without `platform_id` leaves the stored value unchanged, so older
-  collectors keep working.
+  (why:DEC-0081). It tells the ledger which repository the entry reports. A
+  known number under a new name renames its repository, which keeps its
+  history, and the former name still
+  [leads to it](../README.md#names-of-repositories). A name reported with
+  another number than before belongs to another repository from then on: that
+  one starts without history, and the earlier one is deleted and keeps its own.
+  A sighting older than the current name does not change the name. An entry
+  without `platform_id` reports the repository its name leads to, so older
+  collectors keep working, but renames cannot be recognized.
 - An inventory entry may carry `properties`, the repository's custom
   property values as read from the platform (why:DEC-0066). It maps a
   property name to a text or a list of texts. Names and texts hold 1 to 75
@@ -108,13 +114,13 @@ that differ only in case are duplicates.
   hexadecimal and is stored in lowercase. Include its commit time and
   the time of observation, which must be at or before sync completion.
   For each reported head, the ledger finds the stored observation for
-  the same qualified repository and branch with the latest strictly
+  the same repository and branch with the latest strictly
   earlier observation time. If several observations share that earlier
   time, the highest commit ID sorts first. The ledger skips the head if
   the commit matches that predecessor. Otherwise it appends the head
   with its receipt time and sender, including when a branch returns to
   an earlier commit. Retrying a stored observation with the same
-  qualified repository, branch, commit and observation time preserves
+  repository, branch, commit and observation time preserves
   the original observation and receipt. Late reports use the same
   comparison and leave stored observations intact. Inserting a late
   observation before a stored observation of the same commit can

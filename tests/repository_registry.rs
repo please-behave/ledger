@@ -7,8 +7,7 @@ mod support {
 }
 
 use chrono::{DateTime, TimeDelta, Utc};
-use ledger::config::OverviewConfig;
-use ledger::{backfill, http};
+use ledger::http;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::net::SocketAddr;
@@ -60,8 +59,9 @@ impl World {
 
     async fn record(&self, name: &str) {
         sqlx::query(
-            "insert into commit_links (run_id, repository, sender, commit_sha)
-             values (gen_random_uuid(), 'github.com/o/' || $1, 'ci', repeat('a', 40))",
+            "insert into commit_links (run_id, repository, sender, commit_sha, repository_id)
+             values (gen_random_uuid(), 'github.com/o/' || $1, 'ci', repeat('a', 40),
+                     identify_repository('github.com/o/' || $1))",
         )
         .bind(name)
         .execute(&self.pool)
@@ -206,55 +206,6 @@ async fn a_sighting_older_than_the_name_does_not_change_it() {
         world.leads().await,
         [lead("after", "after", 7), lead("before", "after", 7)]
     );
-}
-
-// @verifies REQ-0188, REQ-0126: the backfill registers the inventory, deleted repositories included, and gives the records stored before the identities their repository.
-#[tokio::test(flavor = "multi_thread")]
-async fn the_backfill_identifies_earlier_records() {
-    let world = World::start().await;
-    world.sync(1, &[("before", Some(7)), ("gone", None)]).await;
-    world.sync(2, &[("after", Some(7))]).await;
-    for name in ["before", "after", "gone", "unknown"] {
-        world.record(name).await;
-    }
-    sqlx::raw_sql(
-        "update commit_links set repository_id = null;
-         truncate repositories, repository_names",
-    )
-    .execute(&world.pool)
-    .await
-    .expect("forget the identities");
-
-    backfill::run_pending(&world.pool, &OverviewConfig::default())
-        .await
-        .expect("run the backfills");
-
-    assert_eq!(
-        world.leads().await,
-        [
-            lead("after", "after", 7),
-            lead("before", "after", 7),
-            lead("gone", "gone", None),
-            lead("unknown", "unknown", None)
-        ]
-    );
-    let verified: Vec<(String, bool)> = sqlx::query_as(
-        "select split_part(name, '/', 3), platform is not null from repositories order by name",
-    )
-    .fetch_all(&world.pool)
-    .await
-    .expect("read the repositories");
-    assert_eq!(
-        verified,
-        [("after", true), ("gone", true), ("unknown", false)]
-            .map(|(name, verified)| (name.to_owned(), verified))
-    );
-    let missing: i64 =
-        sqlx::query_scalar("select count(*) from commit_links where repository_id is null")
-            .fetch_one(&world.pool)
-            .await
-            .expect("count the records without a repository");
-    assert_eq!(missing, 0);
 }
 
 // @verifies REQ-0188: a record that arrives while its name moves goes to the repository the name leads to afterwards.

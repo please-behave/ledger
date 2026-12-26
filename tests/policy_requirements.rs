@@ -47,16 +47,16 @@ type Row = (
 // repository of the inventory, joined with its stages and the evidence of its repository.
 const FRESH: &str = concat!(
     "with repositories as (
-         select platform, host, owner, name, repository,
+         select platform, host, owner, repository_id,
          archived or gone_at is not null as archived, fork from repository_inventory
      ), ",
     include_str!("../src/policy_members.sql"),
     ", ",
     include_str!("../src/policy_scope.sql"),
     "
-     select distinct s.repository, s.rule_set_id,
+     select distinct (select name from public.repositories where id = s.repository_id), s.rule_set_id,
             exists (select 1 from repository_current_attestations as a
-                    where a.repository = s.repository and a.execution_points @> array['check']),
+                    where a.repository_id = s.repository_id and a.execution_points @> array['check']),
             s.source, s.ref, p.version, s.position, t.stage_date, t.minimum_version
      from scoped as s
      join policy_states as p on p.id = s.state_id
@@ -66,11 +66,11 @@ const FRESH: &str = concat!(
 );
 
 const KEPT: &str = "
-    select r.repository, r.rule_set_id, r.evidenced, s.policy_source, s.policy_ref,
+    select (select name from public.repositories where id = r.repository_id), r.rule_set_id, r.evidenced, s.policy_source, s.policy_ref,
            p.version, s.assignment, s.stage_date, s.minimum_version
     from repository_policy_requirements as r
     join repository_policy_requirement_stages as s
-      using (repository, rule_set_source, rule_set_path, rule_set_id)
+      using (repository_id, rule_set_source, rule_set_path, rule_set_id)
     join policy_states as p on p.id = s.policy_state
     order by 1, 2, 4, 5, 7, 8";
 
@@ -79,7 +79,7 @@ type Summary = (String, String, Json<Value>);
 // The summary of each repository at a date, from a fresh evaluation of the scope at that date.
 const FRESH_SUMMARY: &str = concat!(
     "with repositories as (
-         select platform, host, owner, name, repository,
+         select platform, host, owner, repository_id,
          archived or gone_at is not null as archived, fork from repository_inventory
      ), ",
     include_str!("../src/policy_members.sql"),
@@ -90,7 +90,7 @@ const FRESH_SUMMARY: &str = concat!(
     ", ",
     include_str!("../src/policy_outcome.sql"),
     "
-     select repository,
+     select (select name from public.repositories where id = repository_id),
             case when bool_or(outcome = 'no_evidence') then 'no_evidence'
                  when bool_or(outcome = 'missing') then 'missing'
                  when bool_or(outcome = 'outdated') then 'outdated'
@@ -102,14 +102,14 @@ const FRESH_SUMMARY: &str = concat!(
             )) order by array_position(array['no_evidence', 'missing', 'outdated', 'failing', 'waived'], outcome),
                        rule_set_source, rule_set_path, rule_set_id) filter (where outcome <> 'met'), '[]'::jsonb)
      from evaluated
-     group by repository
-     order by repository"
+     group by repository_id
+     order by 1"
 );
 
 // The waivers of a fresh evaluation of the scope, of every date, that the kept requirements keep.
 const FRESH_WAIVERS: &str = concat!(
     "with repositories as (
-         select platform, host, owner, name, repository,
+         select platform, host, owner, repository_id,
          archived or gone_at is not null as archived, fork from repository_inventory
      ), ",
     include_str!("../src/policy_members.sql"),
@@ -118,16 +118,16 @@ const FRESH_WAIVERS: &str = concat!(
     ", evaluation_date as (select date '0001-01-01' as day), ",
     include_str!("../src/policy_evaluation.sql"),
     "
-     select repository, rule_set_id, policy_source, p.version, reason, expires::text
+     select (select name from public.repositories where id = repository_id), rule_set_id, policy_source, p.version, reason, expires::text
      from waivers
      join policy_states as p on p.id = policy_state
-     where (repository, rule_set_source, rule_set_path, rule_set_id) in (
-         select repository, rule_set_source, rule_set_path, rule_set_id from scoped)
+     where (repository_id, rule_set_source, rule_set_path, rule_set_id) in (
+         select repository_id, rule_set_source, rule_set_path, rule_set_id from scoped)
      order by 1, 2"
 );
 
 const KEPT_WAIVERS: &str = "
-    select w.repository, w.rule_set_id, w.policy_source, p.version, w.reason, w.expires::text
+    select (select name from public.repositories where id = w.repository_id), w.rule_set_id, w.policy_source, p.version, w.reason, w.expires::text
     from repository_policy_waivers as w
     join policy_states as p on p.id = w.policy_state
     order by 1, 2";
@@ -136,10 +136,10 @@ type Waiver = (String, String, String, String, String, String);
 
 // The newest kept row of each repository that applies at the date.
 const KEPT_SUMMARY: &str = "
-    select distinct on (repository) repository, outcome, reasons
-    from repository_policy_summaries
+    select distinct on (name) name, outcome, reasons
+    from repository_policy_summaries join repositories on id = repository_id
     where applies_from <= $1::date
-    order by repository, applies_from desc";
+    order by name, applies_from desc";
 
 fn day(offset: i64) -> String {
     (Utc::now().date_naive() + TimeDelta::days(offset)).to_string()
@@ -567,7 +567,7 @@ async fn the_kept_summary_that_applies_at_a_date_equals_a_fresh_evaluation_at_it
     assert_eq!(reasons(1, "gold"), 2, "base and stricter");
     assert_eq!(reasons(3, "gold"), 3, "later from its date");
     assert_eq!(reasons(3, "silver"), 2);
-    let rows: i64 = sqlx::query_scalar("select count(*) from repository_policy_summaries where repository = 'github.com/acme/gold'")
+    let rows: i64 = sqlx::query_scalar("select count(*) from repository_policy_summaries where repository_id = (select repository_id from repository_names where name = 'github.com/acme/gold')")
         .fetch_one(&world.pool)
         .await
         .expect("count");
@@ -634,7 +634,7 @@ async fn the_kept_waivers_and_summaries_equal_a_fresh_evaluation_after_each_trig
         .await;
     let gold: Vec<String> = sqlx::query_scalar(
         "select applies_from::text from repository_policy_summaries
-         where repository = 'github.com/acme/gold' order by applies_from",
+         where repository_id = (select repository_id from repository_names where name = 'github.com/acme/gold') order by applies_from",
     )
     .fetch_all(&world.pool)
     .await
@@ -674,8 +674,8 @@ async fn a_long_repository_name_is_kept_in_the_requirements_and_summaries() {
     let repository = format!("github.com/{owner}/{name}");
     assert!(repository.len() > 256);
     let kept: (i64, i64) = sqlx::query_as(
-        "select (select count(*) from repository_policy_requirements where repository = $1),
-                (select count(*) from repository_policy_summaries where repository = $1)",
+        "select (select count(*) from repository_policy_requirements where repository_id = (select repository_id from repository_names where name = $1)),
+                (select count(*) from repository_policy_summaries where repository_id = (select repository_id from repository_names where name = $1))",
     )
     .bind(&repository)
     .fetch_one(&world.pool)
@@ -757,7 +757,7 @@ async fn a_rule_registration_that_verifies_a_result_updates_the_policy_summary()
     );
     let history: Vec<String> = sqlx::query_scalar(
         "select outcome from repository_state_intervals
-         where repository = 'github.com/acme/app' and dimension = 'rule_set' and not forecast
+         where repository_id = (select repository_id from repository_names where name = 'github.com/acme/app') and dimension = 'rule_set' and not forecast
          order by valid_from, id",
     )
     .fetch_all(&world.pool)

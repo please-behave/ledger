@@ -12,7 +12,7 @@ scope:
   - >-
     Stores repository monitoring settings and the events of their changes.
   - >-
-    Decides from stored repository access and owner administrators whether a viewer may sign in or administers an owner.
+    Decides from stored repository access and owner administrators whether a viewer may sign in or administers an owner, and which repositories they can see.
 out_of_scope:
   - description: Reading the thresholds from the environment.
     owner: COMP-0001
@@ -68,3 +68,4 @@ requirements:
   - REQ-0186
   - REQ-0187
   - REQ-0188
+  - REQ-0189

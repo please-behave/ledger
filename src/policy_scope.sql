@@ -1,6 +1,6 @@
 -- Requires the CTEs of `policy_members.sql`. The assignments that apply to each member of a class.
 scoped as (
-    select m.repository, g.rule_set_source, g.rule_set_path, g.rule_set_id,
+    select m.repository_id, g.rule_set_source, g.rule_set_path, g.rule_set_id,
            m.source, m.path, m.ref, m.state_id, g.position
     from members as m
     join policy_state_assignment_classes as ac

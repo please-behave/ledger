@@ -1,4 +1,4 @@
--- Requires the CTEs `repositories` (the one repository: platform, host, owner, name, repository,
+-- Requires the CTEs `repositories` (the one repository: platform, host, owner, repository_id,
 -- archived, fork) and `evaluation_date` (one row, column `day`). It defines the scope of
 -- `policy_scope.sql` as it stood at the end of that day: the bindings in force then, each policy
 -- at the state current then, and the repository properties last observed by then.
@@ -38,30 +38,32 @@ day_end as (
     join policy_state_class_values as v
       on (v.state_id, v.class_id) = (c.state_id, c.class_id)
 ), known_properties as materialized (
-    select r.platform, r.host, r.owner, r.repository, h.properties
+    select r.platform, r.host, r.owner, r.repository_id, h.properties
     from repositories as r
     cross join lateral (
         select properties, coverage
         from repository_property_history
-        where (platform, host, owner, name) = (r.platform, r.host, r.owner, r.name)
+        where repository_id = r.repository_id
           and observed_at < (select at from day_end)
         order by observed_at desc, id desc
         limit 1
     ) as h
     where not r.archived and not r.fork and h.coverage = 'known'
 ), members as materialized (
-    select r.repository, c.source, c.path, c.ref, c.state_id, c.class_id
+    select r.repository_id, c.source, c.path, c.ref, c.state_id, c.class_id
     from bound_classes as c
     join repositories as r on (r.platform, r.host, r.owner) = (c.platform, c.host, c.owner)
     where c.type = 'all' and not r.archived and not r.fork
     union all
-    select r.repository, v.source, v.path, v.ref, v.state_id, v.class_id
+    select distinct r.repository_id, v.source, v.path, v.ref, v.state_id, v.class_id
     from class_values as v
+    join repository_names as named on named.name = v.value
     join repositories as r
-      on (r.platform, r.host, r.owner, r.repository) = (v.platform, v.host, v.owner, v.value)
+      on (r.platform, r.host, r.owner, r.repository_id)
+         = (v.platform, v.host, v.owner, named.repository_id)
     where v.type = 'repositories' and not r.archived
     union all
-    select distinct p.repository, v.source, v.path, v.ref, v.state_id, v.class_id
+    select distinct p.repository_id, v.source, v.path, v.ref, v.state_id, v.class_id
     from class_values as v
     join known_properties as p on (p.platform, p.host, p.owner) = (v.platform, v.host, v.owner)
     where v.type = 'attribute' and (p.properties -> v.attribute_name) ? v.value

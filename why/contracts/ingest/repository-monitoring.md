@@ -33,6 +33,6 @@ administrator of a public one, does not count. A repository without such
 access has no administrator.
 
 Both endpoints return `204` on success, `400` for invalid input, `404` if
-neither inventory nor any attestation contains the key, and `403` if the
+the key [leads to no repository](../README.md#names-of-repositories), and `403` if the
 actor is not an administrator of the repository according to current stored
 access. The key is checked before the actor.

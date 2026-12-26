@@ -12,11 +12,11 @@ scope:
   - >-
     Stores release facts, deployment targets and deployment events and serves them with their verdicts.
   - >-
-    Keeps the current state of each repository at ingest and serves reads from it.
+    Keeps the current state of each repository, by its identity, at ingest and serves reads from it.
   - >-
     Plans every statement of every pool connection with its actual parameter values.
   - >-
-    Gives every repository an identity of its own and every stored record the identity of its repository.
+    Gives every repository an identity of its own and every stored record the identity of its repository, and renames, separates and merges repositories as platform syncs report them.
   - >-
     Gives every connection the time zone of the calendar days and checks its name.
 out_of_scope:
@@ -146,6 +146,7 @@ files:
   - migrations/20270101000000_add_repository_platform_id.sql
   - migrations/20270102000000_create_repositories.sql
   - migrations/20270102000001_add_repository_ids_to_records.sql
+  - migrations/20270103000000_key_state_by_repository.sql
 depends_on:
   - COMP-0001
   - COMP-0003

@@ -7,7 +7,7 @@ use uuid::Uuid;
 macro_rules! keyed_results {
     ($filter:literal) => {
         concat!(
-            "select a.repository, a.received_at, coalesce(r.rule_source, '') as rule_source,
+            "select a.repository_id, a.received_at, coalesce(r.rule_source, '') as rule_source,
                     coalesce(r.rule_path, '') as rule_path,
                     coalesce(r.rule_local_id, r.rule_id) as rule_local_id,
                     coalesce(r.rule_version, '') as rule_version, point.execution_point,
@@ -34,10 +34,10 @@ macro_rules! add_to_aggregates {
             $counted,
             "), days as (
                  insert into rule_result_days as daily
-                     (repository, day, rule_source, rule_path, rule_local_id, rule_version,
+                     (repository_id, day, rule_source, rule_path, rule_local_id, rule_version,
                       execution_point, runs, pass_count, fail_count, error_count, not_run_count,
                       warn_count, duration_sum_ms, duration_count, duration_max_ms)
-                 select repository, received_at::date, rule_source, rule_path,
+                 select repository_id, received_at::date, rule_source, rule_path,
                         rule_local_id, rule_version, execution_point, count(*),
                         count(*) filter (where status = 'PASS'),
                         count(*) filter (where status = 'FAIL'),
@@ -48,7 +48,7 @@ macro_rules! add_to_aggregates {
                  from counted
                  group by 1, 2, 3, 4, 5, 6, 7
                  order by 1, 2, 3, 4, 5, 6, 7
-                 on conflict (repository, day, rule_source, rule_path, rule_local_id, rule_version,
+                 on conflict (repository_id, day, rule_source, rule_path, rule_local_id, rule_version,
                               execution_point) do update set
                      runs = daily.runs + excluded.runs,
                      pass_count = daily.pass_count + excluded.pass_count,
@@ -61,16 +61,16 @@ macro_rules! add_to_aggregates {
                      duration_max_ms = greatest(daily.duration_max_ms, excluded.duration_max_ms)
              )
              insert into rule_result_totals as total
-                 (repository, rule_source, rule_path, rule_local_id, rule_version, execution_point,
+                 (repository_id, rule_source, rule_path, rule_local_id, rule_version, execution_point,
                   first_run_at, last_run_at, last_failure_at, runs, failures)
-             select repository, rule_source, rule_path, rule_local_id, rule_version, execution_point,
+             select repository_id, rule_source, rule_path, rule_local_id, rule_version, execution_point,
                     min(received_at), max(received_at),
                     max(received_at) filter (where status in ('FAIL', 'ERROR')), count(*),
                     count(*) filter (where status in ('FAIL', 'ERROR'))
              from counted
              group by 1, 2, 3, 4, 5, 6
              order by 1, 2, 3, 4, 5, 6
-             on conflict (repository, rule_source, rule_path, rule_local_id, rule_version,
+             on conflict (repository_id, rule_source, rule_path, rule_local_id, rule_version,
                           execution_point) do update set
                  first_run_at = least(total.first_run_at, excluded.first_run_at),
                  last_run_at = greatest(total.last_run_at, excluded.last_run_at),
@@ -99,22 +99,55 @@ pub(crate) async fn add_attestation(
 const BACKFILL_REPOSITORIES_SQL: &str = add_to_aggregates!(concat!(
     "select results.*
      from (",
-    keyed_results!("a.repository = any($1)"),
+    keyed_results!("a.repository_id = any($1)"),
     ") results
      left join rule_result_totals total
-       using (repository, rule_source, rule_path, rule_local_id, rule_version, execution_point)
+       using (repository_id, rule_source, rule_path, rule_local_id, rule_version, execution_point)
      where total.first_run_at is null or results.received_at < total.first_run_at"
 ));
 
-/// Adds the stored results of a batch of repositories that ingest has not aggregated to the
-/// aggregates, in one statement of the backfill transaction of the batch.
+/// Makes the batches of the backfill and a recount of one repository see each other, as each adds
+/// only what is not counted yet.
+async fn lock(connection: &mut PgConnection, repositories: &[i64]) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "select pg_advisory_xact_lock(hashtextextended('rule-results/' || id, 0))
+         from unnest($1::bigint[]) as id",
+    )
+    .bind(repositories)
+    .execute(connection)
+    .await
+    .map(drop)
+}
+
+/// Adds the stored results of a batch of repositories, given in order, that ingest has not
+/// aggregated to the aggregates, in one statement of the backfill transaction of the batch.
 pub(crate) async fn backfill(
     connection: &mut PgConnection,
-    repositories: &[String],
+    repositories: &[i64],
 ) -> Result<(), sqlx::Error> {
+    lock(connection, repositories).await?;
     sqlx::query(BACKFILL_REPOSITORIES_SQL)
         .bind(repositories)
         .execute(connection)
         .await?;
     Ok(())
+}
+
+/// Counts the results of a repository again that received the attestations of another one. No
+/// attestation of it may arrive meanwhile.
+pub(crate) async fn recount(
+    connection: &mut PgConnection,
+    repository: i64,
+) -> Result<(), sqlx::Error> {
+    lock(connection, &[repository]).await?;
+    for counted in [
+        "delete from rule_result_days where repository_id = $1",
+        "delete from rule_result_totals where repository_id = $1",
+    ] {
+        sqlx::query(counted)
+            .bind(repository)
+            .execute(&mut *connection)
+            .await?;
+    }
+    backfill(connection, &[repository]).await
 }

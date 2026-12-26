@@ -6,6 +6,8 @@ use sqlx::migrate::Migrator;
 use support::postgres::postgres;
 
 const MIGRATIONS: Migrator = sqlx::migrate!();
+/// The last schema that keys state by the name of a repository, which the statements here use.
+const KEYED_BY_NAME: i64 = 20_270_102_000_001;
 const PREVIOUS_RELEASE: i64 = 20_261_213_000_009;
 const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 const REPOSITORY: &str = "github.com/owner/name";
@@ -56,7 +58,10 @@ async fn the_current_state_expansion_applies_to_the_previous_release_and_accepts
         .await
         .expect("store facts of the previous release");
 
-    ledger::database::migrate(&pool).await.expect("expand");
+    MIGRATIONS
+        .run_to(KEYED_BY_NAME, &pool)
+        .await
+        .expect("expand");
     sqlx::raw_sql(CURRENT_STATE)
         .execute(&pool)
         .await
@@ -108,7 +113,10 @@ async fn the_current_attestation_is_unique_per_execution_points_and_context_even
     let pool = ledger::database::connect(&database.url)
         .await
         .expect("connect");
-    ledger::database::migrate(&pool).await.expect("migrate");
+    MIGRATIONS
+        .run_to(KEYED_BY_NAME, &pool)
+        .await
+        .expect("migrate");
     sqlx::raw_sql(PREVIOUS_FACTS)
         .execute(&pool)
         .await
@@ -152,7 +160,10 @@ async fn the_new_indexes_are_valid_after_migrating() {
         .run_to(PREVIOUS_RELEASE, &pool)
         .await
         .expect("apply the previous release");
-    ledger::database::migrate(&pool).await.expect("expand");
+    MIGRATIONS
+        .run_to(KEYED_BY_NAME, &pool)
+        .await
+        .expect("expand");
 
     for (index, columns) in [
         (
@@ -188,7 +199,10 @@ async fn the_day_tables_accept_bounded_codes_after_migrating() {
     let pool = ledger::database::connect(&database.url)
         .await
         .expect("connect");
-    ledger::database::migrate(&pool).await.expect("migrate");
+    MIGRATIONS
+        .run_to(KEYED_BY_NAME, &pool)
+        .await
+        .expect("migrate");
 
     sqlx::query(
         "insert into repository_days

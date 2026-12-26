@@ -6,15 +6,16 @@ description: >-
   their identities (REQ-0187). A number the ledger knows under another name
   renames its repository, and the name then leads to it. A name that belongs
   to a repository with another number then leads to the repository with the
-  reported number, and the other one keeps its records. A
-  repository that was known by its name alone becomes registered with the
-  reported number, or its records go to the repository that already has the
-  number. Records that arrive during a registration must go to the repository
-  the name leads to afterwards. A sighting older than the current name must not
-  change it. A backfill of REQ-0126 must register the repositories of the
-  inventory and give every earlier record the repository of its name.
+  reported number. The other one keeps its records and counts as deleted
+  (REQ-0186) until a sync reports its number again. A repository that was
+  known by its name alone becomes registered with the reported number, or is
+  merged into the repository that already has the number: its records go to
+  that one, whose kept state then covers them, no record counts twice, and of
+  two release facts of one version the one received first stays. Records that
+  arrive during a registration must go to the repository the name leads to
+  afterwards. A sighting older than the current name must not change it.
 rationale: >-
-  Only the code host knows which names belong to one repository. Registering
-  before anything reads the identities lets later releases rely on them.
+  Only the code host knows which names belong to one repository.
 decisions:
+  - why:DEC-0080
   - why:DEC-0081

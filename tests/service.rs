@@ -218,18 +218,13 @@ async fn governance_schema_expands_the_previous_release() {
         .run_to(V1_6_2_SCHEMA, &pool)
         .await
         .expect("apply the v1.6.2 schema");
-    let write_monitoring = |mode: &'static str| {
-        sqlx::query(
-            "insert into repository_monitoring (repository, mode, note, set_by, set_by_name, set_at)
-             values ('github.com/acme/app', $1, 'maintenance', '42', 'alice', now())
-             on conflict (repository) do update set mode = excluded.mode",
-        )
-        .bind(mode)
-        .execute(&pool)
-    };
-    write_monitoring("lenient")
-        .await
-        .expect("write before expanding");
+    sqlx::query(
+        "insert into repository_monitoring (repository, mode, note, set_by, set_by_name, set_at)
+         values ('github.com/acme/app', 'lenient', 'maintenance', '42', 'alice', now())",
+    )
+    .execute(&pool)
+    .await
+    .expect("write before migrating");
     let address = start_service(pool.clone()).await;
     assert_eq!(status(address, "/readyz").await, 503);
 
@@ -241,23 +236,14 @@ async fn governance_schema_expands_the_previous_release() {
     assert_migration_logs(&output, &applied);
     assert_eq!(status(address, "/readyz").await, 200);
 
-    let read_monitoring = || {
-        sqlx::query_scalar::<_, String>(
-            "select mode from repository_monitoring where repository = 'github.com/acme/app'",
-        )
-        .fetch_one(&pool)
-    };
-    assert_eq!(
-        read_monitoring().await.expect("read after expanding"),
-        "lenient"
-    );
-    write_monitoring("ignored")
-        .await
-        .expect("write after expanding");
-    assert_eq!(
-        read_monitoring().await.expect("read the updated mode"),
-        "ignored"
-    );
+    let mode: String = sqlx::query_scalar(
+        "select mode from repository_monitoring join repositories on id = repository_id
+         where name = 'github.com/acme/app'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("read after migrating");
+    assert_eq!(mode, "lenient");
 
     let indexes: Vec<String> = sqlx::query_scalar(
         "select indexrelid::regclass::text from pg_index

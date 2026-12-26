@@ -88,18 +88,21 @@ impl World {
     /// A repository of `owner` that viewer 1 may see, with its property values.
     async fn repository(&self, owner: &str, name: &str, archived: bool, fork: bool) {
         sqlx::query(
-            "with inventory as (
+            "with identified as (
+                 select identify_repository('github.com/' || $1 || '/' || $2) as id
+             ), inventory as (
                  insert into repository_inventory
-                     (platform, host, owner, name, sender, default_branch, archived, fork,
+                     (repository_id, platform, host, owner, name, sender, default_branch, archived, fork,
                       first_seen_at, last_seen_at)
-                 values ('github', 'github.com', $1, $2, 'test', 'main', $3, $4, now(), now())
+                 select id, 'github', 'github.com', $1, $2, 'test', 'main', $3, $4, now(), now()
+                 from identified
              ), access as (
-                 insert into repository_access (platform, host, owner, name, coverage, read_at)
-                 values ('github', 'github.com', $1, $2, 'all', now())
+                 insert into repository_access (repository_id, coverage, read_at)
+                 select id, 'all', now() from identified
              )
              insert into repository_access_users
-                 (platform, host, owner, name, user_id, permission, administrator)
-             values ('github', 'github.com', $1, $2, 1, 'pull', false)",
+                 (repository_id, user_id, permission, administrator)
+             select id, 1, 'pull', false from identified",
         )
         .bind(owner)
         .bind(name)
@@ -113,8 +116,8 @@ impl World {
     async fn properties(&self, owner: &str, name: &str, properties: Value, coverage: &str) {
         sqlx::query(
             "insert into repository_properties
-                 (platform, host, owner, name, properties, since, coverage)
-             values ('github', 'github.com', $1, $2, $3, now(), $4)",
+                 (repository_id, properties, since, coverage)
+             values (identify_repository('github.com/' || $1 || '/' || $2), $3, now(), $4)",
         )
         .bind(owner)
         .bind(name)
@@ -133,12 +136,14 @@ impl World {
         sqlx::query(
             "with stored as (
                  insert into attestations
-                     (id, sender, repository, commit_sha, execution_points, overall, schema_version, document)
-                 values ($1::uuid, 'ci', $2, $3, array['check'], 'PASS', 1, '{}')
+                     (id, sender, repository, commit_sha, execution_points, overall, schema_version, document,
+                      repository_id)
+                 values ($1::uuid, 'ci', $2, $3, array['check'], 'PASS', 1, '{}',
+                         identify_repository($2))
              )
              insert into repository_current_attestations
-                 (repository, execution_points, attestation_id, sender, commit_sha, overall, received_at)
-             values ($2, array['check'], $1::uuid, 'ci', $3, 'PASS', now())",
+                 (repository_id, execution_points, attestation_id, sender, commit_sha, overall, received_at)
+             values (identify_repository($2), array['check'], $1::uuid, 'ci', $3, 'PASS', now())",
         )
         .bind(&id)
         .bind(repository)
@@ -154,9 +159,9 @@ impl World {
             };
             sqlx::query(
                 "insert into repository_current_rule_set_completeness
-                     (repository, rule_set_source, rule_set_path, rule_set_id, version, attestation_id,
+                     (repository_id, rule_set_source, rule_set_path, rule_set_id, version, attestation_id,
                       registered, complete, non_passing_members)
-                 values ($1, $2, 'sets', $3, $4, $5::uuid, $6, $7, $8)",
+                 values (identify_repository($1), $2, 'sets', $3, $4, $5::uuid, $6, $7, $8)",
             )
             .bind(repository)
             .bind(SETS)
@@ -652,8 +657,8 @@ async fn both_reads_are_scoped_to_the_viewer() {
         .await;
     world.bind("acme", POLICY, "bound").await;
     sqlx::query(
-        "insert into repository_access_users (platform, host, owner, name, user_id, permission, administrator)
-         values ('github', 'github.com', 'acme', 'app', 2, 'pull', false)",
+        "insert into repository_access_users (repository_id, user_id, permission, administrator)
+         values (identify_repository('github.com/acme/app'), 2, 'pull', false)",
     )
     .execute(&world.pool)
     .await
@@ -711,7 +716,7 @@ async fn the_overview_summarizes_the_worst_outcome_in_force_from_the_kept_timeli
     world.check("github.com/other/free", &[]).await;
     // Drop the evidence of one repository, so that it has none.
     sqlx::query(
-        "delete from repository_current_attestations where repository = 'github.com/acme/silent'",
+        "delete from repository_current_attestations where repository_id = (select repository_id from repository_names where name = 'github.com/acme/silent')",
     )
     .execute(&world.pool)
     .await
@@ -818,7 +823,7 @@ async fn a_failing_rule_set_of_the_summary_names_its_members() {
     ] {
         sqlx::query(
             "update repository_current_rule_set_completeness set non_passing_members = $3
-             where repository = $1 and version = $2",
+             where repository_id = (select repository_id from repository_names where name = $1) and version = $2",
         )
         .bind(repository)
         .bind(version)
@@ -1196,8 +1201,8 @@ async fn the_summary_counts_only_repositories_the_viewer_can_see() {
     let (mut world, _database) = World::start().await;
     world.graded().await;
     sqlx::query(
-        "insert into repository_access_users (platform, host, owner, name, user_id, permission, administrator)
-         values ('github', 'github.com', 'acme', 'ready', 2, 'pull', false)",
+        "insert into repository_access_users (repository_id, user_id, permission, administrator)
+         values (identify_repository('github.com/acme/ready'), 2, 'pull', false)",
     )
     .execute(&world.pool)
     .await
@@ -1259,9 +1264,9 @@ async fn the_summary_counts_unknown_properties_per_attribute_class() {
         world.bind(owner, POLICY, "bound").await;
     }
     sqlx::query(
-        "insert into repository_access_users (platform, host, owner, name, user_id, permission, administrator)
-         values ('github', 'github.com', 'acme', 'app', 2, 'pull', false),
-                ('github', 'github.com', 'acme', 'lib', 2, 'pull', false)",
+        "insert into repository_access_users (repository_id, user_id, permission, administrator)
+         values (identify_repository('github.com/acme/app'), 2, 'pull', false),
+                (identify_repository('github.com/acme/lib'), 2, 'pull', false)",
     )
     .execute(&world.pool)
     .await
@@ -1657,7 +1662,7 @@ async fn a_waiver_in_force_waives_its_repository_and_rule_set_until_it_expires()
 
     let timeline: Vec<(String, String)> = sqlx::query_as(
         "select applies_from::text, outcome from repository_policy_summaries
-         where repository = 'github.com/acme/forked' order by applies_from",
+         where repository_id = (select repository_id from repository_names where name = 'github.com/acme/forked') order by applies_from",
     )
     .fetch_all(&world.pool)
     .await
@@ -1810,7 +1815,7 @@ impl World {
         sqlx::query_as(
             "select dimension, rule_set_id, outcome, step, valid_from, forecast
              from repository_state_intervals
-             where repository = $1
+             where repository_id = (select repository_id from repository_names where name = $1)
              order by dimension, rule_set_id, valid_from, id",
         )
         .bind(format!("github.com/{repository}"))
@@ -1829,14 +1834,14 @@ impl World {
                  on conflict (sender, platform, host, scope) do update set completed_at = now()
              ), head as (
                  insert into repository_current_heads
-                     (platform, host, owner, name, branch, commit_sha, committed_at, observed_at)
-                 values ('github', 'github.com', 'acme', $1, 'main', $4, now(), now())
-                 on conflict (platform, host, owner, name) do nothing
+                     (repository_id, branch, commit_sha, committed_at, observed_at)
+                 values (identify_repository('github.com/acme/' || $1), 'main', $4, now(), now())
+                 on conflict (repository_id) do nothing
              )
              insert into repository_current_observation_gaps
-                 (platform, host, owner, name, first_uncovered_at, observed_heads_since_evidence)
-             values ('github', 'github.com', 'acme', $1, $3, $2)
-             on conflict (platform, host, owner, name) do update set
+                 (repository_id, first_uncovered_at, observed_heads_since_evidence)
+             values (identify_repository('github.com/acme/' || $1), $3, $2)
+             on conflict (repository_id) do update set
                  first_uncovered_at = excluded.first_uncovered_at,
                  observed_heads_since_evidence = excluded.observed_heads_since_evidence",
         )
@@ -1980,7 +1985,7 @@ async fn the_overview_dates_since_when_the_policy_is_unmet() {
 
     let (outcome, dated): (String, Option<DateTime<Utc>>) = sqlx::query_as(
         "select outcome, unmet_since from repository_policy_summaries
-         where repository = 'github.com/acme/fine' and applies_from = $1::date",
+         where repository_id = (select repository_id from repository_names where name = 'github.com/acme/fine') and applies_from = $1::date",
     )
     .bind(day(2))
     .fetch_one(&world.pool)
@@ -2180,9 +2185,9 @@ async fn the_outcome_history_of_a_rule_set_forecasts_stages_and_dates_the_policy
 
     sqlx::query(
         "insert into repository_current_rule_set_completeness
-             (repository, rule_set_source, rule_set_path, rule_set_id, version, attestation_id,
+             (repository_id, rule_set_source, rule_set_path, rule_set_id, version, attestation_id,
               registered, complete)
-         select repository, rule_set_source, rule_set_path, rule_set_id, '2.0', attestation_id, true, true
+         select repository_id, rule_set_source, rule_set_path, rule_set_id, '2.0', attestation_id, true, true
          from repository_current_rule_set_completeness",
     )
     .execute(&world.pool)
@@ -2304,7 +2309,7 @@ async fn the_policy_read_names_the_check_attestation_of_the_overview() {
     assert_eq!(first, world.overview_check("acme/checked", "1").await);
     let kept: String = sqlx::query_scalar(
         "select attestation_id::text from repository_current_rule_set_completeness
-         where repository = 'github.com/acme/checked'",
+         where repository_id = (select repository_id from repository_names where name = 'github.com/acme/checked')",
     )
     .fetch_one(&world.pool)
     .await
@@ -2314,13 +2319,14 @@ async fn the_policy_read_names_the_check_attestation_of_the_overview() {
     sqlx::query(
         "with stored as (
              insert into attestations
-                 (id, sender, repository, commit_sha, execution_points, overall, schema_version, document)
+                 (id, sender, repository, commit_sha, execution_points, overall, schema_version, document,
+                  repository_id)
              values ('0192f0a0-0000-7000-8000-00000000ffff'::uuid, 'ci', 'github.com/acme/checked', $1,
-                     array['check'], 'FAIL', 1, '{}')
+                     array['check'], 'FAIL', 1, '{}', identify_repository('github.com/acme/checked'))
          )
          insert into repository_current_attestations
-             (repository, execution_points, context, attestation_id, sender, commit_sha, overall, received_at)
-         values ('github.com/acme/checked', array['check'], 'nightly',
+             (repository_id, execution_points, context, attestation_id, sender, commit_sha, overall, received_at)
+         values (identify_repository('github.com/acme/checked'), array['check'], 'nightly',
                  '0192f0a0-0000-7000-8000-00000000ffff'::uuid, 'ci', $1, 'FAIL', now() + interval '1 hour')",
     )
     .bind(COMMIT)

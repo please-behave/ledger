@@ -8,6 +8,8 @@ use sqlx::types::{Json, chrono::NaiveDate};
 use support::postgres::postgres;
 
 const MIGRATIONS: Migrator = sqlx::migrate!();
+/// The last schema that keys state by the name of a repository, which the statements here use.
+const KEYED_BY_NAME: i64 = 20_270_102_000_001;
 const PREVIOUS_RELEASE: i64 = 20_261_214_000_008;
 const SUMMARY: &str = "
     insert into repository_policy_summaries (repository, applies_from, outcome, reasons)
@@ -30,7 +32,10 @@ async fn the_policy_summaries_expansion_applies_to_the_previous_release_and_acce
         .await
         .expect("apply the previous release");
 
-    ledger::database::migrate(&pool).await.expect("expand");
+    MIGRATIONS
+        .run_to(KEYED_BY_NAME, &pool)
+        .await
+        .expect("expand");
     sqlx::raw_sql(SUMMARY)
         .execute(&pool)
         .await
@@ -53,7 +58,10 @@ async fn a_summary_has_one_row_per_repository_and_date_and_a_known_outcome() {
     let pool = ledger::database::connect(&database.url)
         .await
         .expect("connect");
-    ledger::database::migrate(&pool).await.expect("migrate");
+    MIGRATIONS
+        .run_to(KEYED_BY_NAME, &pool)
+        .await
+        .expect("migrate");
 
     sqlx::raw_sql(SUMMARY).execute(&pool).await.expect("first");
     let again = sqlx::raw_sql(SUMMARY).execute(&pool).await;

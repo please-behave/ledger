@@ -14,10 +14,13 @@ use crate::push::Push;
 use crate::registration::{Outcome, OutcomeKind, Rule};
 use crate::release_fact::ReleaseFact;
 use crate::repository_identity::RepositoryIdentity;
+use crate::repository_registry;
 use crate::rule_results;
 use crate::rule_set_registration::{MemberFailure, RuleSet, SetOutcome};
 use crate::target_registration::{TargetOutcome, TargetOutcomeKind, TargetRequest};
-use crate::viewer_access::{Visibility, pushable_repositories_sql, visible_repositories_sql};
+use crate::viewer_access::{
+    Visibility, named_repositories_sql, pushable_repositories_sql, visible_repositories_sql,
+};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -41,7 +44,7 @@ const CHECK_TIME_ZONE_AGAIN: Duration = Duration::from_secs(5);
 // An older attestation never replaces a newer one, whatever the order in which they commit.
 macro_rules! keep_newest_attestation {
     () => {
-        "on conflict (repository, execution_points, (coalesce(context, ''))) do update set
+        "on conflict (repository_id, execution_points, (coalesce(context, ''))) do update set
              attestation_id = excluded.attestation_id, sender = excluded.sender,
              commit_sha = excluded.commit_sha, overall = excluded.overall,
              received_at = excluded.received_at
@@ -54,7 +57,7 @@ macro_rules! keep_newest_attestation {
 // An older release never replaces a newer one, whatever the order in which they commit.
 macro_rules! keep_newest_release {
     () => {
-        "on conflict (repository) do update set
+        "on conflict (repository_id) do update set
              version = excluded.version, commit_sha = excluded.commit_sha,
              received_at = excluded.received_at
          where (excluded.received_at, excluded.version) >
@@ -65,7 +68,7 @@ macro_rules! keep_newest_release {
 // An older deployment event never replaces a newer one of the same repository and target.
 macro_rules! keep_newest_deployment {
     () => {
-        "on conflict (repository, sender, target_name) do update set
+        "on conflict (repository_id, sender, target_name) do update set
              deployment_event_id = excluded.deployment_event_id, version = excluded.version,
              commit_sha = excluded.commit_sha, received_at = excluded.received_at
          where (excluded.received_at, excluded.deployment_event_id) >
@@ -261,10 +264,12 @@ pub async fn append_attestation(
     let id = delivery::attestation_id(envelope.received_at);
     let attestation = &envelope.attestation;
     let mut transaction = pool.begin().await?;
+    let repository =
+        repository_registry::identify(&mut transaction, &attestation.repository).await?;
     let inserted = sqlx::query(
         "insert into attestations \
-         (id, sender, repository, commit_sha, execution_points, overall, schema_version, document, rule_sets, agent, run_id, context, ci_run_url, received_at, delivery_id) \
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, coalesce($14, now()), $15) \
+         (id, sender, repository, commit_sha, execution_points, overall, schema_version, document, rule_sets, agent, run_id, context, ci_run_url, received_at, delivery_id, repository_id) \
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, coalesce($14, now()), $15, $16) \
          on conflict (delivery_id) where delivery_id is not null do nothing",
     )
     .bind(id)
@@ -282,6 +287,7 @@ pub async fn append_attestation(
     .bind(&envelope.ci_run_url)
     .bind(envelope.received_at)
     .bind(envelope.delivery_id)
+    .bind(repository)
     .execute(&mut *transaction)
     .await?;
     if inserted.rows_affected() == 0 {
@@ -317,7 +323,7 @@ pub async fn append_attestation(
     commit_summaries::add_attestation(
         &mut transaction,
         id,
-        &attestation.repository,
+        repository,
         attestation.run_id.is_some(),
         attestation.commit.is_some()
             && attestation
@@ -328,15 +334,15 @@ pub async fn append_attestation(
     .await?;
     sqlx::query(concat!(
         "insert into repository_current_attestations
-         (repository, execution_points, context, attestation_id, sender, commit_sha, overall, received_at)
-         select repository, execution_points, context, id, sender, commit_sha, overall, received_at
+         (repository_id, execution_points, context, attestation_id, sender, commit_sha, overall, received_at)
+         select repository_id, execution_points, context, id, sender, commit_sha, overall, received_at
          from attestations where id = $1 and commit_sha is not null ",
         keep_newest_attestation!()
     ))
     .bind(id)
     .execute(&mut *transaction)
     .await?;
-    platform_facts::record_evidenced_heads(&mut transaction, id).await?;
+    platform_facts::record_evidenced_heads(&mut transaction, id, repository).await?;
     record_rule_set_completeness(&mut transaction, id).await?;
     if attestation.commit.is_some()
         && attestation
@@ -346,7 +352,7 @@ pub async fn append_attestation(
     {
         policy_requirements::keep(
             &mut transaction,
-            &policy_requirements::Selection::Repository(&attestation.repository),
+            &policy_requirements::Selection::Repositories(&[repository]),
             config,
         )
         .await?;
@@ -361,17 +367,19 @@ pub(crate) async fn append_commit_links(
 ) -> Result<(), sqlx::Error> {
     let run_ids: Vec<Uuid> = link.run_ids.into_iter().map(|run_id| run_id.0).collect();
     let mut transaction = pool.begin().await?;
+    let repository = repository_registry::identify(&mut transaction, &link.repository).await?;
     sqlx::query(
-        "insert into commit_links (run_id, repository, sender, commit_sha)
-         select run_id, $2, $3, $4 from unnest($1::uuid[]) as runs(run_id)",
+        "insert into commit_links (run_id, repository, sender, commit_sha, repository_id)
+         select run_id, $2, $3, $4, $5 from unnest($1::uuid[]) as runs(run_id)",
     )
     .bind(&run_ids)
     .bind(&link.repository)
     .bind(&link.sender)
     .bind(link.commit)
+    .bind(repository)
     .execute(&mut *transaction)
     .await?;
-    commit_summaries::add_commit_links(&mut transaction, &link.repository, &link.sender, &run_ids)
+    commit_summaries::add_commit_links(&mut transaction, repository, &link.sender, &run_ids)
         .await?;
     transaction.commit().await
 }
@@ -380,9 +388,11 @@ pub(crate) async fn append_commit_links(
 /// and run in one transaction, each in the order of the record.
 pub(crate) async fn append_push(pool: &PgPool, push: Push) -> Result<Stored<()>, sqlx::Error> {
     let mut transaction = pool.begin().await?;
+    let repository = repository_registry::identify(&mut transaction, &push.repository).await?;
     let push_id: Option<i64> = sqlx::query_scalar(
-        "insert into pushes (repository, sender, run_id, truncated, received_at, delivery_id)
-         values ($1, $2, $3, $4, coalesce($5, now()), $6)
+        "insert into pushes
+             (repository, sender, run_id, truncated, received_at, delivery_id, repository_id)
+         values ($1, $2, $3, $4, coalesce($5, now()), $6, $7)
          on conflict (delivery_id) where delivery_id is not null do nothing
          returning id",
     )
@@ -392,6 +402,7 @@ pub(crate) async fn append_push(pool: &PgPool, push: Push) -> Result<Stored<()>,
     .bind(push.truncated)
     .bind(push.received_at)
     .bind(push.delivery_id)
+    .bind(repository)
     .fetch_optional(&mut *transaction)
     .await?;
     let Some(push_id) = push_id else {
@@ -429,19 +440,21 @@ pub(crate) async fn append_push(pool: &PgPool, push: Push) -> Result<Stored<()>,
         commits.push(pushed.commit);
     }
     sqlx::query(
-        "insert into push_commits (push_id, repository, position, commit_sha)
-         select $1, $2, (position - 1)::integer, commit_sha
+        "insert into push_commits (push_id, repository, position, commit_sha, repository_id)
+         select $1, $2, (position - 1)::integer, commit_sha, $4
          from unnest($3::text[]) with ordinality as commits(commit_sha, position)
          order by position",
     )
     .bind(push_id)
     .bind(&push.repository)
     .bind(&commits)
+    .bind(repository)
     .execute(&mut *transaction)
     .await?;
     sqlx::query(
-        "insert into commit_links (run_id, repository, sender, commit_sha, push_id)
-         select run_id, $3, $4, commit_sha, $5
+        "insert into commit_links
+             (run_id, repository, sender, commit_sha, push_id, repository_id)
+         select run_id, $3, $4, commit_sha, $5, $6
          from unnest($1::uuid[], $2::text[]) with ordinality as links(run_id, commit_sha, position)
          order by position",
     )
@@ -450,12 +463,13 @@ pub(crate) async fn append_push(pool: &PgPool, push: Push) -> Result<Stored<()>,
     .bind(&push.repository)
     .bind(&push.sender)
     .bind(push_id)
+    .bind(repository)
     .execute(&mut *transaction)
     .await?;
     commit_summaries::add_push(
         &mut transaction,
         push_id,
-        &push.repository,
+        repository,
         &push.sender,
         &linked_runs,
         &commits,
@@ -470,40 +484,43 @@ pub(crate) async fn record_release(
     fact: &ReleaseFact,
 ) -> Result<OutcomeKind, sqlx::Error> {
     let mut transaction = pool.begin().await?;
+    let repository = repository_registry::identify(&mut transaction, &fact.repository).await?;
     let inserted = sqlx::query(
-        "insert into release_facts (repository, version, commit_sha, sender, auth_method) \
-         values ($1, $2, $3, $4, $5) on conflict (repository, version) do nothing",
+        "insert into release_facts
+             (repository, version, commit_sha, sender, auth_method, repository_id)
+         values ($1, $2, $3, $4, $5, $6) on conflict (repository_id, version) do nothing",
     )
     .bind(&fact.repository)
     .bind(&fact.version)
     .bind(&fact.commit)
     .bind(&fact.sender)
     .bind(fact.auth_method.as_str())
+    .bind(repository)
     .execute(&mut *transaction)
     .await?;
     if inserted.rows_affected() == 1 {
         sqlx::query(concat!(
-            "insert into repository_current_releases (repository, version, commit_sha, received_at)
-             select repository, version, commit_sha, received_at
-             from release_facts where repository = $1 and version = $2 ",
+            "insert into repository_current_releases
+                 (repository_id, version, commit_sha, received_at)
+             select repository_id, version, commit_sha, received_at
+             from release_facts where repository_id = $1 and version = $2 ",
             keep_newest_release!()
         ))
-        .bind(&fact.repository)
+        .bind(repository)
         .bind(&fact.version)
         .execute(&mut *transaction)
         .await?;
         transaction.commit().await?;
         return Ok(OutcomeKind::Created);
     }
-    transaction.rollback().await?;
 
     // A separate statement sees the winner even if the insert waited for it.
     let stored_commit: String = sqlx::query_scalar(
-        "select commit_sha from release_facts where repository = $1 and version = $2",
+        "select commit_sha from release_facts where repository_id = $1 and version = $2",
     )
-    .bind(&fact.repository)
+    .bind(repository)
     .bind(&fact.version)
-    .fetch_one(pool)
+    .fetch_one(&mut *transaction)
     .await?;
     Ok(if stored_commit.eq_ignore_ascii_case(&fact.commit) {
         OutcomeKind::Unchanged
@@ -530,15 +547,16 @@ pub(crate) async fn record_deployment(
     if target.is_none() {
         return Ok(None);
     }
+    let repository = repository_registry::identify(&mut transaction, &fact.repository).await?;
 
     let current: Option<(Option<String>, Option<String>)> = sqlx::query_as(
         "select version, commit_sha from deployment_events
-         where sender = $1 and target_name = $2 and repository = $3
+         where sender = $1 and target_name = $2 and repository_id = $3
          order by received_at desc, id desc limit 1",
     )
     .bind(&fact.sender)
     .bind(&fact.target)
-    .bind(&fact.repository)
+    .bind(repository)
     .fetch_optional(&mut *transaction)
     .await?;
     let unchanged = current.is_some_and(|(version, commit)| match (version, commit) {
@@ -555,12 +573,13 @@ pub(crate) async fn record_deployment(
         sqlx::query(concat!(
             "with event as (
                  insert into deployment_events
-                     (sender, target_name, repository, version, commit_sha, auth_method)
-                 values ($1, $2, $3, $4, $5, $6)
-                 returning id, sender, target_name, repository, version, commit_sha, received_at)
+                     (sender, target_name, repository, version, commit_sha, auth_method,
+                      repository_id)
+                 values ($1, $2, $3, $4, $5, $6, $7)
+                 returning id, sender, target_name, repository_id, version, commit_sha, received_at)
              insert into repository_current_deployments
-                 (repository, sender, target_name, deployment_event_id, version, commit_sha, received_at)
-             select repository, sender, target_name, id, version, commit_sha, received_at from event ",
+                 (repository_id, sender, target_name, deployment_event_id, version, commit_sha, received_at)
+             select repository_id, sender, target_name, id, version, commit_sha, received_at from event ",
             keep_newest_deployment!()
         ))
         .bind(&fact.sender)
@@ -569,12 +588,75 @@ pub(crate) async fn record_deployment(
         .bind(&fact.version)
         .bind(&fact.commit)
         .bind(fact.auth_method.as_str())
+        .bind(repository)
         .execute(&mut *transaction)
         .await?;
         DeploymentOutcome::Created
     };
     transaction.commit().await?;
     Ok(Some(outcome))
+}
+
+/// Removes the newest records that the ledger keeps for the repositories.
+pub(crate) async fn forget_current_records(
+    connection: &mut PgConnection,
+    repositories: &[i64],
+) -> Result<(), sqlx::Error> {
+    for forgotten in [
+        "delete from repository_current_attestations where repository_id = any($1)",
+        "delete from repository_current_releases where repository_id = any($1)",
+        "delete from repository_current_deployments where repository_id = any($1)",
+    ] {
+        sqlx::query(forgotten)
+            .bind(repositories)
+            .execute(&mut *connection)
+            .await?;
+    }
+    Ok(())
+}
+
+/// Keeps the newest records of a repository, as ingest does record by record.
+pub(crate) async fn keep_current_records(
+    connection: &mut PgConnection,
+    repository: i64,
+) -> Result<(), sqlx::Error> {
+    for kept in [
+        concat!(
+            "insert into repository_current_attestations
+                 (repository_id, execution_points, context, attestation_id, sender, commit_sha,
+                  overall, received_at)
+             select distinct on (execution_points, context)
+                    repository_id, execution_points, context, id, sender, commit_sha, overall,
+                    received_at
+             from attestations where repository_id = $1 and commit_sha is not null
+             order by execution_points, context nulls first, received_at desc, id desc ",
+            keep_newest_attestation!()
+        ),
+        concat!(
+            "insert into repository_current_releases
+                 (repository_id, version, commit_sha, received_at)
+             select repository_id, version, commit_sha, received_at
+             from release_facts where repository_id = $1
+             order by received_at desc, version desc limit 1 ",
+            keep_newest_release!()
+        ),
+        concat!(
+            "insert into repository_current_deployments
+                 (repository_id, sender, target_name, deployment_event_id, version, commit_sha,
+                  received_at)
+             select distinct on (sender, target_name)
+                    repository_id, sender, target_name, id, version, commit_sha, received_at
+             from deployment_events where repository_id = $1
+             order by sender, target_name, received_at desc, id desc ",
+            keep_newest_deployment!()
+        ),
+    ] {
+        sqlx::query(kept)
+            .bind(repository)
+            .execute(&mut *connection)
+            .await?;
+    }
+    Ok(())
 }
 
 pub(crate) async fn register_targets(
@@ -1180,11 +1262,11 @@ const READ_RULE_MEMBERSHIPS: &str = concat!(
 
 macro_rules! latest_check_per_repository {
     () => {
-        "select newest.repository, newest.id, a.rule_sets
-         from (select distinct on (repository) repository, attestation_id as id
+        "select newest.repository_id, newest.id, a.rule_sets
+         from (select distinct on (repository_id) repository_id, attestation_id as id
                from repository_current_attestations
                where execution_points @> array['check']
-               order by repository, received_at desc, attestation_id desc) newest
+               order by repository_id, received_at desc, attestation_id desc) newest
          join attestations a on a.id = newest.id"
     };
 }
@@ -1199,7 +1281,7 @@ const ARCHIVE_STATE: &str = concat!(
     latest_check_per_repository!(),
     r#") a
         cross join lateral jsonb_array_elements(a.rule_sets) as binding
-        where binding->'execution_points' ? 'check' and a.repository in ("#,
+        where binding->'execution_points' ? 'check' and a.repository_id in ("#,
     visible_repositories_sql!("$9", "$10"),
     r#")
     ), set_members as materialized (
@@ -1466,7 +1548,7 @@ pub(crate) async fn registered_rule_versions(
                      and total.rule_version in (versions.version, "#,
             alternate_version!("versions.version"),
             r#")
-                     and total.repository in (select repository from visible)
+                     and total.repository_id in (select repository_id from visible)
                    group by total.execution_point
                ) point
                group by versions.version
@@ -1543,7 +1625,7 @@ macro_rules! rule_set_compliance_query {
             $latest_check,
             "), bindings as (
                  select distinct on (a.id, binding->>'source', binding->>'path', binding->>'id', ",
-            version_key!("binding->>'version'"), ") a.repository, a.id as attestation_id,
+            version_key!("binding->>'version'"), ") a.repository_id, a.id as attestation_id,
                         binding->>'source' as source, binding->>'path' as path,
                         binding->>'id' as id, binding->>'version' as version
                  from latest_check a
@@ -1603,24 +1685,25 @@ pub(crate) async fn rule_set_compliance(
     visible: Visibility,
 ) -> Result<Vec<RuleSetCompliance>, sqlx::Error> {
     sqlx::query_as(concat!(
-        "select repository, version, registered, complete, non_passing_members,
+        "select r.name as repository, version, registered, complete, non_passing_members,
                 (select to_char(min(seen.first_seen_at) at time zone 'utc',
                                 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')
                  from rule_set_versions_seen as seen
-                 where seen.repository = bound.repository
+                 where seen.repository_id = bound.repository_id
                    and (seen.rule_set_source, seen.rule_set_path, seen.rule_set_id) = ($1, $2, $3)
                    and seen.version in (bound.version, ",
         alternate_version!("bound.version"),
         ")) as first_seen_at
          from repository_current_rule_set_completeness as bound
+         join repositories as r on r.id = bound.repository_id
          where (rule_set_source, rule_set_path, rule_set_id) = ($1, $2, $3)
-           and repository in (",
+           and repository_id in (",
         visible_repositories_sql!("$4", "$6"),
         ")
            and ($5::text is null or version in ($5, ",
         alternate_version!("$5"),
         "))
-         order by repository, ",
+         order by r.name, r.id, ",
         version_key!("version")
     ))
     .bind(source)
@@ -1650,15 +1733,15 @@ pub(crate) async fn rule_usage(
         "with visible as materialized (",
         visible_repositories_sql!("$5", "$6"),
         "), latest_check as (
-             select distinct on (c.repository) c.repository, c.attestation_id, c.received_at
+             select distinct on (c.repository_id) c.repository_id, c.attestation_id, c.received_at
              from repository_current_attestations as c
-             join repository_inventory as i on i.repository = c.repository
+             join repository_inventory as i on i.repository_id = c.repository_id
                   and not i.archived and i.gone_at is null
              where 'check' = any(c.execution_points)
-               and c.repository in (select repository from visible)
-             order by c.repository, c.received_at desc, c.attestation_id desc
+               and c.repository_id in (select repository_id from visible)
+             order by c.repository_id, c.received_at desc, c.attestation_id desc
          ), found as (
-             select l.repository, l.attestation_id, l.received_at, r.status,
+             select l.repository_id, l.attestation_id, l.received_at, r.status,
                     coalesce(r.rule_version, '') as version,
                     case when coalesce(r.rule_version, '') = '' then array[]::numeric[]
                          else ",
@@ -1680,9 +1763,9 @@ pub(crate) async fn rule_usage(
         alternate_version!("$4::text"),
         "))
          ), worst as (
-             select distinct on (repository, key) *
+             select distinct on (repository_id, key) *
              from found
-             order by repository, key,
+             order by repository_id, key,
                       array_position(array['ERROR', 'FAIL', 'WARN', 'NOT_RUN', 'PASS'], status),
                       reason nulls last
          ), entries as (
@@ -1710,8 +1793,9 @@ pub(crate) async fn rule_usage(
                                 to_char(ran.version_first_run_at at time zone 'utc',
                                         'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'))
                         order by key, repository collate \"C\")
-                 from (select * from entries
-                       order by key, repository collate \"C\" limit $7) as listed
+                 from (select entries.*, r.name as repository
+                       from entries join repositories as r on r.id = entries.repository_id
+                       order by key, r.name collate \"C\" limit $7) as listed
                  cross join lateral (
                      select min(t.first_run_at) as first_run_at,
                             min(t.first_run_at) filter (where t.rule_version in (
@@ -1719,8 +1803,8 @@ pub(crate) async fn rule_usage(
         alternate_version!("listed.version"),
         ")) as version_first_run_at
                      from rule_result_totals as t
-                     where (t.repository, t.rule_source, t.rule_path, t.rule_local_id)
-                           = (listed.repository, $1, $2, $3)
+                     where (t.repository_id, t.rule_source, t.rule_path, t.rule_local_id)
+                           = (listed.repository_id, $1, $2, $3)
                  ) as ran), '[]'))"
     ))
     .bind(source)
@@ -1739,22 +1823,23 @@ pub(crate) async fn completed_rule_sets(
     visible: Visibility,
 ) -> Result<Vec<CompletedRuleSets>, sqlx::Error> {
     sqlx::query_as(concat!(
-        "select c.repository, json_agg(json_build_object(
+        "select r.name as repository, json_agg(json_build_object(
              'source', c.rule_set_source, 'path', c.rule_set_path, 'id', c.rule_set_id,
              'version', c.version, 'name', coalesce(s.name, c.rule_set_id)
          ) order by c.rule_set_source, c.rule_set_path, c.rule_set_id, ",
         version_key!("c.version"),
         ") as sets
          from repository_current_rule_set_completeness c
+         join repositories r on r.id = c.repository_id
          join rule_set_registrations s
            on (s.source, s.path, s.id) = (c.rule_set_source, c.rule_set_path, c.rule_set_id)
           and s.version in (c.version, ",
         alternate_version!("c.version"),
         ")
-         where c.complete and c.repository in (",
+         where c.complete and c.repository_id in (",
         visible_repositories_sql!("$1", "$2"),
         ")
-         group by c.repository order by c.repository"
+         group by r.id order by r.name, r.id"
     ))
     .bind(visible.viewer)
     .bind(visible.max_age_seconds)
@@ -1777,12 +1862,12 @@ const BOUND_SET_LOCK_KEYS: &str = concat!(
 
 const STORE_COMPLETENESS: &str = rule_set_compliance_query!(
     "",
-    "select repository, id, rule_sets from attestations where id = any($1)",
+    "select repository_id, id, rule_sets from attestations where id = any($1)",
     "",
     "insert into repository_current_rule_set_completeness
-         (repository, rule_set_source, rule_set_path, rule_set_id, version, attestation_id,
+         (repository_id, rule_set_source, rule_set_path, rule_set_id, version, attestation_id,
           registered, complete, non_passing_members)
-     select repository, source, path, id, version, attestation_id, registered, complete,
+     select repository_id, source, path, id, version, attestation_id, registered, complete,
             non_passing_members::jsonb
      from compliance"
 );
@@ -1791,7 +1876,7 @@ const STORE_COMPLETENESS: &str = rule_set_compliance_query!(
 const COMPLETE_REGISTERED_SET: &str = rule_set_compliance_query!(
     "",
     concat!(
-        "select a.repository, a.id, a.rule_sets from attestations a
+        "select a.repository_id, a.id, a.rule_sets from attestations a
          where a.id in (
              select attestation_id from repository_current_rule_set_completeness
              where (rule_set_source, rule_set_path, rule_set_id) = ($1, $2, $3)
@@ -1809,8 +1894,8 @@ const COMPLETE_REGISTERED_SET: &str = rule_set_compliance_query!(
      set registered = k.registered, complete = k.complete,
          non_passing_members = k.non_passing_members::jsonb
      from compliance k
-     where (c.repository, c.rule_set_source, c.rule_set_path, c.rule_set_id, c.version,
-            c.attestation_id) = (k.repository, k.source, k.path, k.id, k.version, k.attestation_id)"
+     where (c.repository_id, c.rule_set_source, c.rule_set_path, c.rule_set_id, c.version,
+            c.attestation_id) = (k.repository_id, k.source, k.path, k.id, k.version, k.attestation_id)"
 );
 
 /// Keeps the completeness of the Rule Sets bound in the newest check attestation of the
@@ -1819,8 +1904,8 @@ pub(crate) async fn record_rule_set_completeness(
     connection: &mut PgConnection,
     attestation_id: Uuid,
 ) -> Result<(), sqlx::Error> {
-    let repository: Option<String> = sqlx::query_scalar(
-        "select repository from attestations
+    let repository: Option<i64> = sqlx::query_scalar(
+        "select repository_id from attestations
          where id = $1 and commit_sha is not null and execution_points @> array['check']",
     )
     .bind(attestation_id)
@@ -1833,7 +1918,7 @@ pub(crate) async fn record_rule_set_completeness(
         .bind(attestation_id)
         .execute(&mut *connection)
         .await?;
-    refresh_rule_set_completeness(connection, &repository).await
+    refresh_rule_set_completeness(connection, repository).await
 }
 
 // Replaces the rows of a repository with those of its newest check attestation unless they are
@@ -1841,15 +1926,15 @@ pub(crate) async fn record_rule_set_completeness(
 // of the repository commits second see the other.
 pub async fn refresh_rule_set_completeness(
     connection: &mut PgConnection,
-    repository: &str,
+    repository: i64,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query("select pg_advisory_xact_lock(hashtextextended('completeness/' || $1, 0))")
+    sqlx::query("select pg_advisory_xact_lock(hashtextextended('completeness/' || $1::bigint, 0))")
         .bind(repository)
         .execute(&mut *connection)
         .await?;
     let newest: Option<Uuid> = sqlx::query_scalar(
         "select attestation_id from repository_current_attestations
-         where repository = $1 and execution_points @> array['check']
+         where repository_id = $1 and execution_points @> array['check']
          order by received_at desc, attestation_id desc limit 1",
     )
     .bind(repository)
@@ -1863,7 +1948,7 @@ pub async fn refresh_rule_set_completeness(
              select 1 from repository_current_rule_set_completeness c
              join attestations kept on kept.id = c.attestation_id
              join attestations newest on newest.id = $2
-             where c.repository = $1
+             where c.repository_id = $1
                and (kept.received_at, kept.id) >= (newest.received_at, newest.id))",
     )
     .bind(repository)
@@ -1873,13 +1958,13 @@ pub async fn refresh_rule_set_completeness(
     if kept {
         return Ok(());
     }
-    store_rule_set_completeness(connection, &[repository.to_owned()], &[newest]).await
+    store_rule_set_completeness(connection, &[repository], &[newest]).await
 }
 
 // Locks the bound sets of the attestations, then replaces the rows of the repositories with theirs.
 async fn store_rule_set_completeness(
     connection: &mut PgConnection,
-    repositories: &[String],
+    repositories: &[i64],
     attestations: &[Uuid],
 ) -> Result<(), sqlx::Error> {
     let keys: Vec<String> = sqlx::query_scalar(BOUND_SET_LOCK_KEYS)
@@ -1892,10 +1977,12 @@ async fn store_rule_set_completeness(
             .execute(&mut *connection)
             .await?;
     }
-    sqlx::query("delete from repository_current_rule_set_completeness where repository = any($1)")
-        .bind(repositories)
-        .execute(&mut *connection)
-        .await?;
+    sqlx::query(
+        "delete from repository_current_rule_set_completeness where repository_id = any($1)",
+    )
+    .bind(repositories)
+    .execute(&mut *connection)
+    .await?;
     sqlx::query(STORE_COMPLETENESS)
         .bind(attestations)
         .execute(connection)
@@ -1908,20 +1995,19 @@ async fn store_rule_set_completeness(
 /// the locks of an ingest of the repositories, every lock of one kind before the next, in order.
 pub async fn recompute_rule_set_completeness(
     connection: &mut PgConnection,
-    repositories: &[String],
+    repositories: &[i64],
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "select pg_advisory_xact_lock(hashtextextended('completeness/' || repository, 0))
-         from (select distinct repository from unnest($1::text[]) as r(repository)
-               order by repository) as locked",
+        "select pg_advisory_xact_lock(hashtextextended('completeness/' || id, 0))
+         from (select distinct id from unnest($1::bigint[]) as id order by id) as locked",
     )
     .bind(repositories)
     .execute(&mut *connection)
     .await?;
     let newest: Vec<Uuid> = sqlx::query_scalar(
-        "select distinct on (repository) attestation_id from repository_current_attestations
-         where repository = any($1) and execution_points @> array['check']
-         order by repository, received_at desc, attestation_id desc",
+        "select distinct on (repository_id) attestation_id from repository_current_attestations
+         where repository_id = any($1) and execution_points @> array['check']
+         order by repository_id, received_at desc, attestation_id desc",
     )
     .bind(repositories)
     .fetch_all(&mut *connection)
@@ -1932,7 +2018,7 @@ pub async fn recompute_rule_set_completeness(
 // The repositories whose kept rows rest on a result of the rule version $1 to $4, where the set is
 // unregistered, so that a registration of it that commits first is seen, or has the rule as member.
 const REPOSITORIES_REPORTING_RULE: &str = concat!(
-    "select distinct c.repository from repository_current_rule_set_completeness c
+    "select distinct c.repository_id from repository_current_rule_set_completeness c
      where exists (
          select from attestation_results r
          where r.attestation_id = c.attestation_id
@@ -1948,7 +2034,7 @@ const REPOSITORIES_REPORTING_RULE: &str = concat!(
     alternate_version!("c.version"),
     ")
            and (member->>'source', member->>'path', member->>'id') = ($1, $2, $3)))
-     order by c.repository"
+     order by c.repository_id"
 );
 
 // Runs in the transaction that registers the rule version, which holds its lock: an ingest that
@@ -1958,7 +2044,7 @@ async fn recompute_for_registered_rule(
     rule: &Rule,
     config: &OverviewConfig,
 ) -> Result<(), sqlx::Error> {
-    let repositories: Vec<String> = sqlx::query_scalar(REPOSITORIES_REPORTING_RULE)
+    let repositories: Vec<i64> = sqlx::query_scalar(REPOSITORIES_REPORTING_RULE)
         .bind(&rule.source)
         .bind(&rule.path)
         .bind(&rule.id)
@@ -1998,7 +2084,7 @@ macro_rules! latest_commit_check_sql {
             "select ",
             $columns,
             " from attestations
-             where (repository, commit_sha) = (",
+             where (repository_id, commit_sha) = (",
             $key,
             ")
                and execution_points @> array['check']
@@ -2013,10 +2099,10 @@ macro_rules! commit_evidence_query {
         rule_set_compliance_query!(
             $prefix,
             concat!(
-                "select k.repository, k.commit_sha, a.* from evidence_keys k cross join lateral (",
+                "select k.repository_id, k.commit_sha, a.* from evidence_keys k cross join lateral (",
                 latest_commit_check_sql!(
                     "id, overall, received_at, sender, rule_sets, document->>'auth_method' as auth_method",
-                    "k.repository, k.commit_sha"
+                    "k.repository_id, k.commit_sha"
                 ),
                 ") a"
             ),
@@ -2038,11 +2124,11 @@ pub(crate) struct CommitEvidence {
 
 pub(crate) async fn commit_evidence(
     pool: &PgPool,
-    repository: &str,
+    repository: i64,
     commit: &str,
 ) -> Result<Option<CommitEvidence>, sqlx::Error> {
     sqlx::query_as(commit_evidence_query!(
-        "evidence_keys as (select $1::text as repository, $2::text as commit_sha), ",
+        "evidence_keys as (select $1::bigint as repository_id, $2::text as commit_sha), ",
         concat!(r#"select id::text as id, overall, sender, auth_method,
                   to_char(received_at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as received_at,
                   coalesce((
@@ -2063,6 +2149,8 @@ pub(crate) async fn commit_evidence(
 
 #[derive(Serialize, FromRow)]
 pub(crate) struct Release {
+    #[serde(skip)]
+    repository_id: i64,
     repository: String,
     version: String,
     commit: String,
@@ -2080,12 +2168,12 @@ pub(crate) struct Release {
 // together.
 const RELEASE_VERDICTS: &str = rule_set_compliance_query!(
     "verdict_releases as (
-         select distinct repository, commit_sha, day
-         from unnest($1::text[], $2::text[], $3::date[]) as v(repository, commit_sha, day)
-     ), evidence_keys as (select distinct repository, commit_sha from verdict_releases), ",
+         select distinct repository_id, commit_sha, day
+         from unnest($1::bigint[], $2::text[], $3::date[]) as v(repository_id, commit_sha, day)
+     ), evidence_keys as (select distinct repository_id, commit_sha from verdict_releases), ",
     concat!(
-        "select k.repository, k.commit_sha, a.* from evidence_keys k cross join lateral (",
-        latest_commit_check_sql!("id, rule_sets", "k.repository, k.commit_sha"),
+        "select k.repository_id, k.commit_sha, a.* from evidence_keys k cross join lateral (",
+        latest_commit_check_sql!("id, rule_sets", "k.repository_id, k.commit_sha"),
         ") a"
     ),
     "",
@@ -2094,7 +2182,7 @@ const RELEASE_VERDICTS: &str = rule_set_compliance_query!(
 
 #[derive(FromRow)]
 struct VerdictRow {
-    repository: String,
+    repository_id: i64,
     commit_sha: String,
     day: chrono::NaiveDate,
     not_knowable: bool,
@@ -2144,16 +2232,14 @@ fn unknown_verdict() -> Value {
 /// verdict that says nothing.
 pub(crate) async fn commit_verdict(
     pool: &PgPool,
-    repository: Option<&str>,
+    repository: Option<i64>,
     commit: &str,
     day: chrono::NaiveDate,
 ) -> Result<Value, sqlx::Error> {
     let row = match repository {
-        Some(repository) => {
-            verdict_rows(pool, &[repository.to_owned()], &[commit.to_owned()], &[day])
-                .await?
-                .pop()
-        }
+        Some(repository) => verdict_rows(pool, &[repository], &[commit.to_owned()], &[day])
+            .await?
+            .pop(),
         None => None,
     };
     let next = match (repository, &row) {
@@ -2177,11 +2263,11 @@ pub(crate) async fn commit_verdict(
 
 /// The next day on which the requirements of the repository change, with its changes and the state
 /// of the verdict of the commit then, or null without one.
-async fn next_verdict(pool: &PgPool, repository: &str, commit: &str) -> Result<Value, sqlx::Error> {
+async fn next_verdict(pool: &PgPool, repository: i64, commit: &str) -> Result<Value, sqlx::Error> {
     let Some((date, changes)) = policy_changes::next(pool, repository).await? else {
         return Ok(Value::Null);
     };
-    let commits = [(repository.to_owned(), commit.to_owned(), date)];
+    let commits = [(repository, commit.to_owned(), date)];
     let verdicts = verdicts(pool, &commits, false).await?;
     Ok(verdicts.first().map_or(Value::Null, |verdict| {
         serde_json::json!({ "date": date, "state": verdict["state"], "changes": changes })
@@ -2191,7 +2277,7 @@ async fn next_verdict(pool: &PgPool, repository: &str, commit: &str) -> Result<V
 /// The verdict of each `(repository, commit, day)`, evaluated for all of them together.
 async fn verdict_rows(
     executor: impl PgExecutor<'_>,
-    repositories: &[String],
+    repositories: &[i64],
     commits: &[String],
     days: &[chrono::NaiveDate],
 ) -> Result<Vec<VerdictRow>, sqlx::Error> {
@@ -2207,26 +2293,21 @@ async fn verdict_rows(
 /// once, with the list of the required Rule Sets behind it when `with_sets`.
 pub(crate) async fn verdicts(
     executor: impl PgExecutor<'_>,
-    commits: &[(String, String, chrono::NaiveDate)],
+    commits: &[(i64, String, chrono::NaiveDate)],
     with_sets: bool,
 ) -> Result<Vec<Value>, sqlx::Error> {
-    let repositories: Vec<String> = commits.iter().map(|commit| commit.0.clone()).collect();
+    let repositories: Vec<i64> = commits.iter().map(|commit| commit.0).collect();
     let shas: Vec<String> = commits.iter().map(|commit| commit.1.clone()).collect();
     let days: Vec<chrono::NaiveDate> = commits.iter().map(|commit| commit.2).collect();
     let rows = verdict_rows(executor, &repositories, &shas, &days).await?;
-    let rows: HashMap<(&str, &str, chrono::NaiveDate), &VerdictRow> = rows
+    let rows: HashMap<(i64, &str, chrono::NaiveDate), &VerdictRow> = rows
         .iter()
-        .map(|row| {
-            (
-                (row.repository.as_str(), row.commit_sha.as_str(), row.day),
-                row,
-            )
-        })
+        .map(|row| ((row.repository_id, row.commit_sha.as_str(), row.day), row))
         .collect();
     Ok(commits
         .iter()
         .map(|(repository, commit, day)| {
-            rows.get(&(repository.as_str(), commit.as_str(), *day))
+            rows.get(&(*repository, commit.as_str(), *day))
                 .map_or_else(unknown_verdict, |row| row.verdict(with_sets))
         })
         .collect())
@@ -2242,13 +2323,7 @@ pub(crate) async fn add_release_verdicts<'a>(
     let mut releases: Vec<&mut Release> = releases.into_iter().collect();
     let commits: Vec<_> = releases
         .iter()
-        .map(|release| {
-            (
-                release.repository.clone(),
-                release.commit.clone(),
-                release.day,
-            )
-        })
+        .map(|release| (release.repository_id, release.commit.clone(), release.day))
         .collect();
     let verdicts = verdicts(pool, &commits, with_sets).await?;
     for (release, verdict) in releases.iter_mut().zip(verdicts) {
@@ -2292,11 +2367,13 @@ pub(crate) async fn release_detail(
     visible: Visibility,
 ) -> Result<Option<ReleaseDetail>, sqlx::Error> {
     let release: Option<Release> = sqlx::query_as(concat!(
-        r#"select repository, version, commit_sha as commit, sender, auth_method,
+        r#"select repository_id, r.name as repository, version, commit_sha as commit, sender, auth_method,
                   to_char(received_at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as received_at,
                   received_at::date as day
-           from release_facts where repository = $1 and version = $2 and repository in ("#,
-        visible_repositories_sql!("$3", "$4"),
+           from release_facts join repositories as r on r.id = repository_id
+           where repository_id = (select repository_id from repository_names where name = $1)
+             and version = $2 and repository_id in ("#,
+        named_repositories_sql!("$3", "$4", "true"),
         r#")"#
     ))
     .bind(repository)
@@ -2310,7 +2387,7 @@ pub(crate) async fn release_detail(
     };
     let mut release = release;
     add_release_verdicts(pool, [&mut release], true).await?;
-    let evidence = commit_evidence(pool, repository, &release.commit).await?;
+    let evidence = commit_evidence(pool, release.repository_id, &release.commit).await?;
     Ok(Some(ReleaseDetail { release, evidence }))
 }
 
@@ -2333,6 +2410,37 @@ macro_rules! evidence_summary_sql {
     };
 }
 
+// The release that a cursor names among those the viewer may read and the filter selects. A deleted
+// repository can share its name with the one that took it. The older release of the two then
+// continues the page, so that none is read twice.
+macro_rules! release_cursor_sql {
+    ($name:literal, $version:literal, $filter:literal, $viewer:literal, $max_age:literal) => {
+        concat!(
+            "select f.received_at, n.name, f.version
+             from release_facts as f join repositories as n on n.id = f.repository_id
+             where f.version = ",
+            $version,
+            "
+               and (n.name = ",
+            $name,
+            " or f.repository_id = (
+                       select repository_id from repository_names where name = ",
+            $name,
+            "))
+               and (cardinality(",
+            $filter,
+            "::text[]) = 0 or f.repository_id in (
+                       select repository_id from repository_names where name = any(",
+            $filter,
+            ")))
+               and f.repository_id in (",
+            named_repositories_sql!($viewer, $max_age, "true"),
+            ")
+             order by f.received_at limit 1"
+        )
+    };
+}
+
 macro_rules! release_page_query {
     ($candidates:expr) => {
         commit_evidence_query!(
@@ -2341,8 +2449,7 @@ macro_rules! release_page_query {
                  page as (
                      select * from candidates r
                      where ($2::text is null or (r.received_at, r.repository, r.version) < (
-                         select received_at, repository, version
-                         from release_facts where repository = $2 and version = $3
+                         ", release_cursor_sql!("$2", "$3", "$1", "$8", "$9"), "
                      ))
                      and (cardinality($5::text[]) = 0 or r.sender = any($5))
                      and ($7::jsonb is null or exists (
@@ -2355,17 +2462,17 @@ macro_rules! release_page_query {
                          )
                      ))
                      and case when cardinality($6::text[]) = 0 then true
-                         else coalesce((", latest_commit_check_sql!("overall", "r.repository, r.commit_sha"),
+                         else coalesce((", latest_commit_check_sql!("overall", "r.repository_id, r.commit_sha"),
                          "), 'none') = any($6) end
                      order by r.received_at desc, r.repository desc, r.version desc
                      limit $4
-                 ), evidence_keys as (select distinct repository, commit_sha from page), "
+                 ), evidence_keys as (select distinct repository_id, commit_sha from page), "
             ),
-            concat!(r#"select r.repository, r.version, r.commit_sha as commit, r.sender, r.auth_method,
+            concat!(r#"select r.repository_id, r.repository, r.version, r.commit_sha as commit, r.sender, r.auth_method,
                       to_char(r.received_at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as received_at,
                       r.received_at::date as day,
                       "#, evidence_summary_sql!(),
-                " from page r left join latest_check a using (repository, commit_sha)
+                " from page r left join latest_check a using (repository_id, commit_sha)
                   order by r.received_at desc, r.repository desc, r.version desc"
             )
         )
@@ -2396,15 +2503,15 @@ pub(crate) async fn release_page(
 ) -> Result<Option<Vec<ReleaseSummary>>, sqlx::Error> {
     if let Some((repository, version)) = before {
         let exists: bool = sqlx::query_scalar(concat!(
-            "select exists(select from release_facts
-             where repository = $1 and version = $2 and repository in (",
-            visible_repositories_sql!("$3", "$4"),
-            "))"
+            "select exists(",
+            release_cursor_sql!("$1", "$2", "$5", "$3", "$4"),
+            ")"
         ))
         .bind(repository)
         .bind(version)
         .bind(visible.viewer)
         .bind(visible.max_age_seconds)
+        .bind(&filters.repositories)
         .fetch_one(pool)
         .await?;
         if !exists {
@@ -2414,17 +2521,26 @@ pub(crate) async fn release_page(
     let query = match list {
         ReleaseList::History => {
             release_page_query!(concat!(
-                "select * from release_facts
-             where repository = ($1::text[])[1] and repository in (",
-                visible_repositories_sql!("$8", "$9"),
+                "select f.repository_id, n.name as repository, f.version, f.commit_sha, f.sender,
+                        f.auth_method, f.received_at
+                 from release_facts as f join repositories as n on n.id = f.repository_id
+                 where f.repository_id = (select repository_id from repository_names
+                                          where name = ($1::text[])[1])
+                   and f.repository_id in (",
+                named_repositories_sql!("$8", "$9", "true"),
                 ")"
             ))
         }
         ReleaseList::Latest => release_page_query!(concat!(
-            "select r.* from repository_current_releases c
-             join release_facts r using (repository, version)
-             where (cardinality($1::text[]) = 0 or repository = any($1)) and repository in (",
-            visible_repositories_sql!("$8", "$9"),
+            "select f.repository_id, n.name as repository, f.version, f.commit_sha, f.sender,
+                    f.auth_method, f.received_at
+             from repository_current_releases as c
+             join release_facts as f using (repository_id, version)
+             join repositories as n on n.id = f.repository_id
+             where (cardinality($1::text[]) = 0 or f.repository_id in (
+                       select repository_id from repository_names where name = any($1)))
+               and f.repository_id in (",
+            named_repositories_sql!("$8", "$9", "cardinality($1::text[]) > 0"),
             ")"
         )),
     };
@@ -2456,6 +2572,8 @@ pub(crate) async fn release_page(
 pub(crate) struct Deployment {
     id: String,
     target: Json<Value>,
+    #[serde(skip)]
+    repository_id: i64,
     repository: String,
     version: Option<String>,
     reported_commit: Option<String>,
@@ -2483,7 +2601,7 @@ pub(crate) async fn add_deployment_verdicts<'a>(
         .iter()
         .filter_map(|deployment| {
             let commit = deployment.commit.clone()?;
-            Some((deployment.repository.clone(), commit, deployment.day))
+            Some((deployment.repository_id, commit, deployment.day))
         })
         .collect();
     let verdicts = verdicts(pool, &commits, false).await?;
@@ -2515,8 +2633,10 @@ pub(crate) async fn deployment_page(
     if let Some(id) = before {
         let exists: bool = sqlx::query_scalar(concat!(
             "select exists(select from deployment_events
-             where id = $1 and ($2::text is null or repository = $2) and repository in (",
-            visible_repositories_sql!("$3", "$4"),
+             where id = $1 and ($2::text is null or repository_id = (
+                       select repository_id from repository_names where name = $2))
+               and repository_id in (",
+            named_repositories_sql!("$3", "$4", "$2::text is not null"),
             "))"
         ))
         .bind(id)
@@ -2533,12 +2653,14 @@ pub(crate) async fn deployment_page(
     // Select current events before the cursor, and resolve only the requested page.
     sqlx::query_as(commit_evidence_query!(
         concat!("current_events as (
-             select c.deployment_event_id as id, c.sender, c.target_name, c.repository,
+             select c.deployment_event_id as id, c.sender, c.target_name, c.repository_id,
                     c.version, c.commit_sha, e.auth_method, c.received_at
              from repository_current_deployments c
              join deployment_events e on e.id = c.deployment_event_id
-             where ($1::text is null or c.repository = $1) and c.repository in (",
-             visible_repositories_sql!("$4", "$5"),
+             where ($1::text is null or c.repository_id = (
+                       select repository_id from repository_names where name = $1))
+               and c.repository_id in (",
+             named_repositories_sql!("$4", "$5", "$1::text is not null"),
              ")
          ), page as (
              select * from current_events
@@ -2547,16 +2669,16 @@ pub(crate) async fn deployment_page(
              ))
              order by received_at desc, id desc limit $3
          ), resolved as (
-             select p.id, p.sender, p.target_name, p.repository, p.version, p.received_at,
+             select p.id, p.sender, p.target_name, p.repository_id, p.version, p.received_at,
                     p.auth_method, p.commit_sha as reported_commit,
                     coalesce(p.commit_sha, r.commit_sha) as commit_sha
-             from page p left join release_facts r using (repository, version)
+             from page p left join release_facts r using (repository_id, version)
          ), evidence_keys as (
-             select distinct repository, commit_sha from resolved where commit_sha is not null
+             select distinct repository_id, commit_sha from resolved where commit_sha is not null
          ), "),
         concat!(
             r#"select d.id::text as id, json_build_object('owner', d.sender, 'name', d.target_name) as target,
-                      d.repository, d.version, d.reported_commit, d.commit_sha as commit,
+                      d.repository_id, n.name as repository, d.version, d.reported_commit, d.commit_sha as commit,
                       to_char(d.received_at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as received_at,
                       d.received_at::date as day, d.sender, d.auth_method,
                       case when d.commit_sha is null then 'release_not_recorded'
@@ -2564,7 +2686,7 @@ pub(crate) async fn deployment_page(
                            else 'evidence' end as state,
                       "#,
             evidence_summary_sql!(),
-            " from resolved d left join latest_check a using (repository, commit_sha)
+            " from resolved d join repositories n on n.id = d.repository_id left join latest_check a using (repository_id, commit_sha)
               order by d.received_at desc, d.id desc"
         )
     ))
@@ -2666,7 +2788,8 @@ macro_rules! summary_query {
         concat!(
             "select a.id::text as id, \
              to_char(a.received_at at time zone 'utc', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') as received_at, \
-             a.sender, a.repository, a.commit_sha as \"commit\", a.execution_points, a.overall, \
+             a.sender, (select name from repositories where id = a.repository_id) as repository, \
+             a.commit_sha as \"commit\", a.execution_points, a.overall, \
              (select count(*) from attestation_results r \
               where r.attestation_id = a.id and r.status = 'WARN') as warn_count, \
              (select count(*) from attestation_results r \
@@ -2690,7 +2813,7 @@ macro_rules! auth_method_column {
 macro_rules! linked_commit_column {
     () => {
         ", (select l.commit_sha from commit_links l
-            where l.run_id = a.run_id and l.repository = a.repository and l.sender = a.sender
+            where l.run_id = a.run_id and l.repository_id = a.repository_id and l.sender = a.sender
             order by l.id desc limit 1) as linked_commit"
     };
 }
@@ -2701,12 +2824,12 @@ pub async fn latest_attestations(
 ) -> Result<Vec<Summary>, sqlx::Error> {
     sqlx::query_as(summary_query!(
         concat!(
-            "(select attestation_id as id, received_at, sender, repository, commit_sha, \
+            "(select attestation_id as id, received_at, sender, repository_id, commit_sha, \
                      execution_points, overall, context \
-              from repository_current_attestations where repository in (",
+              from repository_current_attestations where repository_id in (",
             visible_repositories_sql!("$1", "$2"),
             ")) a \
-             order by a.repository, a.execution_points, a.context nulls first"
+             order by repository, a.execution_points, a.context nulls first"
         ),
         ", a.context"
     ))
@@ -2723,8 +2846,9 @@ macro_rules! newest_by_point_winners {
          from attestations a \
          cross join lateral unnest(case when cardinality(a.execution_points) = 0 \
              then array[null::text] else a.execution_points end) as p(point) \
-         where a.repository = $1 and $1 in (",
-            visible_repositories_sql!("$2", "$3"),
+         where a.repository_id = (select repository_id from repository_names where name = $1) \
+           and a.repository_id in (",
+            named_repositories_sql!("$2", "$3", "true"),
             ") \
          order by a.context nulls first, p.point nulls first, a.received_at desc, a.id desc"
         )
@@ -2791,8 +2915,10 @@ macro_rules! history_attestations {
     () => {
         concat!(
             "select * from attestations where ($1::uuid is null or id < $1) \
-          and ($2::text is null or repository = $2) and repository in (",
-            visible_repositories_sql!("$8", "$9"),
+          and ($2::text is null or repository_id = ( \
+              select repository_id from repository_names where name = $2)) \
+          and repository_id in (",
+            named_repositories_sql!("$8", "$9", "$2::text is not null"),
             ") \
           and (cardinality($3::text[]) = 0 or sender = any($3)) \
           and (cardinality($4::text[]) = 0 or overall = any($4)) \
@@ -2802,7 +2928,8 @@ macro_rules! history_attestations {
               select 1 from jsonb_array_elements($6) as search(terms) \
               where not exists ( \
                   select 1 from jsonb_array_elements_text(search.terms) as search_term(term) \
-                  where strpos(repository, lower(term)) = 0 \
+                  where strpos((select name from repositories where id = repository_id), \
+                               lower(term)) = 0 \
                     and strpos(lower(sender), lower(term)) = 0 \
               ) \
           )) \
@@ -2815,10 +2942,10 @@ macro_rules! history_attestations {
                 and ($14::text is null or r.status = $14) \
               limit 1 \
           )) \
-          and ($15::text is null or repository in ( \
-              select repository from repository_inventory \
+          and ($15::text is null or repository_id in ( \
+              select repository_id from repository_inventory \
               where (platform, host, owner) = ($15, $16, $17))) \
-          and (not $18::boolean or repository in (",
+          and (not $18::boolean or repository_id in (",
             pushable_repositories_sql!("$8", "$9"),
             ")) \
           and ($19::date is null or ( \
@@ -2911,7 +3038,7 @@ pub(crate) async fn attestation_count(
 
 pub(crate) async fn commit_attestations(
     pool: &PgPool,
-    repository: &str,
+    repository: i64,
     commit: &str,
 ) -> Result<Vec<CommitAttestation>, sqlx::Error> {
     let rows = sqlx::query(summary_query!(
@@ -2920,12 +3047,12 @@ pub(crate) async fn commit_attestations(
             linked_commit_column!(),
             " from attestations a where a.id in (
                   select reported.id from attestations reported
-                  where reported.repository = $1 and reported.commit_sha = $2
+                  where reported.repository_id = $1 and reported.commit_sha = $2
                   union
                   select linked.id from commit_links l
                   join attestations linked on linked.run_id = l.run_id
-                   and linked.repository = l.repository and linked.sender = l.sender
-                  where l.repository = $1 and l.commit_sha = $2)) resolved
+                   and linked.repository_id = l.repository_id and linked.sender = l.sender
+                  where l.repository_id = $1 and l.commit_sha = $2)) resolved
               where commit_sha = $2 or linked_commit = $2
               order by id desc limit 100) a order by a.id desc"
         ),
@@ -2959,15 +3086,15 @@ pub(crate) async fn commit_attestations(
 /// JSON array of the push records read (CON-0040).
 pub(crate) async fn commit_pushes(
     pool: &PgPool,
-    repository: &str,
+    repository: i64,
     commit: &str,
 ) -> Result<Value, sqlx::Error> {
     sqlx::query_scalar(
         "with matched as (
-             select p.id, p.received_at, p.sender, p.truncated, p.run_id, p.repository
+             select p.id, p.received_at, p.sender, p.truncated, p.run_id, p.repository_id
              from pushes p
              where p.id in (select c.push_id from push_commits c
-                            where c.repository = $1 and c.commit_sha = $2)
+                            where c.repository_id = $1 and c.commit_sha = $2)
              order by p.received_at desc, p.id desc limit 3
          )
          select coalesce(jsonb_agg(jsonb_build_object(
@@ -2979,7 +3106,7 @@ pub(crate) async fn commit_pushes(
                                            'execution_points', a.execution_points,
                                            'overall', a.overall)
                  from attestations a
-                 where a.run_id = m.run_id and a.repository = m.repository and a.sender = m.sender
+                 where a.run_id = m.run_id and a.repository_id = m.repository_id and a.sender = m.sender
                  order by a.id desc limit 1),
              'ref_updates', (
                  select jsonb_agg(jsonb_build_object(
@@ -2987,7 +3114,7 @@ pub(crate) async fn commit_pushes(
                      'check', (
                          select jsonb_build_object('id', a.id::text, 'overall', a.overall)
                          from attestations a
-                         where a.repository = m.repository and a.commit_sha = u.new_sha
+                         where a.repository_id = m.repository_id and a.commit_sha = u.new_sha
                            and 'check' = any(a.execution_points)
                          order by a.received_at desc, a.id desc limit 1)
                  ) order by u.position)
@@ -3005,12 +3132,12 @@ pub(crate) async fn commit_pushes(
                                     count(*) filter (where a.overall <> 'PASS') as not_passed
                              from commit_links l
                              join attestations a on a.run_id = l.run_id
-                              and a.repository = l.repository and a.sender = l.sender
+                              and a.repository_id = l.repository_id and a.sender = l.sender
                              cross join unnest(a.execution_points) as points(point)
                              where l.push_id = m.id and l.commit_sha = c.commit_sha
                                and l.id = (select max(newest.id) from commit_links newest
                                            where newest.run_id = a.run_id
-                                             and newest.repository = a.repository
+                                             and newest.repository_id = a.repository_id
                                              and newest.sender = a.sender)
                              group by point
                          ) runs
@@ -3033,8 +3160,8 @@ pub async fn attestation(
 ) -> Result<Option<StoredAttestation>, sqlx::Error> {
     let attestation = sqlx::query(summary_query!(
         concat!(
-            "attestations a where a.id = $1 and a.repository in (",
-            visible_repositories_sql!("$2", "$3"),
+            "attestations a where a.id = $1 and a.repository_id in (",
+            named_repositories_sql!("$2", "$3", "true"),
             ")"
         ),
         linked_commit_column!(),

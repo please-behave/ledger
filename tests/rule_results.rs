@@ -100,7 +100,7 @@ async fn read_json(address: SocketAddr, path: String) -> (u16, Value) {
 
 async fn days(pool: &PgPool) -> Vec<DailyRow> {
     sqlx::query_as(
-        "select repository, day::text as day, rule_source, rule_local_id,
+        "select (select name from repositories where id = repository_id) as repository, day::text as day, rule_source, rule_local_id,
                 rule_version || '@' || execution_point as version_and_point, runs,
                 array[pass_count, fail_count, error_count, not_run_count, warn_count] as statuses,
                 array[duration_sum_ms, duration_count, duration_max_ms] as durations
@@ -117,7 +117,7 @@ async fn totals(pool: &PgPool) -> Vec<Total> {
         "select rule_local_id, rule_version, execution_point, runs, failures,
                 last_failure_at is not null
          from rule_result_totals
-         order by repository, rule_source, rule_path, rule_local_id, rule_version, execution_point",
+         order by repository_id, rule_source, rule_path, rule_local_id, rule_version, execution_point",
     )
     .fetch_all(pool)
     .await
@@ -424,13 +424,17 @@ async fn the_rule_read_counts_runs_in_visible_repositories() {
         envelope(hidden, &["pre-commit"], &[result("FAIL", "1.0", None)]),
     )
     .await;
-    sqlx::query("delete from repository_access_users where name = 'hidden'")
-        .execute(&pool)
-        .await
-        .expect("hide a repository");
+    sqlx::query(
+        "delete from repository_access_users where repository_id = (
+             select repository_id from repository_inventory where name = 'hidden')",
+    )
+    .execute(&pool)
+    .await
+    .expect("hide a repository");
     let last_failure: String = sqlx::query_scalar(
         r#"select to_char(last_failure_at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
-           from rule_result_totals where repository = $1"#,
+           from rule_result_totals join repositories on id = repository_id
+           where name = $1"#,
     )
     .bind(other)
     .fetch_one(&pool)

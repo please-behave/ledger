@@ -21,11 +21,11 @@ pub(crate) async fn read(
         "with visible as (",
         visible_repositories_sql!("$4", "$5"),
         "), repositories as (
-             select platform, host, owner, name, repository,
+             select platform, host, owner, repository_id,
                     archived or gone_at is not null as archived, fork
              from repository_inventory
              where (platform, host, owner) = ($1, $2, $3)
-               and repository in (select repository from visible)
+               and repository_id in (select repository_id from visible)
          ), ",
         include_str!("policy_members.sql"),
         ", ",
@@ -35,7 +35,7 @@ pub(crate) async fn read(
              -- scan all stages from a few hundred repositories on.
              select s.*
              from repository_policy_requirement_stages as s
-             where s.repository = any (array(select repository from repositories where not archived))
+             where s.repository_id = any (array(select repository_id from repositories where not archived))
          ), ",
         include_str!("policy_assignment_state.sql"),
         ", ",

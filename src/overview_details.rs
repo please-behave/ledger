@@ -79,15 +79,15 @@ pub(crate) async fn failed_rules(
 /// The repositories and Rule Sets of failing policy reasons, one per position.
 #[derive(Default)]
 pub(crate) struct FailingSets {
-    repositories: Vec<String>,
+    repositories: Vec<i64>,
     sources: Vec<String>,
     paths: Vec<String>,
     ids: Vec<String>,
 }
 
 impl FailingSets {
-    pub(crate) fn push(&mut self, repository: &str, source: &str, path: &str, id: &str) {
-        self.repositories.push(repository.to_owned());
+    pub(crate) fn push(&mut self, repository: i64, source: &str, path: &str, id: &str) {
+        self.repositories.push(repository);
         self.sources.push(source.to_owned());
         self.paths.push(path.to_owned());
         self.ids.push(id.to_owned());
@@ -108,13 +108,13 @@ impl FailingSets {
                     jsonb_array_length(bound.non_passing_members)::bigint as total,
                     jsonb_path_query_array(bound.non_passing_members, '$[0 to $last]',
                                            jsonb_build_object('last', $5::integer - 1)) as entries
-             from unnest($1::text[], $2::text[], $3::text[], $4::text[]) with ordinality
-                  as f(repository, source, path, id, position)
+             from unnest($1::bigint[], $2::text[], $3::text[], $4::text[]) with ordinality
+                  as f(repository_id, source, path, id, position)
              cross join lateral (
                  select c.non_passing_members
                  from repository_current_rule_set_completeness as c
-                 where (c.repository, c.rule_set_source, c.rule_set_path, c.rule_set_id)
-                       = (f.repository, f.source, f.path, f.id)
+                 where (c.repository_id, c.rule_set_source, c.rule_set_path, c.rule_set_id)
+                       = (f.repository_id, f.source, f.path, f.id)
                  order by array[split_part(c.version, '.', 1)::numeric,
                                 split_part(c.version, '.', 2)::numeric,
                                 coalesce(nullif(split_part(c.version, '.', 3), '')::numeric, 0)]

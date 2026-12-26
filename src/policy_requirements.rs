@@ -15,20 +15,13 @@ use sqlx::{FromRow, PgConnection, postgres::PgArguments, query::Query};
 // `policy_timeline.sql` is then replaced, dated by the Rule Set intervals. Intervals that have
 // begun are never changed.
 
-/// The repositories whose kept requirements a change recomputes.
+/// The repositories whose kept requirements a change recomputes. Only the registered ones have any.
 pub enum Selection<'a> {
-    Repository(&'a str),
-    Repositories(&'a [String]),
+    Repositories(&'a [i64]),
     Owner {
         platform: &'a str,
         host: &'a str,
         owner: &'a str,
-    },
-    Named {
-        platform: &'a str,
-        host: &'a str,
-        owner: &'a str,
-        names: &'a [&'a str],
     },
     BoundTo {
         source: &'a str,
@@ -43,19 +36,12 @@ impl Selection<'_> {
         query: Query<'q, sqlx::Postgres, PgArguments>,
     ) -> Query<'q, sqlx::Postgres, PgArguments> {
         match self {
-            Self::Repository(repository) => query.bind(repository),
             Self::Repositories(repositories) => query.bind(repositories),
             Self::Owner {
                 platform,
                 host,
                 owner,
             } => query.bind(platform).bind(host).bind(owner),
-            Self::Named {
-                platform,
-                host,
-                owner,
-                names,
-            } => query.bind(platform).bind(host).bind(owner).bind(names),
             Self::BoundTo {
                 source,
                 path,
@@ -68,7 +54,7 @@ impl Selection<'_> {
 macro_rules! repositories {
     ($predicate:expr) => {
         concat!(
-            "select platform, host, owner, name, repository,
+            "select platform, host, owner, repository_id,
              archived or gone_at is not null as archived, fork
              from repository_inventory where ",
             $predicate
@@ -86,38 +72,39 @@ macro_rules! keep_statement {
             ", ",
             include_str!("policy_scope.sql"),
             ", sets as (
-                 select distinct repository, rule_set_source, rule_set_path, rule_set_id from scoped
+                 select distinct repository_id, rule_set_source, rule_set_path, rule_set_id from scoped
              ), kept as (
                  insert into repository_policy_requirements
-                     (repository, rule_set_source, rule_set_path, rule_set_id, evidenced)
-                 select s.repository, s.rule_set_source, s.rule_set_path, s.rule_set_id,
+                     (repository_id, rule_set_source, rule_set_path, rule_set_id, evidenced)
+                 select s.repository_id, s.rule_set_source, s.rule_set_path, s.rule_set_id,
                         exists (
                             select 1 from repository_current_attestations as a
-                            where a.repository = s.repository
+                            where a.repository_id = s.repository_id
                               and a.execution_points @> array['check'])
                  from sets as s
              ), waived as (
                  insert into repository_policy_waivers
-                     (repository, rule_set_source, rule_set_path, rule_set_id, policy_source,
+                     (repository_id, rule_set_source, rule_set_path, rule_set_id, policy_source,
                       policy_path, policy_ref, policy_state, reason, expires)
-                 select distinct on (s.repository, s.rule_set_source, s.rule_set_path, s.rule_set_id)
-                        s.repository, s.rule_set_source, s.rule_set_path, s.rule_set_id,
+                 select distinct on (s.repository_id, s.rule_set_source, s.rule_set_path, s.rule_set_id)
+                        s.repository_id, s.rule_set_source, s.rule_set_path, s.rule_set_id,
                         a.source, a.path, a.ref, a.state_id, w.reason, w.expires
                  from sets as s
-                 join repositories as r on r.repository = s.repository
+                 join repositories as r on r.repository_id = s.repository_id
                  join active as a on (a.platform, a.host, a.owner) = (r.platform, r.host, r.owner)
+                 join repository_names as named on named.repository_id = s.repository_id
                  join policy_state_waivers as w
                    on w.state_id = a.state_id
                   and (w.repository, w.rule_set_source, w.rule_set_path, w.rule_set_id)
-                      = (s.repository, s.rule_set_source, s.rule_set_path, s.rule_set_id)
-                 order by s.repository, s.rule_set_source, s.rule_set_path, s.rule_set_id,
+                      = (named.name, s.rule_set_source, s.rule_set_path, s.rule_set_id)
+                 order by s.repository_id, s.rule_set_source, s.rule_set_path, s.rule_set_id,
                           w.expires desc, a.source, a.path, a.ref
              )
              insert into repository_policy_requirement_stages
-                 (repository, rule_set_source, rule_set_path, rule_set_id, policy_source,
+                 (repository_id, rule_set_source, rule_set_path, rule_set_id, policy_source,
                   policy_path, policy_ref, policy_state, assignment, stage_date,
                   minimum_version)
-             select distinct s.repository, s.rule_set_source, s.rule_set_path, s.rule_set_id,
+             select distinct s.repository_id, s.rule_set_source, s.rule_set_path, s.rule_set_id,
                     s.source, s.path, s.ref, s.state_id, s.position, t.stage_date,
                     t.minimum_version
              from scoped as s
@@ -130,10 +117,10 @@ macro_rules! keep_statement {
 macro_rules! lock_statement {
     ($predicate:expr) => {
         concat!(
-            "select pg_advisory_xact_lock(hashtextextended('policy/' || repository, 0))
-             from (select repository from repository_inventory where ",
+            "select pg_advisory_xact_lock(hashtextextended('policy/' || repository_id, 0))
+             from (select repository_id from repository_inventory where ",
             $predicate,
-            " order by repository) as locked"
+            " order by repository_id) as locked"
         )
     };
 }
@@ -142,7 +129,7 @@ macro_rules! delete_statement {
     ($predicate:expr) => {
         concat!(
             "delete from repository_policy_requirements
-             where repository in (select repository from repository_inventory where ",
+             where repository_id in (select repository_id from repository_inventory where ",
             $predicate,
             ")"
         )
@@ -153,7 +140,7 @@ macro_rules! delete_summaries_statement {
     ($predicate:expr) => {
         concat!(
             "delete from repository_policy_summaries
-             where repository in (select repository from repository_inventory where ",
+             where repository_id in (select repository_id from repository_inventory where ",
             $predicate,
             ")"
         )
@@ -169,7 +156,7 @@ macro_rules! delete_summaries_statement {
 macro_rules! summarize_statement {
     ($predicate:expr) => {
         concat!(
-            "with repositories as (select repository from repository_inventory where ",
+            "with repositories as (select repository_id from repository_inventory where ",
             $predicate,
             "), ",
             include_str!("policy_timeline.sql"),
@@ -186,7 +173,7 @@ macro_rules! summarize_statement {
                      from (
                          select i.valid_from, i.outcome
                          from repository_state_intervals as i
-                         where i.repository = e.repository
+                         where i.repository_id = e.repository_id
                            and i.dimension = 'rule_set'
                            and coalesce(i.rule_set_source, '') = e.rule_set_source
                            and coalesce(i.rule_set_path, '') = e.rule_set_path
@@ -203,8 +190,8 @@ macro_rules! summarize_statement {
                  ) as started on e.outcome in ('failing', 'missing', 'outdated')
              )
              insert into repository_policy_summaries
-                 (repository, applies_from, outcome, reasons, unmet_since)
-             select e.repository, e.applies_from, (array_agg(e.outcome order by e.rank))[1],
+                 (repository_id, applies_from, outcome, reasons, unmet_since)
+             select e.repository_id, e.applies_from, (array_agg(e.outcome order by e.rank))[1],
                     coalesce(jsonb_agg(jsonb_build_object(
                         'set', jsonb_build_object('source', e.rule_set_source,
                                                   'path', e.rule_set_path, 'id', e.rule_set_id),
@@ -217,7 +204,7 @@ macro_rules! summarize_statement {
                               filter (where e.outcome in ('failing', 'missing', 'outdated'))
                          then min(e.started) end
              from dated as e
-             group by e.repository, e.applies_from"
+             group by e.repository_id, e.applies_from"
         )
     };
 }
@@ -227,7 +214,7 @@ macro_rules! delete_forecasts_statement {
         concat!(
             "delete from repository_state_intervals
              where forecast and valid_from > now()
-               and repository in (select repository from repository_inventory where ",
+               and repository_id in (select repository_id from repository_inventory where ",
             $predicate,
             ")"
         )
@@ -239,7 +226,7 @@ macro_rules! delete_forecasts_statement {
 macro_rules! record_rule_sets_statement {
     ($predicate:expr) => {
         concat!(
-            "with repositories as (select repository from repository_inventory where ",
+            "with repositories as (select repository_id from repository_inventory where ",
             $predicate,
             "), ",
             include_str!("policy_timeline.sql"),
@@ -255,7 +242,7 @@ macro_rules! record_rule_sets_statement {
 macro_rules! status_facts_statement {
     ($predicate:expr) => {
         concat!(
-            "select r.repository, now() as now, latest_check.overall as verdict,
+            "select r.repository_id, now() as now, latest_check.overall as verdict,
                     head.commit_sha is not null as head, gap.first_uncovered_at,
                     coalesce(gap.observed_heads_since_evidence, 0) as observed_heads_since_evidence
              from (select * from repository_inventory where ",
@@ -264,14 +251,14 @@ macro_rules! status_facts_statement {
              left join lateral (
                  select c.overall
                  from repository_current_attestations as c
-                 where c.repository = r.repository and c.execution_points @> array['check']
+                 where c.repository_id = r.repository_id and c.execution_points @> array['check']
                  order by c.received_at desc, c.attestation_id desc
                  limit 1
              ) as latest_check on true
              left join repository_current_heads as head
-               on (head.platform, head.host, head.owner, head.name) = (r.platform, r.host, r.owner, r.name)
+               on head.repository_id = r.repository_id
              left join repository_current_observation_gaps as gap
-               on (gap.platform, gap.host, gap.owner, gap.name) = (r.platform, r.host, r.owner, r.name)"
+               on gap.repository_id = r.repository_id"
         )
     };
 }
@@ -303,41 +290,39 @@ struct Statements {
 const RECORD_STATUS: &str = "
     with timeline as (
         select *
-        from unnest($1::text[], $2::integer[], $3::timestamptz[], $4::text[], $5::integer[])
-             as t(repository, position, valid_from, outcome, step)
+        from unnest($1::bigint[], $2::integer[], $3::timestamptz[], $4::text[], $5::integer[])
+             as t(repository_id, position, valid_from, outcome, step)
     ), begun as (
-        select distinct on (t.repository) t.repository, i.outcome, i.step
+        select distinct on (t.repository_id) t.repository_id, i.outcome, i.step
         from timeline as t
         join repository_state_intervals as i
-          on i.repository = t.repository
+          on i.repository_id = t.repository_id
          and i.dimension = 'status'
          and coalesce(i.rule_set_source, '') = ''
          and coalesce(i.rule_set_path, '') = ''
          and coalesce(i.rule_set_id, '') = ''
          and i.valid_from <= now()
         where t.position = 0
-        order by t.repository, i.valid_from desc, i.id desc
+        order by t.repository_id, i.valid_from desc, i.id desc
     ), compared as (
         select t.*,
                case when t.position = 0 then b.outcome
-                    else lag(t.outcome) over (partition by t.repository order by t.position) end
+                    else lag(t.outcome) over (partition by t.repository_id order by t.position) end
                    as previous_outcome,
                case when t.position = 0 then b.step
-                    else lag(t.step) over (partition by t.repository order by t.position) end
+                    else lag(t.step) over (partition by t.repository_id order by t.position) end
                    as previous_step
         from timeline as t
-        left join begun as b on b.repository = t.repository
+        left join begun as b on b.repository_id = t.repository_id
     )
-    insert into repository_state_intervals (repository, dimension, outcome, step, valid_from, forecast)
-    select repository, 'status', outcome, step, valid_from, valid_from > now()
+    insert into repository_state_intervals (repository_id, dimension, outcome, step, valid_from, forecast)
+    select repository_id, 'status', outcome, step, valid_from, valid_from > now()
     from compared
     where (outcome, step) is distinct from (previous_outcome, previous_step)
-    order by repository, position";
+    order by repository_id, position";
 
-const REPOSITORY: Statements = statements!("repository = $1");
-const REPOSITORIES: Statements = statements!("repository = any($1)");
+const REPOSITORIES: Statements = statements!("repository_id = any($1)");
 const OWNER: Statements = statements!("(platform, host, owner) = ($1, $2, $3)");
-const NAMED: Statements = statements!("(platform, host, owner) = ($1, $2, $3) and name = any($4)");
 const BOUND_TO: Statements = statements!(
     "(platform, host, owner) in (
          select platform, host, owner from policy_binding_events
@@ -354,10 +339,8 @@ pub async fn keep(
     config: &OverviewConfig,
 ) -> Result<(), sqlx::Error> {
     let statements = match selection {
-        Selection::Repository(_) => &REPOSITORY,
         Selection::Repositories(_) => &REPOSITORIES,
         Selection::Owner { .. } => &OWNER,
-        Selection::Named { .. } => &NAMED,
         Selection::BoundTo { .. } => &BOUND_TO,
     };
     for &statement in &statements.keep {
@@ -384,7 +367,7 @@ async fn record_status(
     for row in &rows {
         let facts = StatusFacts::from_row(row)?;
         for (position, change) in (0_i32..).zip(status_timeline(&facts, config)) {
-            repositories.push(facts.repository.clone());
+            repositories.push(facts.repository_id);
             positions.push(position);
             valid_from.push(change.valid_from);
             outcomes.push(change.outcome);

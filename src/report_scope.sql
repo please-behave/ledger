@@ -1,13 +1,13 @@
--- Requires the CTEs `visible`, `filtered` and `pushable` (column `repository`) and the viewer
+-- Requires the CTEs `visible`, `filtered` and `pushable` (column `repository_id`) and the viewer
 -- ($1, $2) that `visible` and `pushable` read. $3 is the kind of the scope: `repository`, `policy`, `rule_set` or `selection`.
--- $4 to $6 are its identity: the repository; the policy's source, path and ref; the Rule Set's
+-- $4 to $6 are its identity: a name of the repository; the policy's source, path and ref; the Rule Set's
 -- source, path and ID; for a selection the platform, host and owner of its organization filter,
 -- or null without one. $9 is the `mine` filter of a selection; `filtered` holds the visible
 -- repositories that its class ($10 to $13) and property ($14, $15) filters select. $7 and $8 are
 -- the first and the last day of the period. `pushable` holds the viewer's own repositories when
 -- `mine` is given. $16 is whether the repositories archived today count,
 -- as on the repository overview; without it they are left out also for past days, as visibility
--- applies today's access to the past. A deleted repository counts only in its own scope. `scoped` holds the visible repositories of the scope
+-- applies today's access to the past. A deleted repository counts only in its own scope. `scoped` holds the visible repositories of the scope with their names
 -- and `scoped_sets` the Rule Sets that a policy or Rule Set scope counts. The custom plan of each
 -- request folds the case on its kind and the filters, so that only the branch of that kind and the
 -- filters in use run.
@@ -31,23 +31,25 @@ period as (
     union
     select $4, $5, $6 where $3 = 'rule_set'
 ), scoped as materialized (
-    select i.platform, i.host, i.owner, i.repository
+    select i.platform, i.host, i.owner, i.repository_id, r.name as repository
     from repository_inventory as i
-    where i.repository in (select repository from visible)
+    join repositories as r on r.id = i.repository_id
+    where i.repository_id in (select repository_id from visible)
       and (not i.archived or $16::boolean)
       and (i.gone_at is null or $3 = 'repository')
       and case $3
           when 'selection' then
               ($4::text is null or (i.platform, i.host, i.owner) = ($4, $5, $6))
-              and (not $9::boolean or i.repository in (select repository from pushable))
+              and (not $9::boolean or i.repository_id in (select repository_id from pushable))
               and ($10::text is null and $14::text is null
-                   or i.repository in (select repository from filtered))
-          when 'repository' then i.repository = $4
+                   or i.repository_id in (select repository_id from filtered))
+          when 'repository' then i.repository_id = (
+              select repository_id from repository_names where name = $4)
           when 'policy' then (i.platform, i.host, i.owner) in (
               select platform, host, owner from bound_owners)
           else exists (
               select 1 from repository_state_intervals as s
-              where s.repository = i.repository
+              where s.repository_id = i.repository_id
                 and s.dimension = 'rule_set'
                 and coalesce(s.rule_set_source, '') = $4
                 and coalesce(s.rule_set_path, '') = $5

@@ -38,9 +38,9 @@ impl Owner {
             "select exists (
                  select 1
                  from repository_access_users as person
-                 join repository_access as access using (platform, host, owner, name)
-                 join repository_inventory as inventory using (platform, host, owner, name)
-                 where (person.platform, person.host, person.owner) = ($1, $2, $3)
+                 join repository_access as access using (repository_id)
+                 join repository_inventory as inventory using (repository_id)
+                 where (inventory.platform, inventory.host, inventory.owner) = ($1, $2, $3)
                    and person.user_id = $4
                    and inventory.gone_at is null
                    and access.read_at >= now() - make_interval(secs => $5)

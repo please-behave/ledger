@@ -7,6 +7,8 @@ use sqlx::types::chrono::{DateTime, Utc};
 use support::postgres::postgres;
 
 const MIGRATIONS: Migrator = sqlx::migrate!();
+/// The last schema that keys state by the name of a repository, which the statements here use.
+const KEYED_BY_NAME: i64 = 20_270_102_000_001;
 const PREVIOUS_RELEASE: i64 = 20_261_214_000_006;
 const GAP: &str = "
     insert into repository_current_observation_gaps
@@ -33,7 +35,10 @@ async fn the_observation_gap_expansion_applies_to_the_previous_release_and_accep
         .await
         .expect("apply the previous release");
 
-    ledger::database::migrate(&pool).await.expect("expand");
+    MIGRATIONS
+        .run_to(KEYED_BY_NAME, &pool)
+        .await
+        .expect("expand");
     sqlx::raw_sql(GAP)
         .execute(&pool)
         .await
@@ -66,7 +71,10 @@ async fn a_repository_has_one_gap_and_a_counted_gap_has_a_time() {
     let pool = ledger::database::connect(&database.url)
         .await
         .expect("connect");
-    ledger::database::migrate(&pool).await.expect("migrate");
+    MIGRATIONS
+        .run_to(KEYED_BY_NAME, &pool)
+        .await
+        .expect("migrate");
     sqlx::raw_sql(GAP).execute(&pool).await.expect("first");
 
     let duplicate = sqlx::raw_sql(GAP).execute(&pool).await;

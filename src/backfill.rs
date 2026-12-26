@@ -1,8 +1,5 @@
 use crate::config::OverviewConfig;
-use crate::{
-    commit_summaries, database, policy_requirements, repository_days, repository_registry,
-    rule_results,
-};
+use crate::{commit_summaries, database, policy_requirements, repository_days, rule_results};
 use sqlx::{Connection, PgConnection, PgPool};
 use std::time::Duration;
 
@@ -18,7 +15,6 @@ const RETRY_AFTER: Duration = Duration::from_secs(30);
 /// repeated after a restart or after a run by hand counts once.
 #[derive(Clone, Copy)]
 enum Backfill {
-    RepositoryIdentities,
     RuleResultAggregates,
     CommitSummaries,
     RuleSetCompleteness,
@@ -28,8 +24,7 @@ enum Backfill {
 }
 
 /// Every backfill, in the order in which the ledger runs them.
-const BACKFILLS: [Backfill; 7] = [
-    Backfill::RepositoryIdentities,
+const BACKFILLS: [Backfill; 6] = [
     Backfill::RuleResultAggregates,
     Backfill::CommitSummaries,
     Backfill::RuleSetCompleteness,
@@ -40,20 +35,19 @@ const BACKFILLS: [Backfill; 7] = [
 
 /// The repositories after `after` with an attestation or a push record, in order.
 const REPOSITORIES_WITH_FACTS: &str = "
-    select repository from attestations where repository > $1
+    select repository_id from attestations where repository_id > $1
     union
-    select repository from pushes where repository > $1
+    select repository_id from pushes where repository_id > $1
     order by 1 limit $2";
 
 /// The repositories after `after` with a kept policy summary, in order.
 const REPOSITORIES_WITH_SUMMARIES: &str = "
-    select distinct repository from repository_policy_summaries where repository > $1
+    select distinct repository_id from repository_policy_summaries where repository_id > $1
     order by 1 limit $2";
 
 impl Backfill {
     fn name(self) -> &'static str {
         match self {
-            Self::RepositoryIdentities => "repository-identities",
             Self::RuleResultAggregates => "rule-result-aggregates",
             Self::CommitSummaries => "commit-summaries",
             Self::RuleSetCompleteness => "enabled-rule-set-completeness",
@@ -66,7 +60,6 @@ impl Backfill {
     /// The statement that selects the next batch of the repositories the backfill covers.
     fn repositories(self) -> &'static str {
         match self {
-            Self::RepositoryIdentities => repository_registry::NAMES,
             Self::RepositoryDays => repository_days::REPOSITORIES_WITH_HISTORY,
             Self::PolicySummaryDates | Self::TimeZoneDates => REPOSITORIES_WITH_SUMMARIES,
             _ => REPOSITORIES_WITH_FACTS,
@@ -116,13 +109,10 @@ impl Backfill {
     async fn add(
         self,
         connection: &mut PgConnection,
-        repositories: &[String],
+        repositories: &[i64],
         config: &OverviewConfig,
     ) -> Result<(), sqlx::Error> {
         match self {
-            Self::RepositoryIdentities => {
-                repository_registry::backfill(connection, repositories).await
-            }
             Self::RuleResultAggregates => rule_results::backfill(connection, repositories).await,
             Self::CommitSummaries => commit_summaries::backfill(connection, repositories).await,
             Self::RuleSetCompleteness => {
@@ -194,7 +184,7 @@ async fn run(
     let Some(record) = backfill.record(&mut connection).await? else {
         return Ok(true);
     };
-    let recorded: Option<(String, bool)> = sqlx::query_as(
+    let recorded: Option<(i64, bool)> = sqlx::query_as(
         "select resume_after, completed_at is not null from backfills where name = $1",
     )
     .bind(&record)
@@ -203,26 +193,26 @@ async fn run(
     let mut after = match recorded {
         Some((_, true)) => return Ok(true),
         Some((resume_after, false)) => resume_after,
-        None => String::new(),
+        None => 0,
     };
     if !backfill.ready(&mut connection).await? {
         return Ok(false);
     }
-    tracing::info!(backfill = name, resume_after = %after, "the backfill starts");
+    tracing::info!(backfill = name, resume_after = after, "the backfill starts");
     let mut covered = 0;
     loop {
-        let repositories: Vec<String> = sqlx::query_scalar(backfill.repositories())
-            .bind(&after)
+        let repositories: Vec<i64> = sqlx::query_scalar(backfill.repositories())
+            .bind(after)
             .bind(BACKFILL_REPOSITORIES)
             .fetch_all(&mut *connection)
             .await?;
-        let Some(last) = repositories.last().cloned() else {
+        let Some(last) = repositories.last().copied() else {
             sqlx::query(
                 "insert into backfills (name, resume_after, completed_at) values ($1, $2, now())
                  on conflict (name) do update set completed_at = excluded.completed_at",
             )
             .bind(&record)
-            .bind(&after)
+            .bind(after)
             .execute(&mut *connection)
             .await?;
             tracing::info!(
@@ -241,7 +231,7 @@ async fn run(
              on conflict (name) do update set resume_after = excluded.resume_after",
         )
         .bind(&record)
-        .bind(&last)
+        .bind(last)
         .execute(&mut *transaction)
         .await?;
         transaction.commit().await?;

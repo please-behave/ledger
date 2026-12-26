@@ -8,7 +8,7 @@ recorded as (
                         coalesce(i.rule_set_id, ''))
            i.dimension, i.rule_set_source, i.rule_set_path, i.rule_set_id, i.outcome, i.step
     from repository_state_intervals as i
-    where i.repository = (select repository from repositories)
+    where i.repository_id = (select repository_id from repositories)
       and i.valid_from < (select at from day_end)
       and i.valid_from <= now()
     order by i.dimension, coalesce(i.rule_set_source, ''), coalesce(i.rule_set_path, ''),
@@ -16,7 +16,7 @@ recorded as (
 ), monitored as (
     select e.event, e.mode, e.note
     from repository_monitoring_events as e
-    where e.repository = (select repository from repositories)
+    where e.repository_id = (select repository_id from repositories)
       and e.occurred_at < (select at from day_end)
     order by e.occurred_at desc, e.id desc
     limit 1
@@ -26,7 +26,7 @@ recorded as (
     -- overview selects it now.
     select a.id, a.commit_sha, a.overall, a.received_at
     from attestations as a
-    where a.repository = (select repository from repositories)
+    where a.repository_id = (select repository_id from repositories)
       and a.execution_points @> array['check']
       and a.commit_sha is not null
       and a.received_at < (select at from day_end)

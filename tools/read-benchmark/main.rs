@@ -596,15 +596,16 @@ async fn seed_report_history(pool: &PgPool) -> Result<()> {
         "with removed as (
              delete from repository_state_intervals where valid_from < $1
          ), status as (
-             insert into repository_state_intervals (repository, dimension, outcome, step, valid_from)
-             select r.repository, 'status', o.outcome, o.step,
+             insert into repository_state_intervals
+                 (repository_id, dimension, outcome, step, valid_from)
+             select r.id, 'status', o.outcome, o.step,
                     $1 - interval '365 days' + w * interval '7 days'
-                        + (abs(hashtext(r.repository)) % 168) * interval '1 hour'
-             from repository_inventory as r
+                        + (abs(hashtext(r.name)) % 168) * interval '1 hour'
+             from repositories as r
              cross join generate_series(0, 51) as w
              cross join lateral (
                  select (array['current:PASS', 'pending:PASS', 'overdue:FAIL', 'current:FAIL',
-                               'unknown', 'current:ERROR'])[1 + (w + abs(hashtext(r.repository))) % 6]
+                               'unknown', 'current:ERROR'])[1 + (w + abs(hashtext(r.name))) % 6]
                             as outcome
              ) as drawn
              cross join lateral (
@@ -612,25 +613,27 @@ async fn seed_report_history(pool: &PgPool) -> Result<()> {
              ) as o
          ), monitoring as (
              insert into repository_monitoring_events
-                 (repository, event, mode, note, actor_id, actor_name, occurred_at)
-             select r.repository, case when m % 3 = 2 then 'clear' else 'set' end,
+                 (repository_id, repository, event, mode, note, actor_id, actor_name, occurred_at)
+             select r.id, r.name, case when m % 3 = 2 then 'clear' else 'set' end,
                     case m % 3 when 0 then 'lenient' when 1 then 'ignored' end,
                     case when m % 3 <> 2 then 'Benchmark exemption.' end, '1', 'Benchmark',
                     $1 - interval '365 days' + m * interval '30 days'
-             from repository_inventory as r
+             from repositories as r
              cross join generate_series(0, 11) as m
-             where abs(hashtext(r.repository)) % 10 = 0
+             where abs(hashtext(r.name)) % 10 = 0
                and not exists (select 1 from repository_monitoring_events as e
-                               where e.repository = r.repository and e.occurred_at < $1)
+                               where e.repository_id = r.id and e.occurred_at < $1)
          )
          insert into repository_state_intervals
-             (repository, dimension, rule_set_source, rule_set_path, rule_set_id, outcome, valid_from)
-         select q.repository, 'rule_set', q.rule_set_source, q.rule_set_path, q.rule_set_id,
+             (repository_id, dimension, rule_set_source, rule_set_path, rule_set_id, outcome,
+              valid_from)
+         select q.repository_id, 'rule_set', q.rule_set_source, q.rule_set_path, q.rule_set_id,
                 (array['met', 'failing', 'met', 'outdated', 'waived', 'no_evidence', 'missing'])
-                    [1 + (w + abs(hashtext(q.repository || q.rule_set_id))) % 7],
+                    [1 + (w + abs(hashtext(r.name || q.rule_set_id))) % 7],
                 $1 - interval '365 days' + w * interval '14 days'
-                    + (abs(hashtext(q.repository || q.rule_set_id)) % 336) * interval '1 hour'
+                    + (abs(hashtext(r.name || q.rule_set_id)) % 336) * interval '1 hour'
          from repository_policy_requirements as q
+         join repositories as r on r.id = q.repository_id
          cross join generate_series(0, 25) as w",
     )
     .bind(dataset::epoch())
@@ -647,19 +650,20 @@ async fn seed_report_history(pool: &PgPool) -> Result<()> {
 async fn seed_policy_period_releases(pool: &PgPool) -> Result<()> {
     sqlx::query(
         "with checks as (
-             select repository, commit_sha,
-                    row_number() over (partition by repository order by id) - 1 as n,
-                    count(*) over (partition by repository) as commits
+             select repository_id, repository, commit_sha,
+                    row_number() over (partition by repository_id order by id) - 1 as n,
+                    count(*) over (partition by repository_id) as commits
              from attestations
              where execution_points @> array['check'] and commit_sha is not null
          )
-         insert into release_facts (repository, version, commit_sha, sender, auth_method, received_at)
-         select c.repository, 'v9.' || k || '.0', c.commit_sha, 'benchmark', 'github_oidc',
+         insert into release_facts
+             (repository_id, repository, version, commit_sha, sender, auth_method, received_at)
+         select c.repository_id, c.repository, 'v9.' || k || '.0', c.commit_sha, 'benchmark', 'github_oidc',
                 $1 + (1 + (abs(hashtext(c.repository)) + k * 11) % 34) * interval '1 day'
                    + (abs(hashtext(c.repository || k)) % 1440) * interval '1 minute'
          from generate_series(0, 2) as k
          join checks as c on c.n = k % c.commits
-         on conflict (repository, version) do nothing",
+         on conflict (repository_id, version) do nothing",
     )
     .bind(dataset::epoch())
     .execute(pool)
@@ -694,7 +698,7 @@ async fn analyze(pool: &PgPool) -> Result<()> {
          policy_states, policy_state_classes, policy_state_class_values, policy_state_assignments, \
          policy_state_assignment_classes, policy_state_assignment_stages, policy_state_waivers, \
          repository_policy_waivers, policy_binding_events, \
-         release_facts, deployment_events, deployment_targets, repository_inventory, \
+         repositories, repository_names, release_facts, deployment_events, deployment_targets, repository_inventory, \
          repository_access, repository_access_users, repository_properties, \
          repository_property_history, repository_head_observations, collector_heartbeats, \
          owner_administrators, owner_administrator_users, commit_links, pushes, \

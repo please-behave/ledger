@@ -20,7 +20,7 @@ outcome_counts as materialized (
     select count(*) as repositories
     from repositories as r
     join repository_properties as p
-      on (p.platform, p.host, p.owner, p.name) = (r.platform, r.host, r.owner, r.name)
+      on p.repository_id = r.repository_id
     where not r.archived and not r.fork and p.coverage = 'unknown'
 ), readiness as materialized (
     select policy_source, policy_path, policy_ref, assignment,

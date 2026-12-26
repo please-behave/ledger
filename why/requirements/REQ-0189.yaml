@@ -1,0 +1,16 @@
+id: REQ-0189
+name: Keep Unverified Repositories Apart
+area: access
+description: >-
+  A repository that no platform sync has registered (REQ-0188) is unverified.
+  The ledger must show it only to viewers that the stored list of the
+  administrators of the owner in its name lists, while that list is known and
+  not older than the stated maximum age. It must be in no policy, in no count
+  over more than one repository and in no list, except in a read that names it
+  and, marked as unverified, in the repository overview on explicit request.
+rationale: >-
+  No code host states who may see the repository or that it exists, but whoever
+  administers the owner must be able to notice records under a wrong name.
+decisions:
+  - why:DEC-0069
+  - why:DEC-0081

@@ -10,17 +10,17 @@
 -- candidates that the days of their failures can still rank among the first `$22` read
 -- attestations.
 ran as (
-    select d.repository, sum(d.runs)::bigint as runs,
+    select d.repository_id, sum(d.runs)::bigint as runs,
            sum(d.fail_count + d.error_count)::bigint as failures,
            sum(d.error_count)::bigint as errors,
            max(d.day) filter (where d.fail_count + d.error_count > 0) as last_day
     from rule_result_days as d
-    where d.repository in (select repository from scoped)
+    where d.repository_id in (select repository_id from scoped)
       and d.day between $7 and $8
       and (d.rule_source, d.rule_path, d.rule_local_id) = ($17, $18, $19)
       and ($20::text is null or d.rule_version = $20)
       and ($21::text is null or d.execution_point = $21)
-    group by d.repository
+    group by d.repository_id
     having sum(d.runs) > 0
 ), failed as (
     select ran.*, rank() over (order by failures desc, last_day desc) as candidate
@@ -39,7 +39,7 @@ ran as (
         select a.id, a.received_at
         from attestations as a
         join attestation_results as r on r.attestation_id = a.id
-        where a.repository = f.repository
+        where a.repository_id = f.repository_id
           and a.received_at >= (select starts from period)
           and a.received_at < (select ends from period)
           and ($21::text is null or $21 = any(a.execution_points))
@@ -54,7 +54,7 @@ ran as (
         select a.id, a.received_at
         from attestations as a
         join attestation_results as r on r.attestation_id = a.id
-        where a.repository = f.repository
+        where a.repository_id = f.repository_id
           and a.received_at >= (select starts from period)
           and a.received_at < (select ends from period)
           and ($21::text is null or $21 = any(a.execution_points))
@@ -70,7 +70,7 @@ ran as (
         from attestations as a
         join attestation_results as r on r.attestation_id = a.id
         where newest_fail.id is null and newest_error.id is null
-          and a.repository = f.repository
+          and a.repository_id = f.repository_id
           and a.received_at >= (select starts from period) - interval '26 hours'
           and a.received_at < (select ends from period) + interval '26 hours'
           and ($21::text is null or $21 = any(a.execution_points))
@@ -88,13 +88,13 @@ ran as (
 select listed.*, counted.total, counted.ran
 from counted
 left join lateral (
-    select repository, runs, failures, errors,
+    select scoped.repository, runs, failures, errors,
            to_char(last_failure_at at time zone 'utc',
                    'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as last_failure_at,
            failed_attestation::text,
            case when failed_attestation is null then errored_attestation end::text
                as errored_attestation
-    from found
-    order by failures desc, found.last_failure_at desc nulls last, repository collate "C"
+    from found join scoped using (repository_id)
+    order by failures desc, found.last_failure_at desc nulls last, scoped.repository collate "C"
     limit $22
 ) as listed on true

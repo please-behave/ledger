@@ -7,13 +7,13 @@ is in [api.yaml](api.yaml) and the
 Entries are ordered by ascending repository identity, then platform.
 
 Each non-archived inventory row the viewer can see contributes an entry with
-its `repository` key (`host/owner/name`), `platform` and `managed: true`. A repository
-absent from inventory has no stored access, so it is not visible and
-contributes no entry. An archived inventory row contributes an entry only when
+its current name as `repository` (`host/owner/name`), `platform` and
+`managed: true`. A renamed repository contributes one entry, with everything
+recorded under its former names (why:DEC-0080). An archived inventory row contributes an entry only when
 the optional boolean query parameter `include_archived` is `true`. It defaults
 to `false`. A malformed value returns `400`. Each entry includes `archived`,
 which is `true` for archived inventory rows and `false` for all other entries
-(why:DEC-0063). Reports join on the repository key as stored.
+(why:DEC-0063).
 
 A repository marked gone by a [platform sync](../ingest/platform-sync.md) is
 deleted (why:DEC-0080). It contributes an entry only when the optional boolean
@@ -25,7 +25,25 @@ entry omits the field. The other fields hold what was last recorded, which
 describes no current state. The parameter and the field are optional, so adding
 them keeps the compatibility version.
 
-Only [visible repositories](viewer-access.md#visibility) contribute entries.
+Repositories are told apart by an internal identity (why:DEC-0081). A deleted
+repository keeps its name in the entries when another repository took it. The
+entry of such a deleted repository, and only that one, carries `repository_id`,
+the identity as an opaque string, because its `repository` leads to the other
+one. The field is optional, so adding it keeps the compatibility version.
+
+A repository that no platform sync has registered is unverified: records name
+it, but no collector confirms that it exists. It contributes an entry only when
+the optional boolean query parameter `include_unverified` is `true`, only to
+[viewers who administer the owner its name states](viewer-access.md#unverified-repositories)
+and only in a read without a class, property or policy assignment filter. The
+default is `false` and a malformed value returns `400`. Such an entry carries
+`unverified: true`, `managed: false` and `platform: null`; every other entry
+omits `unverified`. Its `state` is `unknown`, and it does not affect the
+heartbeat summary. The parameter and the field are optional, so adding them
+keeps the compatibility version.
+
+Only [visible repositories](viewer-access.md#visibility) contribute entries by
+default.
 The heartbeat summary and every count a consumer derives from the entries
 cover only them. A viewer who sees no repository receives an empty list.
 

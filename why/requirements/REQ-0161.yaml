@@ -7,11 +7,13 @@ description: >-
   it unless it is a fork, a property class selects it unless it is a fork when
   its known property values match exactly in any listed value or, for a list
   of values, in any common value, and an explicit list selects it also when it
-  is a fork, when it names the normalized repository identity
-  `host/owner/name` of the repository, ignoring case.
+  is a fork, when it names the repository as `host/owner/name`, ignoring case.
+  A name in a policy or waiver, whose text stays as registered, must mean the
+  repository that holds the name or held it last (REQ-0187).
 rationale: >-
   An owner chooses by class which repositories a Rule Set is required of.
 decisions:
   - why:DEC-0066
   - DEC-0011
   - why:DEC-0071
+  - why:DEC-0080

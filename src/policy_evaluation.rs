@@ -8,7 +8,7 @@ use sqlx::{PgPool, types::Json};
 // `scoped` from them, a CTE `evaluation_date` of one row, `policy_evaluation.sql`, which defines
 // `in_force`, `class_requirements`, `strictest` and `requirements` from them, and `policy_outcome.sql`, which defines `evaluated` from
 // `requirements`. Any other statement that needs the evaluation for some repositories or at
-// another date supplies its own `repositories` CTE (platform, host, owner, name, repository, fork,
+// another date supplies its own `repositories` CTE (platform, host, owner, repository_id, fork,
 // archived) and `evaluation_date` and includes the same files.
 
 /// The policy state of one visible repository: its required Rule Sets with the outcomes in force
@@ -23,10 +23,11 @@ pub(crate) async fn read(
         "with visible as (",
         visible_repositories_sql!("$2", "$3"),
         "), repositories as (
-             select platform, host, owner, name, repository,
+             select platform, host, owner, repository_id,
                     archived or gone_at is not null as archived, fork
              from repository_inventory
-             where repository = $1 and repository in (select repository from visible)
+             where repository_id = (select repository_id from repository_names where name = $1)
+               and repository_id in (select repository_id from visible)
          ), ",
         include_str!("policy_members.sql"),
         ", ",

@@ -6,6 +6,8 @@ use sqlx::migrate::Migrator;
 use support::postgres::postgres;
 
 const MIGRATIONS: Migrator = sqlx::migrate!();
+/// The last schema that keys state by the name of a repository, which the statements here use.
+const KEYED_BY_NAME: i64 = 20_270_102_000_001;
 const PREVIOUS_RELEASE: i64 = 20_261_218_000_000;
 const ATTESTATION: &str = "
     insert into attestations
@@ -32,7 +34,10 @@ async fn the_report_expansion_applies_to_the_previous_release_and_accepts_plain_
         .await
         .expect("write an attestation of the old shape");
 
-    ledger::database::migrate(&pool).await.expect("expand");
+    MIGRATIONS
+        .run_to(KEYED_BY_NAME, &pool)
+        .await
+        .expect("expand");
 
     sqlx::query(RESULT)
         .bind(0)
@@ -65,7 +70,10 @@ async fn the_report_tables_accept_and_return_plain_sql() {
     let pool = ledger::database::connect(&database.url)
         .await
         .expect("connect");
-    ledger::database::migrate(&pool).await.expect("migrate");
+    MIGRATIONS
+        .run_to(KEYED_BY_NAME, &pool)
+        .await
+        .expect("migrate");
 
     let statements = [
         (
@@ -153,7 +161,10 @@ async fn a_state_interval_has_the_rule_set_identity_exactly_when_its_dimension_i
     let pool = ledger::database::connect(&database.url)
         .await
         .expect("connect");
-    ledger::database::migrate(&pool).await.expect("migrate");
+    MIGRATIONS
+        .run_to(KEYED_BY_NAME, &pool)
+        .await
+        .expect("migrate");
 
     let status_with_set = sqlx::raw_sql(
         "insert into repository_state_intervals
@@ -206,7 +217,7 @@ async fn the_seed_appends_one_event_for_each_setting_without_one() {
     .await
     .expect("store an event");
 
-    ledger::database::migrate(&pool).await.expect("seed");
+    MIGRATIONS.run_to(KEYED_BY_NAME, &pool).await.expect("seed");
 
     let events: Vec<(String, String, Option<String>, String, String, String)> = sqlx::query_as(
         "select repository, event, mode, actor_id, actor_name, occurred_at::text

@@ -7,6 +7,8 @@ use sqlx::types::chrono::NaiveDate;
 use support::postgres::postgres;
 
 const MIGRATIONS: Migrator = sqlx::migrate!();
+/// The last schema that keys state by the name of a repository, which the statements here use.
+const KEYED_BY_NAME: i64 = 20_270_102_000_001;
 const PREVIOUS_RELEASE: i64 = 20_261_214_000_007;
 const REQUIREMENTS_EXPANSION: i64 = 20_261_214_000_009;
 const REQUIREMENT: &str = "
@@ -74,7 +76,10 @@ async fn a_stage_needs_its_requirement_and_leaves_with_it() {
     let pool = ledger::database::connect(&database.url)
         .await
         .expect("connect");
-    ledger::database::migrate(&pool).await.expect("migrate");
+    MIGRATIONS
+        .run_to(KEYED_BY_NAME, &pool)
+        .await
+        .expect("migrate");
 
     let orphan = sqlx::raw_sql(CURRENT_STAGE).execute(&pool).await;
     sqlx::raw_sql(REQUIREMENT)

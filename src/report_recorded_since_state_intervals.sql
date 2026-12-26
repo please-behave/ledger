@@ -6,7 +6,7 @@ recorded as (
     cross join lateral (
         select i.valid_from as moment
         from repository_state_intervals as i
-        where i.repository = s.repository and i.valid_from <= now()
+        where i.repository_id = s.repository_id and i.valid_from <= now()
         order by i.valid_from
         limit 1
     ) as earliest

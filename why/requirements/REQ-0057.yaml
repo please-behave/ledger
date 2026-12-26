@@ -2,8 +2,8 @@ id: REQ-0057
 name: Reconcile Repository Inventory and Sync Heartbeats
 area: platform
 description: >-
-  The ledger must keep one inventory row per repository, using the normalized
-  identity of attestations qualified by platform and host. It must store the
+  The ledger must keep one inventory row per repository (REQ-0187), with its
+  platform, host, owner and name. It must store the
   latest reported attributes and sender, first and last sightings, and mark
   repositories omitted from a completed scope gone at that sync's time.
   A new sighting restores the repository. The attributes include the default
@@ -17,3 +17,4 @@ rationale: >-
 decisions:
   - why:DEC-0010
   - why:DEC-0024
+  - why:DEC-0081

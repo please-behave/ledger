@@ -3,7 +3,7 @@ name: Write Repository Monitoring
 area: platform
 description: >-
   The ledger must accept internal cockpit requests to set or clear repository
-  monitoring for a key found in inventory or attestations. It must reject
+  monitoring for a key that leads to a repository (REQ-0187). It must reject
   invalid requests and unknown keys. A request names the viewer by immutable
   platform user ID and is accepted only when stored access that is not older
   than the stated maximum age lists that viewer as an administrator of that

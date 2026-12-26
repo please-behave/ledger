@@ -6,7 +6,7 @@ selected as (
            sum(d.fail_count + d.error_count)::bigint as failures,
            sum(d.error_count)::bigint as errors
     from rule_result_days as d
-    where d.repository in (select repository from scoped)
+    where d.repository_id in (select repository_id from scoped)
       and d.day between $7 and $8
       and (d.rule_source, d.rule_path, d.rule_local_id, d.rule_version, d.execution_point)
           = ($17, $18, $19, $20, $21)

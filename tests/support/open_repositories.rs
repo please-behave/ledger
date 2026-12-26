@@ -10,18 +10,21 @@ pub async fn open_repositories(pool: &PgPool) {
          declare parts text[] := string_to_array(new.repository, '/');
          begin
              if cardinality(parts) = 3 then
+                 update repositories
+                 set platform = 'github', host = parts[1], named_at = now()
+                 where id = new.repository_id and platform is null;
                  insert into repository_inventory
-                     (platform, host, owner, name, sender, default_branch, archived, fork,
-                      first_seen_at, last_seen_at)
-                 values ('github', parts[1], parts[2], parts[3], 'test', 'main', false, false,
-                         now(), now())
+                     (repository_id, platform, host, owner, name, sender, default_branch, archived,
+                      fork, first_seen_at, last_seen_at)
+                 values (new.repository_id, 'github', parts[1], parts[2], parts[3], 'test', 'main',
+                         false, false, now(), now())
                  on conflict do nothing;
-                 insert into repository_access (platform, host, owner, name, coverage, read_at)
-                 values ('github', parts[1], parts[2], parts[3], 'all', now())
+                 insert into repository_access (repository_id, coverage, read_at)
+                 values (new.repository_id, 'all', now())
                  on conflict do nothing;
                  insert into repository_access_users
-                     (platform, host, owner, name, user_id, permission, administrator)
-                 values ('github', parts[1], parts[2], parts[3], 1, 'pull', false)
+                     (repository_id, user_id, permission, administrator)
+                 values (new.repository_id, 1, 'pull', false)
                  on conflict do nothing;
              end if;
              return new;
