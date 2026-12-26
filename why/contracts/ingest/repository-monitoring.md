@@ -36,3 +36,13 @@ Both endpoints return `204` on success, `400` for invalid input, `404` if
 neither inventory nor any attestation contains the key, and `403` if the
 actor is not an administrator of the repository according to current stored
 access. The key is checked before the actor.
+
+## Renamed repositories
+
+When a repository is renamed, the [platform sync](platform-sync.md) that
+establishes it moves the setting from the former name to the present
+repository with its mode, note, actor and time (why:DEC-0080). A setting that
+the present repository already has stays, and that of the former name ends. The
+monitoring history records the move at the time of the sync, as a `clear` of
+the former name and a `set` of the present repository. Both events name the
+person who made the setting, because no other person changed it.

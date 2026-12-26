@@ -643,6 +643,36 @@ async fn rejects_invalid_repository_visibility() {
     assert_eq!(stored_public(&pool, "name").await, Some(true));
 }
 
+// @verifies REQ-0187: the number of a repository is stored, replaced by a newer report and kept when omitted, and an invalid one is rejected.
+#[tokio::test]
+async fn stores_replaces_and_keeps_the_number_of_a_repository() {
+    let database = migrated_postgres().await;
+    let pool = migrated_pool(&database).await;
+    let address = start_service(pool.clone()).await;
+    let numbered = |number: Value| {
+        let mut entry = repository("name");
+        entry["platform_id"] = number;
+        entry
+    };
+    for value in [json!("7"), json!(0), json!(1.5), json!(null)] {
+        let invalid = sync("owner/name", FIRST, &[numbered(value)], &[]);
+        assert_eq!(submit(address, invalid.to_string()).await.0, 400);
+    }
+    for (completed_at, entry, stored) in [
+        (FIRST, numbered(json!(7)), 7),
+        (SECOND, repository("name"), 7),
+        (THIRD, numbered(json!(8)), 8),
+    ] {
+        report(address, &sync("owner/name", completed_at, &[entry], &[])).await;
+        let number: Option<i64> =
+            sqlx::query_scalar("select platform_id from repository_inventory")
+                .fetch_one(&pool)
+                .await
+                .expect("read the stored number");
+        assert_eq!(number, Some(stored));
+    }
+}
+
 async fn stored_ownership_file(pool: &PgPool, name: &str) -> Option<String> {
     sqlx::query_scalar("select ownership_file from repository_inventory where name = $1")
         .bind(name)

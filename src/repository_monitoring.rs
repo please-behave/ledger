@@ -4,7 +4,7 @@ use crate::viewer_access::Visibility;
 use anyhow::{Result, ensure};
 use chrono::TimeDelta;
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, PgPool};
+use sqlx::{FromRow, PgConnection, PgPool};
 use std::sync::LazyLock;
 
 static VALIDATOR: Contract = LazyLock::new(|| {
@@ -142,6 +142,46 @@ impl MonitoringRequest {
         .fetch_one(pool)
         .await
     }
+}
+
+/// Moves the settings of former names to the present repositories that carry their number, where
+/// either belongs to `owner`. The former name loses its setting even when the present repository
+/// has one, so that a later sync cannot bring it back.
+pub(crate) async fn move_to_present_names(
+    connection: &mut PgConnection,
+    platform: &str,
+    host: &str,
+    owner: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "with removed as (
+             delete from repository_monitoring as setting
+             using repository_inventory as former
+             join repository_inventory as present using (platform, host, platform_id)
+             where setting.repository = former.repository
+               and former.gone_at is not null and present.gone_at is null
+               and platform = $1 and host = $2 and $3 in (former.owner, present.owner)
+             returning setting.*, present.repository as present_repository
+         ), cleared as (
+             insert into repository_monitoring_events
+                 (repository, event, actor_id, actor_name, occurred_at)
+             select repository, 'clear', set_by, set_by_name, clock_timestamp() from removed
+         ), moved as (
+             insert into repository_monitoring (repository, mode, note, set_by, set_by_name, set_at)
+             select present_repository, mode, note, set_by, set_by_name, set_at from removed
+             on conflict (repository) do nothing
+             returning repository, mode, note, set_by, set_by_name
+         )
+         insert into repository_monitoring_events
+             (repository, event, mode, note, actor_id, actor_name, occurred_at)
+         select repository, 'set', mode, note, set_by, set_by_name, clock_timestamp() from moved",
+    )
+    .bind(platform)
+    .bind(host)
+    .bind(owner)
+    .execute(connection)
+    .await
+    .map(drop)
 }
 
 #[derive(Serialize, FromRow)]

@@ -6,7 +6,7 @@ description: >-
   repositories the viewer can see: those whose stored access, not older than
   the stated maximum age, lists the viewer, public repositories of an
   owner for whose other repositories such access lists the viewer, and deleted
-  repositories only as REQ-0186 states. What the
+  repositories only as REQ-0186 and REQ-0187 state. What the
   stored access covers must not decide visibility. Lists, counts, status groups and paging must cover
   only those repositories. A read that names a repository the viewer cannot
   see, by filter, cursor or identifier, including the identifier of an

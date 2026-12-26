@@ -79,6 +79,15 @@ that differ only in case are duplicates.
   collectors keep working. The ledger replaces the list of an owner as a
   whole, including an `unknown` one that removes the stored users, and
   ignores a list whose `read_at` is not later than the stored one.
+- An inventory entry may carry `platform_id`, the positive integer under which
+  the platform keeps the repository across renames and transfers
+  (why:DEC-0080). A newer sighting that carries it replaces the stored value.
+  An entry without `platform_id` leaves the stored value unchanged, so older
+  collectors keep working. A repository marked gone whose `platform_id` a
+  present repository of the same platform and host carries is a former name of
+  that repository. A sync that leads to such a pair moves the
+  [monitoring setting](repository-monitoring.md#renamed-repositories) to the
+  present repository.
 - An inventory entry may carry `properties`, the repository's custom
   property values as read from the platform (why:DEC-0066). It maps a
   property name to a text or a list of texts. Names and texts hold 1 to 75

@@ -1,0 +1,20 @@
+id: REQ-0187
+name: Link a Renamed Repository to Its Former Names
+area: platform
+description: >-
+  The ledger must keep the number under which a collector reports a repository.
+  A deleted repository (REQ-0186) is a former name of the present repository of
+  the same platform and host that carries its number. A former name must appear
+  in the overview neither as an entry nor on request, and the entry of the
+  present repository must state its former names, the most recent first. A
+  viewer who can see the present repository must be able to read what is stored
+  under its former names. The sync that establishes the link must move the
+  monitoring setting of the former name to the present repository, unless that
+  one has a setting of its own, and record the move in the history of both. No
+  stored fact is renamed, and without a number no link is made.
+rationale: >-
+  The number of the code host is the only proof that two names are one
+  repository. The link keeps the earlier evidence reachable without rewriting
+  it.
+decisions:
+  - why:DEC-0080

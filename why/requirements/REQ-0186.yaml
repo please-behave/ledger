@@ -6,10 +6,11 @@ description: >-
   newer sync finds it again. The ledger must keep its stored data. It must show
   a deleted repository only to viewers that the stored list of its owner's
   administrators names, while that list is known and not older than the stated
-  maximum age, whether the repository was public or not. A deleted repository
+  maximum age, whether the repository was public or not; former names of a
+  present repository follow REQ-0187. A deleted repository
   must be in no scope of a policy, in no count of a usage or report over more
   than one repository and in the overview only on explicit request, and its
-  monitoring setting must not be changed.
+  monitoring setting must not be changed by a request.
 rationale: >-
   The code host no longer lists the repository or states who may see it, so it
   must not distort what is counted today. Whoever administers the owner can

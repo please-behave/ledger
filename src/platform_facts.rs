@@ -2,6 +2,7 @@ use crate::config::OverviewConfig;
 use crate::contract::{Contract, is_valid, parse_schema};
 use crate::policy_requirements;
 use crate::repository_identity::RepositoryIdentity;
+use crate::repository_monitoring;
 use anyhow::{Context, Result, anyhow, ensure};
 use chrono::{DateTime, Utc};
 use serde::de::{self, MapAccess, Visitor};
@@ -151,6 +152,8 @@ struct InventoryEntry {
     last_activity_at: Option<DateTime<Utc>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     public: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    platform_id: Option<i64>,
     #[serde(
         default,
         deserialize_with = "reported",
@@ -381,6 +384,13 @@ impl PlatformSync {
             let deleted = self
                 .store_inventory(&mut transaction, owner, scoped_name)
                 .await?;
+            repository_monitoring::move_to_present_names(
+                &mut transaction,
+                &self.platform,
+                &self.host,
+                owner,
+            )
+            .await?;
             self.store_access(&mut transaction, owner).await?;
             self.store_owner_administrators(&mut transaction, owner)
                 .await?;
@@ -434,15 +444,15 @@ impl PlatformSync {
             "with entries as (
                  select * from jsonb_to_recordset($6) as entry(name text, default_branch text,
                      archived boolean, fork boolean, last_activity_at timestamptz,
-                     public boolean, ownership_file jsonb)
+                     public boolean, platform_id bigint, ownership_file jsonb)
              )
              insert into repository_inventory as current
                  (platform, host, owner, name, sender, default_branch, archived, fork,
                   first_seen_at, last_seen_at, last_activity_at, gone_at, gone_sender, public,
-                  ownership_file)
+                  platform_id, ownership_file)
              select $1, $2, $3, entry.name, $4, entry.default_branch, entry.archived, entry.fork,
                     $5, $5, entry.last_activity_at, omission.completed_at, omission.sender, entry.public,
-                    entry.ownership_file ->> 'path'
+                    entry.platform_id, entry.ownership_file ->> 'path'
              from entries as entry
              left join lateral (
                  select completed_at, sender from collector_heartbeats
@@ -459,6 +469,7 @@ impl PlatformSync {
                  last_seen_at = excluded.last_seen_at,
                  last_activity_at = excluded.last_activity_at,
                  public = coalesce(excluded.public, current.public),
+                 platform_id = coalesce(excluded.platform_id, current.platform_id),
                  ownership_file = case
                      when (select reported.ownership_file is not null
                            from entries as reported where reported.name = excluded.name)
