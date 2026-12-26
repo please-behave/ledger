@@ -68,7 +68,8 @@ impl Selection<'_> {
 macro_rules! repositories {
     ($predicate:expr) => {
         concat!(
-            "select platform, host, owner, name, repository, archived, fork
+            "select platform, host, owner, name, repository,
+             archived or gone_at is not null as archived, fork
              from repository_inventory where ",
             $predicate
         )

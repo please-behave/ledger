@@ -893,7 +893,6 @@ async fn overview_reports_the_permission_level_of_the_viewer() {
         levels,
         [
             ("github.com/owner/admin", json!("admin")),
-            ("github.com/owner/gone", Value::Null),
             ("github.com/owner/maintain", json!("maintain")),
             ("github.com/owner/none", Value::Null),
             ("github.com/owner/pull", json!("pull")),

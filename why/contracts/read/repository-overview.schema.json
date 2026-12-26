@@ -39,6 +39,7 @@
         "platform": { "type": ["string", "null"] },
         "managed": { "type": "boolean" },
         "archived": { "type": "boolean" },
+        "deleted_at": { "type": "string", "format": "date-time" },
         "state": { "enum": ["unknown", "never_integrated", "current", "pending", "overdue"] },
         "status_token": {
           "enum": ["status-not-run", "status-failed", "status-passed", "status-allowed", "status-warning"]

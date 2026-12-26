@@ -42,9 +42,10 @@ pub(crate) async fn access(
     })
 }
 
-/// The repositories a viewer may read: those whose fresh stored access lists the viewer, and
-/// public ones of an owner for whose other repositories the viewer is listed. A repository that is
-/// not marked public is never visible through its owner. The two sets are united instead of
+/// The repositories a viewer may read: those whose fresh stored access lists the viewer, public ones
+/// of an owner for whose other repositories the viewer is listed, and the deleted ones of an owner
+/// that the viewer administers, as the platform states no access to them any more. A repository that
+/// is not marked public is never visible through its owner. The sets are united instead of
 /// or-ed, so that the planner can cost each of them. The listed repositories are named from the
 /// access rows, whose foreign key guarantees the inventory row, and not joined to the inventory:
 /// the planner cannot estimate a join of the four identity columns with the access rows and
@@ -61,17 +62,31 @@ macro_rules! visible_repositories_sql {
             "
                    and access.read_at >= now() - make_interval(secs => ",
             $max_age,
-            "))
+            ")
+                   and (person.platform, person.host, person.owner, person.name) not in (
+                       select platform, host, owner, name
+                       from repository_inventory
+                       where gone_at is not null))
              select listed.host || '/' || listed.owner || '/' || listed.name as repository
              from listed
              union
              select inventory.repository
-             from (select distinct listed.platform, listed.host, listed.owner
-                   from listed
-                   join repository_inventory as related using (platform, host, owner, name)
-                   where related.gone_at is null) as owners
+             from (select distinct platform, host, owner from listed) as owners
              join repository_inventory as inventory using (platform, host, owner)
-             where coalesce(inventory.public, false)"
+             where coalesce(inventory.public, false) and inventory.gone_at is null
+             union
+             select inventory.repository
+             from owner_administrator_users as administrator
+             join owner_administrators as administrators using (platform, host, owner)
+             join repository_inventory as inventory using (platform, host, owner)
+             where administrator.user_id = ",
+            $viewer,
+            "
+               and administrators.coverage = 'known'
+               and administrators.read_at >= now() - make_interval(secs => ",
+            $max_age,
+            ")
+               and inventory.gone_at is not null"
         )
     };
 }

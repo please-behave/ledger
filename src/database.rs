@@ -1630,7 +1630,7 @@ pub(crate) async fn rule_set_compliance(
 const MAX_RULE_USAGE_ENTRIES: i64 = 500;
 
 /// The versions of one rule that the newest check attestation of each visible repository that is
-/// not archived reports, as the response of the rule usage read. The results are read by
+/// neither archived nor deleted reports, as the response of the rule usage read. The results are read by
 /// attestation, which `offset 0` keeps the planner from turning into a scan of all of them.
 pub(crate) async fn rule_usage(
     pool: &PgPool,
@@ -1646,7 +1646,8 @@ pub(crate) async fn rule_usage(
         "), latest_check as (
              select distinct on (c.repository) c.repository, c.attestation_id, c.received_at
              from repository_current_attestations as c
-             join repository_inventory as i on i.repository = c.repository and not i.archived
+             join repository_inventory as i on i.repository = c.repository
+                  and not i.archived and i.gone_at is null
              where 'check' = any(c.execution_points)
                and c.repository in (select repository from visible)
              order by c.repository, c.received_at desc, c.attestation_id desc

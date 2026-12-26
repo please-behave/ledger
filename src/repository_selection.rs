@@ -57,7 +57,8 @@ macro_rules! repository_selection_sql {
         concat!(
             "(", $source, "::text is null or ", $repository, " in (
                  with repositories as (
-                     select platform, host, owner, name, repository, archived, fork
+                     select platform, host, owner, name, repository,
+                            archived or gone_at is not null as archived, fork
                      from repository_inventory
                      where repository in (select repository from visible)
                        and (platform, host, owner) in (

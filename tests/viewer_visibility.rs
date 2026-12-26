@@ -13,11 +13,14 @@ use sqlx::PgPool;
 use std::net::SocketAddr;
 use support::http_get_as::get_as;
 use support::migrated::{migrated_pool, migrated_postgres};
-use support::platform_sync::{access, inventory_entry, post_sync, sync_now, user};
+use support::platform_sync::{
+    access, inventory_entry, post_sync, post_sync_body, sync_body, sync_now, user,
+};
 use tokio::net::TcpListener;
 
 const COLLABORATOR: i64 = 1;
 const STRANGER: i64 = 2;
+const OWNER: i64 = 3;
 
 async fn start_service(pool: PgPool) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
@@ -229,5 +232,69 @@ async fn a_gone_repository_establishes_no_relationship() {
     assert!(
         !seen.contains(&"github.com/owner/open".to_owned()),
         "{seen:?}"
+    );
+}
+
+// @verifies REQ-0186, REQ-0059, REQ-0080: a repository that the last sync no longer found is visible
+// to administrators of its owner alone, public or not, and in the overview only on request.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_repository_is_visible_to_owner_administrators_on_request() {
+    let (address, _pool, _database) = service().await;
+    let first = sync_now() - chrono::TimeDelta::minutes(2);
+    let listed = |name: &str, public: bool, users: &[Value]| {
+        let mut value = inventory_entry(name, false, &access("all", first, users));
+        value["public"] = json!(public);
+        value
+    };
+    let users = [user(COLLABORATOR, "admin", true)];
+    let kept = listed("kept", false, &users);
+    let inventory = [
+        kept.clone(),
+        listed("former-open", true, &users),
+        listed("former-private", false, &users),
+    ];
+    let deleted_at = first + chrono::TimeDelta::minutes(1);
+    for (completed_at, entries) in [(first, &inventory[..]), (deleted_at, &[kept][..])] {
+        let mut body = sync_body("owner/*", completed_at, entries, &[]);
+        body["owner_administrators"] =
+            json!({ "coverage": "known", "read_at": completed_at, "users": [OWNER] });
+        let (status, receipt) = post_sync_body(address, &body).await;
+        assert_eq!(status, 204, "{receipt}");
+    }
+    let overview = async |viewer: i64, query: &'static str| {
+        let path = format!("/v1/repositories/overview{query}");
+        let (status, body) = tokio::task::spawn_blocking(move || {
+            get_as(address, &path, &[("X-Viewer-Id", &viewer.to_string())])
+        })
+        .await
+        .expect("the request finishes");
+        assert_eq!(status, 200, "{body}");
+        let body: Value = serde_json::from_str(&body).expect("JSON");
+        body["repositories"]
+            .as_array()
+            .expect("entries")
+            .iter()
+            .map(|entry| {
+                let deleted: Option<chrono::DateTime<chrono::Utc>> = entry["deleted_at"]
+                    .as_str()
+                    .map(|at| at.parse().expect("a time"));
+                (
+                    entry["repository"].as_str().expect("key").to_owned(),
+                    deleted,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let present = [("github.com/owner/kept".to_owned(), None)];
+    assert_eq!(overview(COLLABORATOR, "").await, present);
+    assert_eq!(
+        overview(COLLABORATOR, "?include_deleted=true").await,
+        present
+    );
+    assert_eq!(overview(OWNER, "").await, []);
+    assert_eq!(
+        overview(OWNER, "?include_deleted=true").await,
+        ["former-open", "former-private"]
+            .map(|name| (format!("github.com/owner/{name}"), Some(deleted_at)))
     );
 }

@@ -28,6 +28,8 @@ struct RepositoryEntry {
     platform: Option<String>,
     managed: bool,
     archived: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    deleted_at: Option<DateTime<Utc>>,
     state: RepositoryState,
     status_token: &'static str,
     heartbeat_completed_at: Option<DateTime<Utc>>,
@@ -190,6 +192,7 @@ struct RepositoryFacts {
     repository: String,
     platform: Option<String>,
     archived: bool,
+    deleted_at: Option<DateTime<Utc>>,
     completed_at: Option<DateTime<Utc>>,
     check_id: Option<String>,
     check_commit: Option<String>,
@@ -287,6 +290,7 @@ impl RepositoryFacts {
             repository: self.repository,
             managed: self.platform.is_some(),
             archived: self.archived,
+            deleted_at: self.deleted_at,
             platform: self.platform,
             state,
             status_token: state.token(),
@@ -548,10 +552,17 @@ async fn state_head_verdicts(
     Ok(())
 }
 
+/// The repositories that a read lists besides the present ones that are not archived.
+#[derive(Clone, Copy)]
+pub(crate) struct Included {
+    pub(crate) archived: bool,
+    pub(crate) deleted: bool,
+}
+
 pub(crate) async fn read(
     pool: &PgPool,
     config: &OverviewConfig,
-    include_archived: bool,
+    included: Included,
     visible: Visibility,
     filter: Option<&AssignmentFilter>,
     selection: &SelectionFilters,
@@ -578,7 +589,7 @@ pub(crate) async fn read(
                 selection_filtered!(),
                 include_str!("repository_overview.sql")
             ))
-            .bind(include_archived)
+            .bind(included.archived)
             .bind(visible.viewer)
             .bind(visible.max_age_seconds)
             .bind(class_source)
@@ -587,6 +598,7 @@ pub(crate) async fn read(
             .bind(class_id)
             .bind(property)
             .bind(value)
+            .bind(included.deleted)
             .fetch_all(&mut *transaction)
             .await?
         }
@@ -600,21 +612,21 @@ pub(crate) async fn read(
                      -- One assignment of all visible repositories: a scan keeps only its stages.
                      select s.*
                      from repository_policy_requirement_stages as s
-                     where (s.policy_source, s.policy_path, s.policy_ref, s.assignment) = ($10, $11, $12, $13)
+                     where (s.policy_source, s.policy_path, s.policy_ref, s.assignment) = ($11, $12, $13, $14)
                        and s.repository in (select repository from viewable)
                  ), ",
                 include_str!("policy_assignment_state.sql"),
                 ", ",
                 include_str!("policy_outcome.sql"),
                 ", visible as (
-                     select repository from evaluated where outcome = $14
+                     select repository from evaluated where outcome = $15
                      union
-                     select repository from assignment_stages where $14::text is null
+                     select repository from assignment_stages where $15::text is null
                  ), ",
                 selection_filtered!(),
                 include_str!("repository_overview.sql")
             ))
-            .bind(include_archived)
+            .bind(included.archived)
             .bind(visible.viewer)
             .bind(visible.max_age_seconds)
             .bind(class_source)
@@ -623,6 +635,7 @@ pub(crate) async fn read(
             .bind(class_id)
             .bind(property)
             .bind(value)
+            .bind(included.deleted)
             .bind(&filter.source)
             .bind(&filter.path)
             .bind(&filter.reference)
@@ -634,7 +647,7 @@ pub(crate) async fn read(
     };
     let oldest_sync = rows
         .iter()
-        .filter(|facts| !facts.archived)
+        .filter(|facts| !facts.archived && facts.deleted_at.is_none())
         .filter_map(|facts| facts.completed_at)
         .min();
     let heartbeat = Heartbeat {

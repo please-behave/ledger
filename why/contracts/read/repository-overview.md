@@ -7,14 +7,23 @@ is in [api.yaml](api.yaml) and the
 Entries are ordered by ascending repository identity, then platform.
 
 Each non-archived inventory row the viewer can see contributes an entry with
-its `repository` key (`host/owner/name`), `platform` and `managed: true`. This
-includes retained inventory rows for repositories marked gone. A repository
+its `repository` key (`host/owner/name`), `platform` and `managed: true`. A repository
 absent from inventory has no stored access, so it is not visible and
 contributes no entry. An archived inventory row contributes an entry only when
 the optional boolean query parameter `include_archived` is `true`. It defaults
 to `false`. A malformed value returns `400`. Each entry includes `archived`,
 which is `true` for archived inventory rows and `false` for all other entries
 (why:DEC-0063). Reports join on the repository key as stored.
+
+A repository marked gone by a [platform sync](../ingest/platform-sync.md) is
+deleted (why:DEC-0080). It contributes an entry only when the optional boolean
+query parameter `include_deleted` is `true`, to viewers who can see it, and an
+archived one only together with `include_archived=true`. The default is `false`
+and a malformed value returns `400`. Such an entry carries `deleted_at`, the
+completion time of the sync that no longer found the repository; every other
+entry omits the field. The other fields hold what was last recorded, which
+describes no current state. The parameter and the field are optional, so adding
+them keeps the compatibility version.
 
 Only [visible repositories](viewer-access.md#visibility) contribute entries.
 The heartbeat summary and every count a consumer derives from the entries
@@ -83,7 +92,7 @@ repository scope. The field is `null` when no heartbeat covers the entry.
 An unrelated heartbeat cannot refresh a repository's status.
 
 The top-level `heartbeat.completed_at` is the oldest non-null covering
-completion time among the non-archived entries, or `null` when none exists.
+completion time among the entries that are neither archived nor deleted, or `null` when none exists.
 Its `stale` flag is true when that time is absent or older than the
 configured threshold. Each entry applies the threshold to its own
 covering heartbeat.
@@ -248,8 +257,8 @@ or none, both property parameters or neither, each value in its format, and
 every parameter at most once. With them the overview contains only the entries
 of the visible repositories that the filter selects today. Over a class it
 lists exactly the repositories that the [policy compliance summary](policy-summary.md)
-counts as `members` of that class; archived repositories belong to no class,
-also with `include_archived=true`. A property filter selects archived
+counts as `members` of that class; archived and deleted repositories belong to
+no class, also when they are included. A property filter selects archived
 repositories only with `include_archived=true`. The filters combine with each
 other, with `include_archived` and with the policy assignment filter, all with
 AND, and the heartbeat summary covers the returned entries. The parameters are

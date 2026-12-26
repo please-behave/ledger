@@ -378,14 +378,15 @@ impl PlatformSync {
             > 0;
 
         if advanced {
-            self.store_inventory(&mut transaction, owner, scoped_name)
+            let deleted = self
+                .store_inventory(&mut transaction, owner, scoped_name)
                 .await?;
             self.store_access(&mut transaction, owner).await?;
             self.store_owner_administrators(&mut transaction, owner)
                 .await?;
             self.store_properties(&mut transaction, owner).await?;
             self.store_heads(&mut transaction, owner).await?;
-            self.keep_policy_requirements(&mut transaction, owner, config)
+            self.keep_policy_requirements(&mut transaction, owner, &deleted, config)
                 .await?;
         }
         transaction.commit().await
@@ -396,12 +397,14 @@ impl PlatformSync {
         &self,
         connection: &mut PgConnection,
         owner: &str,
+        deleted: &[String],
         config: &OverviewConfig,
     ) -> Result<(), sqlx::Error> {
         let names: Vec<&str> = self
             .inventory
             .iter()
             .map(|entry| entry.name.as_str())
+            .chain(deleted.iter().map(String::as_str))
             .collect();
         policy_requirements::keep(
             connection,
@@ -416,12 +419,13 @@ impl PlatformSync {
         .await
     }
 
+    /// Stores the sightings and returns the names that this sync no longer finds.
     async fn store_inventory(
         &self,
         connection: &mut PgConnection,
         owner: &str,
         scoped_name: Option<&str>,
-    ) -> Result<(), sqlx::Error> {
+    ) -> Result<Vec<String>, sqlx::Error> {
         // A newer covering heartbeat already in storage omitted any repository whose
         // last sighting predates it. Preserve that omission when a late sighting arrives.
         // The ownership file is read as jsonb: an absent field is SQL null, a reported one an
@@ -493,11 +497,12 @@ impl PlatformSync {
         .execute(&mut *connection)
         .await?;
 
-        sqlx::query(
+        sqlx::query_scalar(
             "update repository_inventory set gone_at = $4, gone_sender = $5
              where platform = $1 and host = $2 and owner = $3 and last_seen_at < $4
                and (gone_at is null or gone_at > $4)
-               and ($6::text is null or name = $6) and name <> all($7)",
+               and ($6::text is null or name = $6) and name <> all($7)
+             returning name",
         )
         .bind(&self.platform)
         .bind(&self.host)
@@ -506,9 +511,8 @@ impl PlatformSync {
         .bind(&self.sender)
         .bind(scoped_name)
         .bind(&names)
-        .execute(connection)
-        .await?;
-        Ok(())
+        .fetch_all(connection)
+        .await
     }
 
     async fn store_access(

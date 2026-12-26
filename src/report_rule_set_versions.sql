@@ -1,5 +1,5 @@
 -- Requires the CTE `visible`. The versions of the Rule Set $3, $4, $5 that a visible repository used
--- in the period $6 to $7, without the repositories archived today unless $8, by numeric version, so that A.B and A.B.0 are one version, with the
+-- in the period $6 to $7, without the deleted repositories and those archived today unless $8, by numeric version, so that A.B and A.B.0 are one version, with the
 -- spelling seen first, the first and last day on which a visible repository used it, and per
 -- day of the period the number of visible repositories that used it. A repository used a version
 -- on every day from the day it was first seen with it to the day it was last seen with it, as
@@ -16,6 +16,7 @@ seen as materialized (
       and repository in (select repository from visible)
       and ($8::boolean or repository not in (
           select repository from repository_inventory where archived))
+      and repository not in (select repository from repository_inventory where gone_at is not null)
 ), used as (
     select repository, version_key,
            min(first_seen_at)::date as first_day,

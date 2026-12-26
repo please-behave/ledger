@@ -20,7 +20,7 @@ use crate::repository_identity::RepositoryIdentity;
 use crate::repository_monitoring::{
     self, MonitoringAction, MonitoringEvent, MonitoringOutcome, MonitoringRequest,
 };
-use crate::repository_overview::{self, Additions, AssignmentFilter, RepositoryOverview};
+use crate::repository_overview::{self, Additions, AssignmentFilter, Included, RepositoryOverview};
 use crate::repository_selection::{ClassFilter, PropertyFilter, SelectionFilters};
 use crate::rule_set_registration::{RuleSetRequest, SetOutcome};
 use crate::target_registration::{TargetOutcome, TargetRequest};
@@ -1027,6 +1027,8 @@ async fn read(
 struct OverviewQuery {
     #[serde(default)]
     include_archived: bool,
+    #[serde(default)]
+    include_deleted: bool,
     policy_source: Option<String>,
     policy_path: Option<String>,
     policy_ref: Option<String>,
@@ -1091,7 +1093,10 @@ async fn repository_overview(
     visible: Visible,
     Query(mut query): Query<OverviewQuery>,
 ) -> Result<Json<RepositoryOverview>, StatusCode> {
-    let include_archived = query.include_archived;
+    let included = Included {
+        archived: query.include_archived,
+        deleted: query.include_deleted,
+    };
     let additions = Additions {
         verdict: requested(query.verdict.as_deref())?,
         policy_changes: requested(query.policy_changes.as_deref())?,
@@ -1109,7 +1114,7 @@ async fn repository_overview(
     repository_overview::read(
         &pool,
         &config,
-        include_archived,
+        included,
         visible.0,
         filter.as_ref(),
         &selection,

@@ -140,6 +140,7 @@ files:
   - migrations/20261231000000_add_delivery_id.sql
   - migrations/20261231000001_index_attestations_by_delivery.sql
   - migrations/20261231000002_index_pushes_by_delivery.sql
+  - migrations/20270101000000_add_repository_platform_id.sql
 depends_on:
   - COMP-0001
   - COMP-0003

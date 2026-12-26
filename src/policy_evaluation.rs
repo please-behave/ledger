@@ -23,7 +23,8 @@ pub(crate) async fn read(
         "with visible as (",
         visible_repositories_sql!("$2", "$3"),
         "), repositories as (
-             select platform, host, owner, name, repository, archived, fork
+             select platform, host, owner, name, repository,
+                    archived or gone_at is not null as archived, fork
              from repository_inventory
              where repository = $1 and repository in (select repository from visible)
          ), ",

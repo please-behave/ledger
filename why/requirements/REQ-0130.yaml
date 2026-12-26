@@ -10,8 +10,8 @@ description: >-
   and must return `400` for a missing, repeated, unknown or invalid scope or
   period. It must sum only over the repositories in scope that the viewer can
   see, leave out the repositories archived today, also for past days, unless
-  `include_archived=true` is given, as the repository overview does, count a
-  repository marked gone as the overview does while the viewer can see it,
+  `include_archived=true` is given, as the repository overview does, leave out deleted
+  repositories (REQ-0186) except in the scope of a single repository,
   state how many these are, and mark the days and intervals before the
   history of a repository began as without history, and must state the first
   day recorded for the history it reads over the repositories in scope.

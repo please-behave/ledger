@@ -7,7 +7,7 @@
 -- the first and the last day of the period. `pushable` holds the viewer's own repositories when
 -- `mine` is given. $16 is whether the repositories archived today count,
 -- as on the repository overview; without it they are left out also for past days, as visibility
--- applies today's access to the past. `scoped` holds the visible repositories of the scope
+-- applies today's access to the past. A deleted repository counts only in its own scope. `scoped` holds the visible repositories of the scope
 -- and `scoped_sets` the Rule Sets that a policy or Rule Set scope counts. The custom plan of each
 -- request folds the case on its kind and the filters, so that only the branch of that kind and the
 -- filters in use run.
@@ -35,6 +35,7 @@ period as (
     from repository_inventory as i
     where i.repository in (select repository from visible)
       and (not i.archived or $16::boolean)
+      and (i.gone_at is null or $3 = 'repository')
       and case $3
           when 'selection' then
               ($4::text is null or (i.platform, i.host, i.owner) = ($4, $5, $6))

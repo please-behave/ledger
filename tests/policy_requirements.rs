@@ -47,7 +47,8 @@ type Row = (
 // repository of the inventory, joined with its stages and the evidence of its repository.
 const FRESH: &str = concat!(
     "with repositories as (
-         select platform, host, owner, name, repository, archived, fork from repository_inventory
+         select platform, host, owner, name, repository,
+         archived or gone_at is not null as archived, fork from repository_inventory
      ), ",
     include_str!("../src/policy_members.sql"),
     ", ",
@@ -78,7 +79,8 @@ type Summary = (String, String, Json<Value>);
 // The summary of each repository at a date, from a fresh evaluation of the scope at that date.
 const FRESH_SUMMARY: &str = concat!(
     "with repositories as (
-         select platform, host, owner, name, repository, archived, fork from repository_inventory
+         select platform, host, owner, name, repository,
+         archived or gone_at is not null as archived, fork from repository_inventory
      ), ",
     include_str!("../src/policy_members.sql"),
     ", ",
@@ -107,7 +109,8 @@ const FRESH_SUMMARY: &str = concat!(
 // The waivers of a fresh evaluation of the scope, of every date, that the kept requirements keep.
 const FRESH_WAIVERS: &str = concat!(
     "with repositories as (
-         select platform, host, owner, name, repository, archived, fork from repository_inventory
+         select platform, host, owner, name, repository,
+         archived or gone_at is not null as archived, fork from repository_inventory
      ), ",
     include_str!("../src/policy_members.sql"),
     ", ",
@@ -412,7 +415,7 @@ fn repositories() -> Vec<Repository> {
     ]
 }
 
-// @verifies REQ-0110: the kept requirements equal a fresh evaluation after each trigger.
+// @verifies REQ-0110, REQ-0186: the kept requirements equal a fresh evaluation after each trigger, and a deleted repository has none.
 #[tokio::test]
 async fn the_kept_requirements_equal_a_fresh_evaluation_after_each_trigger() {
     let (mut world, _database) = World::start().await;
@@ -467,6 +470,17 @@ async fn the_kept_requirements_equal_a_fresh_evaluation_after_each_trigger() {
     post_sync(world.address, "acme/gold", completed_at, &[archived], &[]).await;
     world
         .assert_kept_equals_fresh("a sync of one repository that archives it", 20)
+        .await;
+
+    let deleted = changed.remove(1);
+    world.sync("acme", &changed).await;
+    world
+        .assert_kept_equals_fresh("a sync that no longer finds a repository", 20)
+        .await;
+    changed.push(deleted);
+    world.sync("acme", &changed).await;
+    world
+        .assert_kept_equals_fresh("a sync that finds it again", 25)
         .await;
 
     world.binding("/v1/policy-bindings/remove").await;

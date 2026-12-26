@@ -130,6 +130,7 @@ impl MonitoringRequest {
                  join repository_access as access using (platform, host, owner, name)
                  join repository_access_users as person using (platform, host, owner, name)
                  where inventory.repository = $1
+                   and inventory.gone_at is null
                    and person.user_id = $2
                    and person.administrator
                    and access.read_at >= now() - make_interval(secs => $3)

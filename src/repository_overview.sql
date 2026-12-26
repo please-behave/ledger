@@ -4,10 +4,10 @@ repositories as (
     select repository, platform, host, owner, name, archived, gone_at, ownership_file,
            row_number() over (order by repository, platform) as position
     from repository_inventory
-    where (not archived or $1) and repository in (select repository from visible)
+    where (not archived or $1) and (gone_at is null or $10) and repository in (select repository from visible)
       and ($4::text is null and $8::text is null or repository in (select repository from filtered))
 ), overview as (
-    select r.position, r.repository, r.platform, r.archived, r.ownership_file, heartbeat.completed_at,
+    select r.position, r.repository, r.platform, r.archived, r.gone_at as deleted_at, r.ownership_file, heartbeat.completed_at,
            latest_check.id as check_id, latest_check.commit as check_commit,
            latest_check.overall as check_overall, latest_check.received_at as check_received_at,
            head.branch as head_branch, head.commit as head_commit,

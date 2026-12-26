@@ -6,8 +6,8 @@ description: >-
   heartbeats, sampled default-branch heads and check evidence for those
   commits, with configurable heartbeat staleness, grace period and
   overdue steps. The overview must expose the covering completion time
-  per repository and use the oldest of those times among non-archived
-  entries in the heartbeat summary.
+  per repository and use the oldest of those times among the entries
+  that are neither archived nor deleted in the heartbeat summary.
 rationale: >-
   Computing status from recorded facts keeps it accurate when observations
   and attestations arrive in either order.

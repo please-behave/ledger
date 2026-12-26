@@ -3886,7 +3886,7 @@ async fn archived_world() -> World {
     world
 }
 
-// @verifies REQ-0130: without `include_archived` and with it, the states the compliance report counts on its last day equal those of the repository overview's entries for every visible repository, one organization, the viewer's own and both, from the kept rows and from the intervals, with an archived repository that has a recorded state and a repository marked gone, which counts on both sides while it is visible and is not the viewer's own.
+// @verifies REQ-0130, REQ-0186: without `include_archived` and with it, the states the compliance report counts on its last day equal those of the repository overview's entries for every visible repository, one organization, the viewer's own and both, from the kept rows and from the intervals, with an archived repository that has a recorded state and a deleted repository, which counts on neither side.
 #[tokio::test]
 async fn the_compliance_report_counts_the_states_of_the_overview() {
     let world = archived_world().await;
@@ -3909,8 +3909,8 @@ async fn the_compliance_report_counts_the_states_of_the_overview() {
             .map(|entry| entry["repository"].as_str().expect("repository"))
             .collect();
         assert!(
-            listed.contains(&"github.com/acme/gone"),
-            "the overview lists the gone repository"
+            !listed.contains(&"github.com/acme/gone"),
+            "the overview leaves out the deleted repository"
         );
         assert_eq!(listed.contains(&"github.com/acme/old"), include_archived);
         for (scope, own) in [

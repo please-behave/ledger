@@ -19,7 +19,7 @@ The parameters have the names, bounds and formats of those of
 not empty. A missing, repeated, unknown or invalid parameter returns `400`.
 
 The ledger considers the newest attestation containing `check` of each visible
-repository that is not archived, selected as in the
+repository that is neither archived nor deleted, selected as in the
 [Rule Set compliance read](rule-set-compliance.md). `entries` holds one entry
 per repository and version of the rule in that attestation, with A.B equal to
 A.B.0: its `repository`, the `version`, empty for a result without one, the

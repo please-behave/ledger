@@ -7,7 +7,7 @@ value with a NUL character returns `400`. The compatibility version is in
 defines the shape.
 
 A repository the viewer cannot see, an unknown repository and an archived
-repository return `200` with an empty `sets` list, so that the answer tells
+or deleted repository return `200` with an empty `sets` list, so that the answer tells
 none of them apart ([visibility](viewer-access.md#visibility)).
 
 ## Evaluation
@@ -24,7 +24,7 @@ when the stored property values are known and the named property equals any
 listed value, or for a list of values has any value in common with the listed
 ones. Comparison is exact. A repository whose values are unknown matches no
 property class. A list selects the repositories whose normalized identity
-(`host/owner/name`, the repository key) it names, ignoring case, forks included. An archived repository is in no scope.
+(`host/owner/name`, the repository key) it names, ignoring case, forks included. An archived or deleted repository is in no scope.
 
 A stage is in force from the day of its date, counted in the
 [time zone of the ledger](viewer-access.md#time-zone), and the stage of

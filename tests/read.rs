@@ -4296,7 +4296,7 @@ struct ScopedHistory {
 }
 
 /// acme/pushed and other/pushed are the viewer's, acme/pulled is visible but not the viewer's,
-/// acme/gone was the viewer's until it was marked gone, and hidden/secret is not visible. Each
+/// acme/gone was the viewer's until it was deleted, and hidden/secret is not visible. Each
 /// has one attestation from `ci`, and acme/pushed has one from a hook as well.
 async fn scoped_history(postgres: &support::migrated::TestDatabase) -> ScopedHistory {
     let pool = migrated_pool(postgres).await;
@@ -4367,7 +4367,7 @@ fn all_days() -> String {
     format!("{PERIOD_ALL}{}", chrono::Utc::now().date_naive())
 }
 
-// @verifies REQ-0152: the organization and mine filters select the visible attestations of that owner's repositories and of the viewer's own repositories, a gone repository not being the viewer's, combined with each other and with the existing filters, on every page; an owner or repository the viewer cannot see answers as an unknown one.
+// @verifies REQ-0152: the organization and mine filters select the visible attestations of that owner's repositories and of the viewer's own repositories, combined with each other and with the existing filters, on every page; an owner or repository the viewer cannot see, a deleted one included, answers as an unknown one.
 // @verifies REQ-0153: the count equals the number of summaries that all pages return for the same filters.
 #[tokio::test]
 async fn history_filters_by_organization_and_the_viewers_repositories() {
@@ -4378,12 +4378,7 @@ async fn history_filters_by_organization_and_the_viewers_repositories() {
     for (query, expected) in [
         (
             ACME.to_string(),
-            &[
-                "acme/pushed",
-                "acme/pulled",
-                "acme/gone",
-                "acme/pushed hook",
-            ][..],
+            &["acme/pushed", "acme/pulled", "acme/pushed hook"][..],
         ),
         (
             "mine=true".to_string(),
@@ -4406,7 +4401,6 @@ async fn history_filters_by_organization_and_the_viewers_repositories() {
             &[
                 "acme/pushed",
                 "acme/pulled",
-                "acme/gone",
                 "other/pushed",
                 "acme/pushed hook",
             ][..],
@@ -4434,6 +4428,7 @@ async fn history_filters_by_organization_and_the_viewers_repositories() {
         "platform=github&host=github.com&owner=unknown",
         "repository=github.com%2Fhidden%2Fsecret",
         "repository=github.com%2Funknown%2Fsecret",
+        "repository=github.com%2Facme%2Fgone",
     ] {
         assert_eq!(
             history_ids(address, &format!("?{query}")).await,
@@ -4488,7 +4483,7 @@ async fn history_filters_by_the_days_of_receipt() {
         ),
         (
             format!("from={}&to={}", today - chrono::Duration::days(1), today),
-            &["acme/gone"][..],
+            &[][..],
         ),
     ] {
         let expected = history.newest_first(expected);

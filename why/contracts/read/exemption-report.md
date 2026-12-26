@@ -9,8 +9,8 @@ which also defines `repositories`, the visibility and the errors. The
 [api.yaml](api.yaml) the compatibility version.
 
 Repositories archived today count only with `include_archived=true`, and a
-repository marked gone counts as on the repository overview
-([archived and gone repositories](compliance-report.md#archived-and-gone-repositories)).
+deleted repository does not count
+([archived and deleted repositories](compliance-report.md#archived-and-deleted-repositories)).
 
 The report reads the state intervals; `recorded_since` is the day of the
 earliest one that has begun
