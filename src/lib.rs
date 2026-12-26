@@ -32,5 +32,6 @@ mod repository_selection;
 pub mod rule_digest;
 mod rule_results;
 mod rule_set_registration;
+mod settings;
 mod target_registration;
 pub mod viewer_access;

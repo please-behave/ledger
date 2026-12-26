@@ -143,7 +143,7 @@ pub async fn verify_time_zone(url: &str, time_zone: &TimeZone) -> Result<()> {
     ensure!(
         known,
         "{} must be an IANA time zone name such as Europe/Berlin, and {:?} is not one",
-        crate::config::TIME_ZONE,
+        crate::settings::TIME_ZONE.name,
         time_zone.name()
     );
     Ok(())

@@ -4,6 +4,8 @@ purpose: >-
   Reads the ledger's runtime settings from the environment and rejects invalid ones at start.
 scope:
   - >-
+    Declares every environment variable with its default in one place.
+  - >-
     Reads the database URL and the listen address from environment variables.
   - >-
     Reads and validates the thresholds that govern the derived repository status.
@@ -25,6 +27,7 @@ must_not:
     Accept a threshold that is not a valid positive duration.
 files:
   - src/config.rs
+  - src/settings.rs
 depends_on: []
 requirements:
   - REQ-0060
@@ -33,3 +36,4 @@ requirements:
   - REQ-0094
   - REQ-0176
   - REQ-0182
+  - REQ-0184

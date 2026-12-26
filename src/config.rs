@@ -1,41 +1,34 @@
-use anyhow::{Context, Result, bail, ensure};
+use crate::settings::{self, Setting};
+use anyhow::{Context, Result, ensure};
 use chrono::TimeDelta;
-use std::env::VarError;
 use std::net::SocketAddr;
 use tracing_subscriber::EnvFilter;
 
-const DATABASE_URL: &str = "LEDGER_DATABASE_URL";
-const LISTEN_ADDRESS: &str = "LEDGER_LISTEN_ADDRESS";
-const DEFAULT_LISTEN_ADDRESS: &str = "0.0.0.0:8080";
-const HEARTBEAT_STALE_SECONDS: &str = "LEDGER_OVERVIEW_HEARTBEAT_STALE_SECONDS";
-const GRACE_SECONDS: &str = "LEDGER_OVERVIEW_GRACE_SECONDS";
-const OVERDUE_STEP_SECONDS: &str = "LEDGER_OVERVIEW_OVERDUE_STEP_SECONDS";
-const ACCESS_MAX_AGE_SECONDS: &str = "LEDGER_VIEWER_ACCESS_MAX_AGE_SECONDS";
-pub(crate) const TIME_ZONE: &str = "LEDGER_TIME_ZONE";
-const LOG: &str = "LEDGER_LOG";
-const DEFAULT_LOG: &str = "info";
-
 pub fn database_url() -> Result<String> {
-    optional_env(DATABASE_URL)?.with_context(|| format!("{DATABASE_URL} must be set"))
+    let setting = settings::DATABASE_URL;
+    setting
+        .value()?
+        .with_context(|| format!("{} must be set", setting.name))
 }
 
 pub fn listen_address() -> Result<SocketAddr> {
-    let value = optional_env(LISTEN_ADDRESS)?.unwrap_or_else(|| DEFAULT_LISTEN_ADDRESS.into());
-    value.parse().with_context(|| {
-        format!("{LISTEN_ADDRESS} must be an address such as {DEFAULT_LISTEN_ADDRESS}")
-    })
+    let Setting { name, default } = settings::LISTEN_ADDRESS;
+    settings::LISTEN_ADDRESS
+        .text()?
+        .parse()
+        .with_context(|| format!("{name} must be an address such as {default}"))
 }
 
 pub fn log_filter() -> Result<EnvFilter> {
-    let value = optional_env(LOG)?.unwrap_or_else(|| DEFAULT_LOG.into());
+    let Setting { name, default } = settings::LOG;
     EnvFilter::builder()
-        .parse(&value)
-        .with_context(|| format!("{LOG} must be a tracing filter directive such as {DEFAULT_LOG}"))
+        .parse(settings::LOG.text()?)
+        .with_context(|| format!("{name} must be a tracing filter directive such as {default}"))
 }
 
 #[must_use]
 pub fn default_log_filter() -> EnvFilter {
-    EnvFilter::new(DEFAULT_LOG)
+    EnvFilter::new(settings::LOG.default)
 }
 
 /// The time zone whose calendar days the ledger computes, compares and accepts.
@@ -44,7 +37,7 @@ pub struct TimeZone(String);
 
 impl Default for TimeZone {
     fn default() -> Self {
-        Self::named("UTC")
+        Self::named(settings::TIME_ZONE.default)
     }
 }
 
@@ -55,7 +48,7 @@ impl TimeZone {
     }
 
     pub fn from_env() -> Result<Self> {
-        Ok(optional_env(TIME_ZONE)?.map_or_else(Self::default, Self))
+        settings::TIME_ZONE.text().map(Self)
     }
 
     pub(crate) fn name(&self) -> &str {
@@ -73,9 +66,11 @@ pub struct OverviewConfig {
 impl Default for OverviewConfig {
     fn default() -> Self {
         Self {
-            heartbeat_staleness: TimeDelta::hours(1),
-            grace_seconds: 3600,
-            overdue_step_seconds: vec![0, 86_400, 259_200, 604_800],
+            heartbeat_staleness: TimeDelta::seconds(
+                settings::OVERVIEW_HEARTBEAT_STALE_SECONDS.default,
+            ),
+            grace_seconds: settings::OVERVIEW_GRACE_SECONDS.default,
+            overdue_step_seconds: settings::OVERVIEW_OVERDUE_STEP_SECONDS.default.to_vec(),
         }
     }
 }
@@ -89,28 +84,26 @@ impl OverviewConfig {
 
     pub fn from_env() -> Result<Self> {
         let mut config = Self::default();
-        if let Some(value) = optional_env(HEARTBEAT_STALE_SECONDS)? {
-            let threshold = seconds(&value, HEARTBEAT_STALE_SECONDS)?;
-            config.heartbeat_staleness = TimeDelta::try_seconds(threshold)
-                .filter(|duration| *duration > TimeDelta::zero())
-                .with_context(|| {
-                    format!("{HEARTBEAT_STALE_SECONDS} must be a positive duration")
-                })?;
+        if let Some(duration) = positive_duration(&settings::OVERVIEW_HEARTBEAT_STALE_SECONDS)? {
+            config.heartbeat_staleness = duration;
         }
-        if let Some(value) = optional_env(GRACE_SECONDS)? {
-            config.grace_seconds = seconds(&value, GRACE_SECONDS)?;
+        let grace = settings::OVERVIEW_GRACE_SECONDS;
+        if let Some(value) = grace.value()? {
+            config.grace_seconds = seconds(&value, grace.name)?;
         }
-        if let Some(value) = optional_env(OVERDUE_STEP_SECONDS)? {
+        let steps = settings::OVERVIEW_OVERDUE_STEP_SECONDS;
+        if let Some(value) = steps.value()? {
             config.overdue_step_seconds = value
                 .split(',')
-                .map(|step| seconds(step, OVERDUE_STEP_SECONDS))
+                .map(|step| seconds(step, steps.name))
                 .collect::<Result<_>>()?;
             ensure!(
                 config.overdue_step_seconds.first() == Some(&0)
                     && config
                         .overdue_step_seconds
                         .is_sorted_by(|left, right| left < right),
-                "{OVERDUE_STEP_SECONDS} must start at zero and strictly increase"
+                "{} must start at zero and strictly increase",
+                steps.name
             );
         }
         Ok(config)
@@ -125,7 +118,7 @@ pub struct ViewerConfig {
 impl Default for ViewerConfig {
     fn default() -> Self {
         Self {
-            access_max_age: TimeDelta::hours(24),
+            access_max_age: TimeDelta::seconds(settings::VIEWER_ACCESS_MAX_AGE_SECONDS.default),
         }
     }
 }
@@ -133,13 +126,8 @@ impl Default for ViewerConfig {
 impl ViewerConfig {
     pub fn from_env() -> Result<Self> {
         let mut config = Self::default();
-        if let Some(value) = optional_env(ACCESS_MAX_AGE_SECONDS)? {
-            config.access_max_age =
-                TimeDelta::try_seconds(seconds(&value, ACCESS_MAX_AGE_SECONDS)?)
-                    .filter(|duration| *duration > TimeDelta::zero())
-                    .with_context(|| {
-                        format!("{ACCESS_MAX_AGE_SECONDS} must be a positive duration")
-                    })?;
+        if let Some(duration) = positive_duration(&settings::VIEWER_ACCESS_MAX_AGE_SECONDS)? {
+            config.access_max_age = duration;
         }
         Ok(config)
     }
@@ -159,53 +147,50 @@ pub struct PolicyLimits {
 impl Default for PolicyLimits {
     fn default() -> Self {
         Self {
-            policies: 100,
-            classes: 100,
-            assignments: 100,
-            stages: 256,
-            repositories: 256,
-            waivers: 256,
-            bindings_per_owner: 100,
+            policies: settings::POLICY_MAX_POLICIES.default,
+            classes: settings::POLICY_MAX_CLASSES.default,
+            assignments: settings::POLICY_MAX_ASSIGNMENTS.default,
+            stages: settings::POLICY_MAX_STAGES.default,
+            repositories: settings::POLICY_MAX_REPOSITORIES.default,
+            waivers: settings::POLICY_MAX_WAIVERS.default,
+            bindings_per_owner: settings::POLICY_MAX_BINDINGS_PER_OWNER.default,
         }
     }
 }
 
 impl PolicyLimits {
     pub fn from_env() -> Result<Self> {
-        let defaults = Self::default();
         Ok(Self {
-            policies: policy_limit("LEDGER_POLICY_MAX_POLICIES", defaults.policies)?,
-            classes: policy_limit("LEDGER_POLICY_MAX_CLASSES", defaults.classes)?,
-            assignments: policy_limit("LEDGER_POLICY_MAX_ASSIGNMENTS", defaults.assignments)?,
-            stages: policy_limit("LEDGER_POLICY_MAX_STAGES", defaults.stages)?,
-            repositories: policy_limit("LEDGER_POLICY_MAX_REPOSITORIES", defaults.repositories)?,
-            waivers: policy_limit("LEDGER_POLICY_MAX_WAIVERS", defaults.waivers)?,
-            bindings_per_owner: policy_limit(
-                "LEDGER_POLICY_MAX_BINDINGS_PER_OWNER",
-                defaults.bindings_per_owner,
-            )?,
+            policies: policy_limit(&settings::POLICY_MAX_POLICIES)?,
+            classes: policy_limit(&settings::POLICY_MAX_CLASSES)?,
+            assignments: policy_limit(&settings::POLICY_MAX_ASSIGNMENTS)?,
+            stages: policy_limit(&settings::POLICY_MAX_STAGES)?,
+            repositories: policy_limit(&settings::POLICY_MAX_REPOSITORIES)?,
+            waivers: policy_limit(&settings::POLICY_MAX_WAIVERS)?,
+            bindings_per_owner: policy_limit(&settings::POLICY_MAX_BINDINGS_PER_OWNER)?,
         })
     }
 }
 
-fn policy_limit(name: &str, default: usize) -> Result<usize> {
-    let Some(value) = optional_env(name)? else {
-        return Ok(default);
+fn policy_limit(setting: &Setting<usize>) -> Result<usize> {
+    let Some(value) = setting.value()? else {
+        return Ok(setting.default);
     };
     value
         .trim()
         .parse::<std::num::NonZeroUsize>()
         .map(std::num::NonZeroUsize::get)
-        .with_context(|| format!("{name} must be a positive whole number"))
+        .with_context(|| format!("{} must be a positive whole number", setting.name))
 }
 
-fn optional_env(name: &str) -> Result<Option<String>> {
-    match std::env::var(name) {
-        Ok(value) => Ok((!value.is_empty()).then_some(value)),
-        Err(VarError::NotPresent) => Ok(None),
-        // The error itself would print the value, which can be a credential.
-        Err(VarError::NotUnicode(_)) => bail!("{name} must be valid Unicode"),
-    }
+fn positive_duration(setting: &Setting<i64>) -> Result<Option<TimeDelta>> {
+    let Some(value) = setting.value()? else {
+        return Ok(None);
+    };
+    TimeDelta::try_seconds(seconds(&value, setting.name)?)
+        .filter(|duration| *duration > TimeDelta::zero())
+        .with_context(|| format!("{} must be a positive duration", setting.name))
+        .map(Some)
 }
 
 fn seconds(value: &str, name: &str) -> Result<i64> {

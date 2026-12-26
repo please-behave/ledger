@@ -1,0 +1,95 @@
+{
+  "format": 1,
+  "settings": [
+    {
+      "name": "LEDGER_DATABASE_URL",
+      "required": true,
+      "default": null,
+      "secret": true
+    },
+    {
+      "name": "LEDGER_LISTEN_ADDRESS",
+      "required": false,
+      "default": "0.0.0.0:8080",
+      "secret": false
+    },
+    {
+      "name": "LEDGER_LOG",
+      "required": false,
+      "default": "info",
+      "secret": false
+    },
+    {
+      "name": "LEDGER_OVERVIEW_GRACE_SECONDS",
+      "required": false,
+      "default": "3600",
+      "secret": false
+    },
+    {
+      "name": "LEDGER_OVERVIEW_HEARTBEAT_STALE_SECONDS",
+      "required": false,
+      "default": "3600",
+      "secret": false
+    },
+    {
+      "name": "LEDGER_OVERVIEW_OVERDUE_STEP_SECONDS",
+      "required": false,
+      "default": "0,86400,259200,604800",
+      "secret": false
+    },
+    {
+      "name": "LEDGER_POLICY_MAX_ASSIGNMENTS",
+      "required": false,
+      "default": "100",
+      "secret": false
+    },
+    {
+      "name": "LEDGER_POLICY_MAX_BINDINGS_PER_OWNER",
+      "required": false,
+      "default": "100",
+      "secret": false
+    },
+    {
+      "name": "LEDGER_POLICY_MAX_CLASSES",
+      "required": false,
+      "default": "100",
+      "secret": false
+    },
+    {
+      "name": "LEDGER_POLICY_MAX_POLICIES",
+      "required": false,
+      "default": "100",
+      "secret": false
+    },
+    {
+      "name": "LEDGER_POLICY_MAX_REPOSITORIES",
+      "required": false,
+      "default": "256",
+      "secret": false
+    },
+    {
+      "name": "LEDGER_POLICY_MAX_STAGES",
+      "required": false,
+      "default": "256",
+      "secret": false
+    },
+    {
+      "name": "LEDGER_POLICY_MAX_WAIVERS",
+      "required": false,
+      "default": "256",
+      "secret": false
+    },
+    {
+      "name": "LEDGER_TIME_ZONE",
+      "required": false,
+      "default": "UTC",
+      "secret": false
+    },
+    {
+      "name": "LEDGER_VIEWER_ACCESS_MAX_AGE_SECONDS",
+      "required": false,
+      "default": "86400",
+      "secret": false
+    }
+  ]
+}
