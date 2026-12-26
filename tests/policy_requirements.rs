@@ -175,7 +175,7 @@ impl World {
     /// Each sync is later than the one before, so that it is applied.
     fn next_sync_time(&mut self) -> DateTime<Utc> {
         self.syncs += 1;
-        sync_now() - Duration::hours(1) + Duration::seconds(self.syncs)
+        sync_now() - Duration::minutes(30) + Duration::seconds(self.syncs)
     }
 
     /// A sync of the whole owner.
