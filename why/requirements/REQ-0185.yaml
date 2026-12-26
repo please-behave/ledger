@@ -1,0 +1,21 @@
+id: REQ-0185
+name: Name the Rule Sets behind the Verdict of a Release
+area: releases
+description: >-
+  The release detail must always state the verdict of REQ-0147 with the
+  required Rule Sets behind its counts: each with its strictest minimum
+  version, the policy that requires it as the point-in-time report names it,
+  the waiver in force with its reason and end, whether it is met, and the
+  version of it that the check attestation binds, chosen as the policy
+  evaluation chooses it, with whether that version is complete, or none, and
+  for a failing one the members that do not pass. The list is empty when
+  nothing was required and null when the verdict is `not_knowable`. The latest
+  releases and the release history must state the verdict without the list,
+  and only when requested.
+rationale: >-
+  Whoever has to act on a release that was not evidenced in full needs the
+  Rule Sets and members that caused it. The lists show many releases, so they
+  carry the verdict alone, and only for readers that need it.
+decisions:
+  - why:DEC-0073
+  - why:DEC-0065

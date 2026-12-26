@@ -592,7 +592,7 @@ async fn the_verdict_of_a_release_is_what_the_point_in_time_report_states() {
     );
 }
 
-// @verifies REQ-0147: the release detail always states the verdict, the latest releases and the history only on request, each the same as the read of the releases of a scope.
+// @verifies REQ-0147, REQ-0185: the release detail always states the verdict, the latest releases and the history only on request, each the same as the read of the releases of a scope.
 #[tokio::test]
 async fn the_verdict_is_the_same_on_every_release_read() {
     let world = release_world().await;
@@ -899,7 +899,7 @@ async fn the_releases_of_a_scope_are_limited_with_the_total() {
     );
 }
 
-// @verifies REQ-0147: the release detail lists the required Rule Sets behind the verdict, each with its minimum version, policy, waiver, whether it is met and what the release commit bound of it, for an unmet minimum version, a Rule Set not bound, an incomplete one, a waived one and a met one; the counts equal the list, and every listed Rule Set is one the point-in-time report requires that day.
+// @verifies REQ-0147, REQ-0185: the release detail lists the required Rule Sets behind the verdict, each with its minimum version, policy, waiver, whether it is met and what the release commit bound of it, for an unmet minimum version, a Rule Set not bound, an incomplete one, a waived one and a met one; the counts equal the list, and every listed Rule Set is one the point-in-time report requires that day.
 #[tokio::test]
 async fn the_release_detail_lists_the_required_rule_sets_behind_the_verdict() {
     let world = release_world().await;
