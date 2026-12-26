@@ -210,7 +210,10 @@ async fn a_registration_without_a_state_stops_the_removal() {
     );
 
     execute(&pool, COPIED_STATES).await;
-    ledger::database::migrate(&pool)
+    let other_instance = ledger::database::connect(&database.url)
+        .await
+        .expect("connect another instance");
+    ledger::database::migrate(&other_instance)
         .await
         .expect("drop once it is copied");
 }

@@ -180,8 +180,14 @@ pub async fn configure_connection(connection: &mut sqlx::PgConnection) -> Result
 }
 
 pub async fn migrate(pool: &PgPool) -> Result<()> {
+    let mut connection = pool
+        .acquire()
+        .await
+        .context("cannot acquire a migration connection")?;
+    // SQLx keeps its session lock when a migration fails, so the connection must not be reused.
+    connection.close_on_drop();
     MIGRATOR
-        .run(pool)
+        .run(&mut *connection)
         .await
         .context("cannot apply the migrations")
 }
