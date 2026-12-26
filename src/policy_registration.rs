@@ -64,7 +64,7 @@ pub(crate) fn policy_contract(reference: &str) -> Result<Validator> {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PolicySource {
-    pub source: String,
+    pub source: RepositoryIdentity,
     pub path: String,
     #[serde(rename = "ref")]
     pub branch_ref: String,

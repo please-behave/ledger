@@ -154,6 +154,8 @@ files:
   - migrations/20270104000004_validate_kept_policy_state.sql
   - migrations/20270104000005_index_kept_stages_by_policy_state.sql
   - migrations/20270104000006_key_kept_stages_by_policy_state.sql
+  - migrations/20270105000000_keep_bindings_under_another_name.sql
+  - migrations/20270105000001_name_policies_for_viewers.sql
 depends_on:
   - COMP-0001
   - COMP-0003
@@ -252,3 +254,5 @@ requirements:
   - REQ-0185
   - REQ-0187
   - REQ-0188
+  - REQ-0191
+  - REQ-0192

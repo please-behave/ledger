@@ -13,16 +13,16 @@
 assignment_today as (
     select statement_timestamp()::date as day
 ), stage_counts as materialized (
-    select policy_source, policy_path, policy_ref, assignment, stage_date, count(*) as repositories
+    select policy_state, assignment, stage_date, count(*) as repositories
     from assignment_stages
-    group by policy_source, policy_path, policy_ref, assignment, stage_date
+    group by policy_state, assignment, stage_date
 ), stage_days as materialized (
-    select policy_source, policy_path, policy_ref, assignment,
+    select policy_state, assignment,
            max(repositories) as repositories,
            max(stage_date) filter (where stage_date <= (select day from assignment_today)) as current_day,
            min(stage_date) filter (where stage_date > (select day from assignment_today)) as next_day
     from stage_counts
-    group by policy_source, policy_path, policy_ref, assignment
+    group by policy_state, assignment
 ), evidenced_repositories as materialized (
     select distinct k.repository_id
     from repository_policy_requirements as k
@@ -31,10 +31,10 @@ assignment_today as (
 ), upcoming as materialized (
     select s.*
     from assignment_stages as s
-    join stage_days as d using (policy_source, policy_path, policy_ref, assignment)
+    join stage_days as d using (policy_state, assignment)
     where s.stage_date = d.next_day
 ), upcoming_readiness as materialized (
-    select u.repository_id, u.policy_source, u.policy_path, u.policy_ref, u.assignment,
+    select u.repository_id, u.policy_state, u.assignment,
            u.repository_id in (select repository_id from evidenced_repositories) and exists (
                select 1
                from repository_current_rule_set_completeness as c
@@ -53,7 +53,7 @@ assignment_today as (
     from (
         select s.*
         from assignment_stages as s
-        join stage_days as d using (policy_source, policy_path, policy_ref, assignment)
+        join stage_days as d using (policy_state, assignment)
         where s.stage_date = d.current_day
     ) as q
     left join repository_policy_waivers as w

@@ -100,14 +100,15 @@ async fn aggregates(pool: &PgPool) -> Aggregates {
     (totals, summaries)
 }
 
-/// The recorded backfills over the stored facts. The end-of-day state and the dates of the policy
-/// summaries cover the repositories with a history or a summary instead, which
-/// `tests/repository_days.rs` and `tests/policy_evaluation.rs` cover.
+/// The recorded backfills over the stored facts. The others cover the repositories with a history, a
+/// summary or a bound policy instead: `tests/repository_days.rs`, `tests/policy_evaluation.rs` and
+/// `tests/policy_repositories.rs` test them.
 async fn recorded(pool: &PgPool) -> Recorded {
     sqlx::query_as(
         "select backfills.name, repositories.name, completed_at is not null
          from backfills join repositories on id = resume_after
-         where backfills.name not in ('repository-days', 'policy-summary-dates')
+         where backfills.name not in ('repository-days', 'policy-summary-dates',
+                                      'policy-repositories')
          order by backfills.name",
     )
     .fetch_all(pool)

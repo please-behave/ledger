@@ -1,0 +1,20 @@
+id: REQ-0192
+name: Show the New Name of a Policy Repository Only to Its Viewers
+area: policies
+description: >-
+  A read must show the current name of a policy's repository only to a viewer
+  who can see that repository (REQ-0080, REQ-0186). To any other viewer it must
+  show the name that the owner bound the policy under, in the bindings, their
+  history and everything that names a policy or its sender. Such a viewer must
+  find the policy by that name alone, also when another repository has taken
+  it. Any other name, the current one included, must be answered like a name
+  that the ledger does not know, when it filters a read and when it ends a
+  binding. Order, pages and the choice between equal policies must not depend
+  on a name that the viewer may not read.
+rationale: >-
+  A viewer learns from the ledger only of repositories that the code host shows
+  them. The name in the binding is known to everyone who sees the owner, but a
+  rename, and so the new name, is not.
+decisions:
+  - why:DEC-0069
+  - why:DEC-0081

@@ -24,7 +24,7 @@ pub enum Selection<'a> {
         owner: &'a str,
     },
     BoundTo {
-        source: &'a str,
+        repository: i64,
         path: &'a str,
         reference: &'a str,
     },
@@ -43,10 +43,10 @@ impl Selection<'_> {
                 owner,
             } => query.bind(platform).bind(host).bind(owner),
             Self::BoundTo {
-                source,
+                repository,
                 path,
                 reference,
-            } => query.bind(source).bind(path).bind(reference),
+            } => query.bind(repository).bind(path).bind(reference),
         }
     }
 }
@@ -62,6 +62,8 @@ macro_rules! repositories {
     };
 }
 
+// The release before this one finds the kept rows of a policy by the name it was bound under, so the
+// name is still written, although `policy_state` identifies the policy.
 macro_rules! keep_statement {
     ($predicate:expr) => {
         concat!(
@@ -98,7 +100,7 @@ macro_rules! keep_statement {
                   and (w.repository, w.rule_set_source, w.rule_set_path, w.rule_set_id)
                       = (named.name, s.rule_set_source, s.rule_set_path, s.rule_set_id)
                  order by s.repository_id, s.rule_set_source, s.rule_set_path, s.rule_set_id,
-                          w.expires desc, a.source, a.path, a.ref
+                          w.expires desc, a.source, a.path, a.ref, a.state_id
              )
              insert into repository_policy_requirement_stages
                  (repository_id, rule_set_source, rule_set_path, rule_set_id, policy_source,
@@ -326,8 +328,23 @@ const OWNER: Statements = statements!("(platform, host, owner) = ($1, $2, $3)");
 const BOUND_TO: Statements = statements!(
     "(platform, host, owner) in (
          select platform, host, owner from policy_binding_events
-         where (source, path, ref) = ($1, $2, $3))"
+         where (repository_id, path, ref) = ($1, $2, $3))"
 );
+
+/// The repositories of the owners that ever bound a policy of one of the given repositories.
+pub(crate) async fn bound_to(
+    connection: &mut PgConnection,
+    policy_repositories: &[i64],
+) -> Result<Vec<i64>, sqlx::Error> {
+    sqlx::query_scalar(
+        "select repository_id from repository_inventory
+         where (platform, host, owner) in (
+             select platform, host, owner from policy_binding_events where repository_id = any($1))",
+    )
+    .bind(policy_repositories)
+    .fetch_all(connection)
+    .await
+}
 
 /// Recomputes the kept requirements of the selected repositories from the current state and
 /// records the changes of their status and of the outcomes of their required Rule Sets. It runs

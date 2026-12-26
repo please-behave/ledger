@@ -2,8 +2,9 @@
 -- monitoring intervals and the waived intervals of each counted Rule Set of the repositories in
 -- scope that intersect the period, newest first. A monitoring interval begins with a `set` event
 -- and ends with the next event of its repository. A waived interval carries the waiver that applied
--- when it began: of the waivers for its repository and Rule Set in the policy states registered
--- by then that had not expired, the one that expires last, as the evaluation chooses it.
+-- when it began: of the waivers for its repository and Rule Set in the states of the policies its
+-- owner bound that were registered by then and had not expired, the one that expires last, as the
+-- evaluation chooses it.
 history as (
     select s.repository_id,
            (select min(h.valid_from) from repository_state_intervals as h
@@ -14,8 +15,12 @@ history as (
            valid_until
     from monitoring_events
 ), waivers as (
-    select distinct on (i.id) i.id, w.reason, w.expires, p.source, p.path, p.ref, p.version,
-           p.id as registration, p.commit_sha, p.registered_at, p.sender
+    select distinct on (i.id) i.id, w.reason, w.expires,
+           policy_source_shown(p.repository_id, bound.source, policy.visible) as source,
+           p.path, p.ref, p.version, p.id as registration, p.commit_sha, p.registered_at,
+           -- The sender is the repository of the policy under its name at that time.
+           case when policy.visible or lower(p.sender) <> lower(p.source) then p.sender
+                else bound.source end as sender
     from rule_set_intervals as i
     join repository_names as named on named.repository_id = i.repository_id
     join policy_state_waivers as w
@@ -24,6 +29,19 @@ history as (
          = (i.rule_set_source, i.rule_set_path, i.rule_set_id)
      and w.expires > i.valid_from::date
     join policy_states as p on p.id = w.state_id and p.registered_at <= i.valid_from
+    join scoped on scoped.repository_id = i.repository_id
+    cross join lateral (
+        select b.source
+        from policy_binding_events as b
+        where (b.platform, b.host, b.owner) = (scoped.platform, scoped.host, scoped.owner)
+          and (b.repository_id, b.path, b.ref) = (p.repository_id, p.path, p.ref)
+          and b.event = 'bound'
+        order by b.occurred_at > i.valid_from, b.id desc
+        limit 1
+    ) as bound
+    cross join lateral (
+        select p.repository_id in (select repository_id from visible) as visible
+    ) as policy
     where i.outcome = 'waived'
       and i.valid_from < (select ends from period)
       and (i.valid_until is null or i.valid_until > (select starts from period))

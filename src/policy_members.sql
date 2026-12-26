@@ -1,22 +1,25 @@
 -- The classes of the repositories in the CTE `repositories` (platform, host, owner,
 -- repository_id, fork, archived): the active policy bindings at the current states of their policies and the classes
--- each repository belongs to. It does not depend on the date. The class values and the known
--- properties are read once before the members are matched in memory: the planner underestimates
--- the rows of these CTEs and would otherwise look the values and properties up once per class and
--- repository. A class names a repository by any name that leads to it.
+-- each repository belongs to. A binding and a policy belong to the repository that the policy comes
+-- from, and `source` is the name that the owner bound it under. That name does not change, so that
+-- it can decide between equal policies; a read shows `policy_source_shown` of it. It does not depend
+-- on the date. The class values and the known properties are read once before the members are
+-- matched in memory: the planner underestimates the rows of these CTEs and would otherwise look the
+-- values and properties up once per class and repository. A class names a repository by any name that leads to it.
 active as materialized (
     select e.platform, e.host, e.owner, e.source, e.path, e.ref, p.state_id
     from (
-        select distinct on (platform, host, owner, source, path, ref)
-               platform, host, owner, source, path, ref, event
+        select distinct on (platform, host, owner, repository_id, path, ref)
+               platform, host, owner, repository_id, source, path, ref, event
         from policy_binding_events
         where (platform, host, owner) in (select platform, host, owner from repositories)
-        order by platform, host, owner, source, path, ref, id desc
+        order by platform, host, owner, repository_id, path, ref, id desc
     ) as e
     cross join lateral (
         select id as state_id
         from policy_states
-        where (source, path, ref) = (e.source, e.path, e.ref) and became_current
+        where (repository_id, path, ref) = (e.repository_id, e.path, e.ref)
+          and became_current
         order by registered_at desc, id desc
         limit 1
     ) as p

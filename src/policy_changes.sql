@@ -24,7 +24,7 @@ change_day as (
     from later_stages
 ), assigned as (
     select distinct on (d.repository_id, d.rule_set_source, d.rule_set_path, d.rule_set_id, d.day,
-                        s.policy_source, s.policy_path, s.policy_ref, s.assignment)
+                        s.policy_state, s.assignment)
            d.*, s.minimum_version, s.minimum_version_key
     from change_dates as d
     join repository_policy_requirement_stages as s
@@ -32,7 +32,7 @@ change_day as (
          = (d.repository_id, d.rule_set_source, d.rule_set_path, d.rule_set_id)
      and s.stage_date <= d.day
     order by d.repository_id, d.rule_set_source, d.rule_set_path, d.rule_set_id, d.day,
-             s.policy_source, s.policy_path, s.policy_ref, s.assignment, s.stage_date desc
+             s.policy_state, s.assignment, s.stage_date desc
 ), strictest as (
     select distinct on (repository_id, rule_set_source, rule_set_path, rule_set_id, day) *
     from assigned

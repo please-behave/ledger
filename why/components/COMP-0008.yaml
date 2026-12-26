@@ -37,10 +37,12 @@ depends_on:
   - COMP-0003
   - COMP-0004
   - COMP-0006
+  - COMP-0007
   - COMP-0009
 requirements:
   - REQ-0080
   - REQ-0093
+  - REQ-0191
   - REQ-0094
   - REQ-0095
   - REQ-0108
@@ -51,3 +53,4 @@ requirements:
   - REQ-0162
   - REQ-0163
   - REQ-0164
+  - REQ-0192

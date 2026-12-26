@@ -31,9 +31,12 @@ A waived interval, of `kind` `waived`, is an interval in which a counted Rule
 Set had the outcome `waived`, with its `set` and `history_start` as in the
 [violation duration report](violation-report.md). `waiver` is the waiver that
 applied when it began: of the waivers for the repository and Rule Set in the
-policy states registered by then that had not expired, the one that expires
-last. It carries the `reason`, the `expires` date, the `policy` version and
-the `sender` that registered it, or is `null` when no such waiver is stored.
+states of the policies its owner bound that were registered by then and had not
+expired, the one that expires last. It carries the `reason`, the `expires` date,
+the `policy` version and the `sender` that registered it, or is `null` when no
+such waiver is stored. The sender is the repository of the policy; a viewer who
+cannot see it reads the [name it was bound under](../README.md#names-of-repositories)
+instead.
 
 Consumers must escape the note, the reason and the actor fields when
 displaying them. The read changes no stored data.

@@ -582,9 +582,11 @@ async fn a_triggered_member_that_did_not_run_satisfies_the_set() {
 async fn require_set(pool: &PgPool) {
     sqlx::query(
         "insert into policy_states
-             (source, path, ref, version, commit_sha, document, digest, sender, became_current)
+             (source, path, ref, version, commit_sha, document, digest, sender, became_current,
+              repository_id)
          values ('github.com/o/policies', '.', 'refs/heads/main', '1.0', $1, $2,
-                 'v2:sha256:' || md5('policy'), 'cockpit', true)",
+                 'v2:sha256:' || md5('policy'), 'cockpit', true,
+                 identify_repository('github.com/o/policies'))",
     )
     .bind(COMMIT)
     .bind(json!({
@@ -602,9 +604,10 @@ async fn require_set(pool: &PgPool) {
     normalize_policy_states(pool).await.expect("normalize");
     sqlx::query(
         "insert into policy_binding_events
-             (platform, host, owner, source, path, ref, event, actor_id, actor_name)
+             (platform, host, owner, source, path, ref, event, actor_id, actor_name,
+              repository_id)
          values ('github', 'github.com', 'o', 'github.com/o/policies', '.', 'refs/heads/main',
-                 'bound', 5, 'Ada')",
+                 'bound', 5, 'Ada', identify_repository('github.com/o/policies'))",
     )
     .execute(pool)
     .await

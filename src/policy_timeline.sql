@@ -20,22 +20,21 @@ today as (
     ) as d
 ), in_force as materialized (
     select distinct on (a.repository_id, a.applies_from, s.rule_set_source, s.rule_set_path, s.rule_set_id,
-                        s.policy_source, s.policy_path, s.policy_ref, s.assignment)
+                        s.policy_state, s.assignment)
            a.repository_id, a.applies_from, s.rule_set_source, s.rule_set_path, s.rule_set_id,
-           s.policy_source, s.policy_path, s.policy_ref, s.assignment,
-           s.stage_date, s.minimum_version_key
+           s.policy_state, s.assignment, s.stage_date, s.minimum_version_key
     from applying as a
     join repository_policy_requirement_stages as s
       on s.repository_id = a.repository_id and s.stage_date <= a.applies_from
     order by a.repository_id, a.applies_from, s.rule_set_source, s.rule_set_path, s.rule_set_id,
-             s.policy_source, s.policy_path, s.policy_ref, s.assignment, s.stage_date desc
+             s.policy_state, s.assignment, s.stage_date desc
 ), requirements as materialized (
     select q.*, k.evidenced, w.reason as waiver_reason, w.expires as waiver_expires
     from (
         select distinct on (repository_id, applies_from, rule_set_source, rule_set_path, rule_set_id) *
         from in_force
         order by repository_id, applies_from, rule_set_source, rule_set_path, rule_set_id,
-                 minimum_version_key desc, stage_date, policy_source, policy_path, policy_ref, assignment
+                 minimum_version_key desc, stage_date, policy_state, assignment
     ) as q
     join repository_policy_requirements as k
       using (repository_id, rule_set_source, rule_set_path, rule_set_id)

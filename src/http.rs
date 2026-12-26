@@ -539,18 +539,16 @@ async fn policy_registrations(
     source: PolicySource,
     visible: Visible,
 ) -> Result<Json<Value>, StatusCode> {
-    let registrations = if visible
+    let repository = visible
         .0
         .repository(&pool, &source.source)
         .await
-        .map_err(|error| read_failure(&error))?
-        .is_some()
-    {
-        database::policy_registrations(&pool, &source)
+        .map_err(|error| read_failure(&error))?;
+    let registrations = match repository {
+        Some(repository) => database::policy_registrations(&pool, repository, &source)
             .await
-            .map_err(|error| read_failure(&error))?
-    } else {
-        Vec::new()
+            .map_err(|error| read_failure(&error))?,
+        None => Vec::new(),
     };
     let current = registrations
         .iter()
@@ -565,7 +563,7 @@ async fn policy_registrations(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PolicyStateQuery {
-    source: String,
+    source: RepositoryIdentity,
     path: String,
     #[serde(rename = "ref")]
     branch_ref: String,
@@ -599,16 +597,13 @@ async fn policy_registration(
     let registration = PolicyStateQuery::registration_id(&query.registration)
         .filter(|_| valid)
         .ok_or(StatusCode::BAD_REQUEST)?;
-    if visible
+    let repository = visible
         .0
         .repository(&pool, &source.source)
         .await
         .map_err(|error| read_failure(&error))?
-        .is_none()
-    {
-        return Err(StatusCode::NOT_FOUND);
-    }
-    database::policy_registration(&pool, &source, registration)
+        .ok_or(StatusCode::NOT_FOUND)?;
+    database::policy_registration(&pool, repository, &source, registration)
         .await
         .map_err(|error| read_failure(&error))?
         .map(Json)
@@ -1079,7 +1074,7 @@ impl OverviewQuery {
                         .is_none_or(|outcome| OUTCOMES.contains(&outcome)) =>
             {
                 Ok(Some(AssignmentFilter {
-                    source,
+                    source: RepositoryIdentity::new(&source),
                     path,
                     reference,
                     position,
@@ -1226,7 +1221,7 @@ async fn commit_verdict(
     let today = database::today(&pool)
         .await
         .map_err(|error| read_failure(&error))?;
-    database::commit_verdict(&pool, repository, &query.commit, today)
+    database::commit_verdict(&pool, repository, &query.commit, today, visible.0)
         .await
         .map(Json)
         .map_err(|error| read_failure(&error))
@@ -1366,7 +1361,7 @@ async fn release_list(
         database::release_page(pool, list, before, page.limit, &page.filters, visible.0).await;
     if page.verdict
         && let Ok(Some(summaries)) = &mut result
-        && let Err(error) = database::add_summary_verdicts(pool, summaries).await
+        && let Err(error) = database::add_summary_verdicts(pool, summaries, visible.0).await
     {
         return Err(read_failure(&error));
     }
@@ -1421,6 +1416,7 @@ async fn deployments(
         && let Err(error) = database::add_deployment_verdicts(
             &pool,
             summaries.iter_mut().map(|summary| &mut summary.deployment),
+            visible.0,
         )
         .await
     {
@@ -1591,9 +1587,9 @@ impl ReportQuery {
                 (Some(source), Some(path), Some(branch_ref)),
                 (None, None, None),
             ) => {
-                let policy = report_policy(source, path, branch_ref)?;
+                let policy = report_policy(&source, path, branch_ref)?;
                 Scope::Policy {
-                    source: policy.source,
+                    source: policy.source.to_string(),
                     path: policy.path,
                     reference: policy.branch_ref,
                 }
@@ -1668,12 +1664,12 @@ async fn not_after_today(pool: &PgPool, day: chrono::NaiveDate) -> Result<(), St
 
 /// A policy that a report or filter names, valid as on policy registrations.
 fn report_policy(
-    source: String,
+    source: &str,
     path: String,
     branch_ref: String,
 ) -> Result<PolicySource, StatusCode> {
     let policy = PolicySource {
-        source,
+        source: RepositoryIdentity::new(source),
         path,
         branch_ref,
     };
@@ -1701,9 +1697,9 @@ fn selection_filters(
     let class = match class {
         (None, None, None, None) => None,
         (Some(source), Some(path), Some(branch_ref), Some(id)) if valid_class_id(&id) => {
-            let policy = report_policy(source, path, branch_ref)?;
+            let policy = report_policy(&source, path, branch_ref)?;
             Some(ClassFilter {
-                source: policy.source,
+                source: policy.source.to_string(),
                 path: policy.path,
                 reference: policy.branch_ref,
                 id,

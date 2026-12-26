@@ -977,32 +977,34 @@ pub(crate) async fn register_policy(
     // The time of a state is that of its transaction, as of the history it records. A transaction
     // that began before the current state was registered starts over, so that times follow the
     // order of the registrations.
-    let (mut transaction, current) = loop {
+    let source = RepositoryIdentity::new(&policy.source);
+    let (mut transaction, repository, current) = loop {
         let mut transaction = pool.begin().await?;
+        let repository = repository_registry::identify(&mut transaction, &source).await?;
         // Registrations of one source are applied one after another.
         sqlx::query(
             "select pg_advisory_xact_lock(hashtextextended(
-                 'policy-source/' || jsonb_build_array($1::text, $2::text, $3::text)::text, 0))",
+                 'policy-source/' || jsonb_build_array($1::bigint, $2::text, $3::text)::text, 0))",
         )
-        .bind(&policy.source)
+        .bind(repository)
         .bind(&policy.path)
         .bind(branch_ref)
         .execute(&mut *transaction)
         .await?;
         let current: Option<(String, bool)> = sqlx::query_as(
             "select digest, registered_at >= now() from policy_states
-             where (source, path, ref) = ($1, $2, $3) and became_current
+             where (repository_id, path, ref) = ($1, $2, $3) and became_current
              order by registered_at desc, id desc
              limit 1",
         )
-        .bind(&policy.source)
+        .bind(repository)
         .bind(&policy.path)
         .bind(branch_ref)
         .fetch_optional(&mut *transaction)
         .await?;
         match current {
             Some((current, true)) if current != digest => transaction.rollback().await?,
-            current => break (transaction, current.map(|(digest, _)| digest)),
+            current => break (transaction, repository, current.map(|(digest, _)| digest)),
         }
     };
     let outcome = if current.as_ref() == Some(&digest) {
@@ -1010,8 +1012,9 @@ pub(crate) async fn register_policy(
     } else {
         let state: i64 = sqlx::query_scalar(
             "insert into policy_states
-             (source, path, ref, version, commit_sha, document, digest, sender, became_current)
-             values ($1, $2, $3, $4, $5, $6, $7, $8, true)
+             (source, path, ref, version, commit_sha, document, digest, sender, became_current,
+              repository_id)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, true, $9)
              returning id",
         )
         .bind(&policy.source)
@@ -1022,13 +1025,14 @@ pub(crate) async fn register_policy(
         .bind(Json(&policy.document))
         .bind(&digest)
         .bind(sender)
+        .bind(repository)
         .fetch_one(&mut *transaction)
         .await?;
         policy_normalization::store(&mut transaction, state, &policy.document).await?;
         policy_requirements::keep(
             &mut transaction,
             &policy_requirements::Selection::BoundTo {
-                source: &policy.source,
+                repository,
                 path: &policy.path,
                 reference: branch_ref,
             },
@@ -1052,18 +1056,19 @@ pub(crate) struct PolicyState {
     pub became_current: bool,
 }
 
-/// The states of a policy source, the one registered last first.
+/// The states of a policy source, whose name leads to `repository`, the one registered last first.
 pub(crate) async fn policy_registrations(
     pool: &PgPool,
+    repository: i64,
     source: &PolicySource,
 ) -> Result<Vec<PolicyState>, sqlx::Error> {
     sqlx::query_as(
         "select id::text as registration, version, commit_sha as commit, digest, registered_at,
                 became_current
-         from policy_states where (source, path, ref) = ($1, $2, $3)
+         from policy_states where (repository_id, path, ref) = ($1, $2, $3)
          order by registered_at desc, id desc",
     )
-    .bind(&source.source)
+    .bind(repository)
     .bind(&source.path)
     .bind(&source.branch_ref)
     .fetch_all(pool)
@@ -1085,19 +1090,21 @@ pub(crate) struct PolicyRegistration {
     document: Json<Value>,
 }
 
-/// The state of a policy source that `registration` identifies, whole.
+/// The state of a policy source, whose name leads to `repository`, that `registration` identifies,
+/// whole.
 pub(crate) async fn policy_registration(
     pool: &PgPool,
+    repository: i64,
     source: &PolicySource,
     registration: i64,
 ) -> Result<Option<PolicyRegistration>, sqlx::Error> {
     sqlx::query_as(
-        "select source, path, ref, id::text as registration, version, commit_sha as commit,
-                digest, registered_at, document
+        "select repository_name(repository_id) as source, path, ref, id::text as registration,
+                version, commit_sha as commit, digest, registered_at, document
          from policy_states
-         where (source, path, ref) = ($1, $2, $3) and id = $4",
+         where (repository_id, path, ref) = ($1, $2, $3) and id = $4",
     )
-    .bind(&source.source)
+    .bind(repository)
     .bind(&source.path)
     .bind(&source.branch_ref)
     .bind(registration)
@@ -2165,12 +2172,16 @@ pub(crate) struct Release {
 }
 
 // The verdict of each release `(repository, commit, day)` of $1 to $3, evaluated for all of them
-// together.
+// together, for the viewer $4 with $5 as the greatest age of their access.
 const RELEASE_VERDICTS: &str = rule_set_compliance_query!(
-    "verdict_releases as (
+    concat!(
+        "visible as (",
+        visible_repositories_sql!("$4", "$5"),
+        "), verdict_releases as (
          select distinct repository_id, commit_sha, day
          from unnest($1::bigint[], $2::text[], $3::date[]) as v(repository_id, commit_sha, day)
-     ), evidence_keys as (select distinct repository_id, commit_sha from verdict_releases), ",
+     ), evidence_keys as (select distinct repository_id, commit_sha from verdict_releases), "
+    ),
     concat!(
         "select k.repository_id, k.commit_sha, a.* from evidence_keys k cross join lateral (",
         latest_commit_check_sql!("id, rule_sets", "k.repository_id, k.commit_sha"),
@@ -2235,16 +2246,19 @@ pub(crate) async fn commit_verdict(
     repository: Option<i64>,
     commit: &str,
     day: chrono::NaiveDate,
+    visible: Visibility,
 ) -> Result<Value, sqlx::Error> {
     let row = match repository {
-        Some(repository) => verdict_rows(pool, &[repository], &[commit.to_owned()], &[day])
-            .await?
-            .pop(),
+        Some(repository) => {
+            verdict_rows(pool, &[repository], &[commit.to_owned()], &[day], visible)
+                .await?
+                .pop()
+        }
         None => None,
     };
     let next = match (repository, &row) {
         (Some(repository), Some(row)) if !row.not_knowable => {
-            next_verdict(pool, repository, commit).await?
+            next_verdict(pool, repository, commit, visible).await?
         }
         _ => Value::Null,
     };
@@ -2263,12 +2277,17 @@ pub(crate) async fn commit_verdict(
 
 /// The next day on which the requirements of the repository change, with its changes and the state
 /// of the verdict of the commit then, or null without one.
-async fn next_verdict(pool: &PgPool, repository: i64, commit: &str) -> Result<Value, sqlx::Error> {
+async fn next_verdict(
+    pool: &PgPool,
+    repository: i64,
+    commit: &str,
+    visible: Visibility,
+) -> Result<Value, sqlx::Error> {
     let Some((date, changes)) = policy_changes::next(pool, repository).await? else {
         return Ok(Value::Null);
     };
     let commits = [(repository, commit.to_owned(), date)];
-    let verdicts = verdicts(pool, &commits, false).await?;
+    let verdicts = verdicts(pool, &commits, false, visible).await?;
     Ok(verdicts.first().map_or(Value::Null, |verdict| {
         serde_json::json!({ "date": date, "state": verdict["state"], "changes": changes })
     }))
@@ -2280,11 +2299,14 @@ async fn verdict_rows(
     repositories: &[i64],
     commits: &[String],
     days: &[chrono::NaiveDate],
+    visible: Visibility,
 ) -> Result<Vec<VerdictRow>, sqlx::Error> {
     sqlx::query_as(RELEASE_VERDICTS)
         .bind(repositories)
         .bind(commits)
         .bind(days)
+        .bind(visible.viewer)
+        .bind(visible.max_age_seconds)
         .fetch_all(executor)
         .await
 }
@@ -2295,11 +2317,12 @@ pub(crate) async fn verdicts(
     executor: impl PgExecutor<'_>,
     commits: &[(i64, String, chrono::NaiveDate)],
     with_sets: bool,
+    visible: Visibility,
 ) -> Result<Vec<Value>, sqlx::Error> {
     let repositories: Vec<i64> = commits.iter().map(|commit| commit.0).collect();
     let shas: Vec<String> = commits.iter().map(|commit| commit.1.clone()).collect();
     let days: Vec<chrono::NaiveDate> = commits.iter().map(|commit| commit.2).collect();
-    let rows = verdict_rows(executor, &repositories, &shas, &days).await?;
+    let rows = verdict_rows(executor, &repositories, &shas, &days, visible).await?;
     let rows: HashMap<(i64, &str, chrono::NaiveDate), &VerdictRow> = rows
         .iter()
         .map(|row| ((row.repository_id, row.commit_sha.as_str(), row.day), row))
@@ -2319,13 +2342,14 @@ pub(crate) async fn add_release_verdicts<'a>(
     pool: &PgPool,
     releases: impl IntoIterator<Item = &'a mut Release>,
     with_sets: bool,
+    visible: Visibility,
 ) -> Result<(), sqlx::Error> {
     let mut releases: Vec<&mut Release> = releases.into_iter().collect();
     let commits: Vec<_> = releases
         .iter()
         .map(|release| (release.repository_id, release.commit.clone(), release.day))
         .collect();
-    let verdicts = verdicts(pool, &commits, with_sets).await?;
+    let verdicts = verdicts(pool, &commits, with_sets, visible).await?;
     for (release, verdict) in releases.iter_mut().zip(verdicts) {
         release.verdict = Some(verdict);
     }
@@ -2344,11 +2368,13 @@ pub(crate) struct ReleaseSummary {
 pub(crate) async fn add_summary_verdicts(
     pool: &PgPool,
     summaries: &mut [ReleaseSummary],
+    visible: Visibility,
 ) -> Result<(), sqlx::Error> {
     add_release_verdicts(
         pool,
         summaries.iter_mut().map(|summary| &mut summary.release),
         false,
+        visible,
     )
     .await
 }
@@ -2386,7 +2412,7 @@ pub(crate) async fn release_detail(
         return Ok(None);
     };
     let mut release = release;
-    add_release_verdicts(pool, [&mut release], true).await?;
+    add_release_verdicts(pool, [&mut release], true, visible).await?;
     let evidence = commit_evidence(pool, release.repository_id, &release.commit).await?;
     Ok(Some(ReleaseDetail { release, evidence }))
 }
@@ -2593,6 +2619,7 @@ pub(crate) struct Deployment {
 pub(crate) async fn add_deployment_verdicts<'a>(
     pool: &PgPool,
     deployments: impl IntoIterator<Item = &'a mut Deployment>,
+    visible: Visibility,
 ) -> Result<(), sqlx::Error> {
     let (known, unknown): (Vec<_>, Vec<_>) = deployments
         .into_iter()
@@ -2604,7 +2631,7 @@ pub(crate) async fn add_deployment_verdicts<'a>(
             Some((deployment.repository_id, commit, deployment.day))
         })
         .collect();
-    let verdicts = verdicts(pool, &commits, false).await?;
+    let verdicts = verdicts(pool, &commits, false, visible).await?;
     for (deployment, verdict) in known.into_iter().zip(verdicts) {
         deployment.verdict = Some(verdict);
     }

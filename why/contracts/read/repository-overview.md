@@ -253,7 +253,9 @@ releases and deployments as reported by their senders.
 The query parameters `policy_source`, `policy_path`, `policy_ref` and
 `assignment` name an assignment of the
 [policy compliance summary](policy-summary.md) by the policy repository,
-directory, branch and the position of the assignment. With them the overview
+directory, branch and the position of the assignment, with the repository under
+a name by which the viewer [finds the policy](../README.md#names-of-repositories).
+With them the overview
 contains only the entries of the visible, non-archived repositories in the
 scope of that assignment. The optional `outcome` (`no_evidence`, `missing`,
 `outdated`, `failing`, `waived` or `met`) narrows them to the repositories with that

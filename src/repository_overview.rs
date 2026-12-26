@@ -2,6 +2,7 @@ use crate::config::OverviewConfig;
 use crate::database;
 use crate::overview_details::{self, FailingSets, Named};
 use crate::policy_changes::{self, PolicyChange as LaterChange};
+use crate::repository_identity::RepositoryIdentity;
 use crate::repository_selection::{SelectionFilters, repository_selection_sql};
 use crate::viewer_access::{Visibility, unverified_repositories_sql, visible_repositories_sql};
 use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
@@ -447,7 +448,7 @@ fn stale(completed_at: Option<DateTime<Utc>>, now: DateTime<Utc>, config: &Overv
 /// The repositories in the scope of one policy assignment, and of those only the ones with an
 /// outcome against it.
 pub(crate) struct AssignmentFilter {
-    pub source: String,
+    pub source: RepositoryIdentity,
     pub path: String,
     pub reference: String,
     pub position: i32,
@@ -457,10 +458,19 @@ pub(crate) struct AssignmentFilter {
 // The CTE `filtered` of the visible repositories that the class ($4 to $7) and property ($8, $9)
 // filters select, which `repository_overview.sql` reads when a filter is given.
 macro_rules! selection_filtered {
-    () => {
+    ($viewable:literal) => {
         concat!(
             "filtered as (select repository_id from visible where ",
-            repository_selection_sql!("repository_id", "$4", "$5", "$6", "$7", "$8", "$9"),
+            repository_selection_sql!(
+                $viewable,
+                "repository_id",
+                "$4",
+                "$5",
+                "$6",
+                "$7",
+                "$8",
+                "$9"
+            ),
             "), "
         )
     };
@@ -545,6 +555,7 @@ const VERDICT_BATCH: usize = 250;
 async fn state_head_verdicts(
     connection: &mut PgConnection,
     entries: &mut [RepositoryEntry],
+    visible: Visibility,
 ) -> Result<(), sqlx::Error> {
     let today = database::today(&mut *connection).await?;
     let commits: Vec<_> = entries
@@ -556,7 +567,7 @@ async fn state_head_verdicts(
         .collect();
     let mut verdicts = Vec::with_capacity(commits.len());
     for batch in commits.chunks(VERDICT_BATCH) {
-        verdicts.extend(database::verdicts(&mut *connection, batch, false).await?);
+        verdicts.extend(database::verdicts(&mut *connection, batch, false, visible).await?);
     }
     let heads = entries.iter_mut().filter_map(|entry| entry.head.as_mut());
     for (head, verdict) in heads.zip(verdicts) {
@@ -606,17 +617,22 @@ pub(crate) async fn read(
         .await?;
     let rows: Vec<RepositoryFacts> = match filter {
         None => {
-            bind_shared(sqlx::query_as(concat!(
-                "with visible as (",
-                visible_repositories_sql!("$2", "$3"),
-                "), unverified as (
+            bind_shared(
+                sqlx::query_as(concat!(
+                    "with visible as (",
+                    visible_repositories_sql!("$2", "$3"),
+                    "), unverified as (
                      select repository_id from (",
-                unverified_repositories_sql!("$2", "$3"),
-                ") as own where $11 and $4::text is null and $8::text is null
+                    unverified_repositories_sql!("$2", "$3"),
+                    ") as own where $11 and $4::text is null and $8::text is null
                  ), ",
-                selection_filtered!(),
-                include_str!("repository_overview.sql")
-            )), included, visible, selection)
+                    selection_filtered!("visible"),
+                    include_str!("repository_overview.sql")
+                )),
+                included,
+                visible,
+                selection,
+            )
             .bind(included.unverified)
             .fetch_all(&mut *transaction)
             .await?
@@ -624,29 +640,49 @@ pub(crate) async fn read(
         // The repositories of the assignment replace the visible ones, so the rest of the
         // statement is the one of the unfiltered read. No policy applies to an unverified one.
         Some(filter) => {
-            bind_shared(sqlx::query_as(concat!(
-                "with viewable as (",
-                visible_repositories_sql!("$2", "$3"),
-                "), assignment_stages as materialized (
+            bind_shared(
+                sqlx::query_as(concat!(
+                    "with viewable as (",
+                    visible_repositories_sql!("$2", "$3"),
+                    "), assignment_stages as materialized (
                      -- One assignment of all visible repositories: a scan keeps only its stages.
                      select s.*
                      from repository_policy_requirement_stages as s
-                     where (s.policy_source, s.policy_path, s.policy_ref, s.assignment) = ($11, $12, $13, $14)
+                     join repository_inventory as i on i.repository_id = s.repository_id
+                     where s.assignment = $14
+                       and (i.platform, i.host, i.owner, s.policy_state) in (
+                           select b.platform, b.host, b.owner, p.id
+                           from (
+                               select distinct on (platform, host, owner, repository_id)
+                                      platform, host, owner, repository_id, source
+                               from policy_binding_events
+                               where event = 'bound' and (path, ref) = ($12, $13)
+                               order by platform, host, owner, repository_id, id desc
+                           ) as b
+                           join policy_states as p
+                             on (p.repository_id, p.path, p.ref) = (b.repository_id, $12, $13)
+                           where policy_source_named(
+                               $11, b.repository_id, b.source,
+                               b.repository_id in (select repository_id from viewable)))
                        and s.repository_id in (select repository_id from viewable)
                  ), ",
-                include_str!("policy_assignment_state.sql"),
-                ", ",
-                include_str!("policy_outcome.sql"),
-                ", visible as (
+                    include_str!("policy_assignment_state.sql"),
+                    ", ",
+                    include_str!("policy_outcome.sql"),
+                    ", visible as (
                      select repository_id from evaluated where outcome = $15
                      union
                      select repository_id from assignment_stages where $15::text is null
                  ), unverified as (
                      select null::bigint as repository_id where false
                  ), ",
-                selection_filtered!(),
-                include_str!("repository_overview.sql")
-            )), included, visible, selection)
+                    selection_filtered!("viewable"),
+                    include_str!("repository_overview.sql")
+                )),
+                included,
+                visible,
+                selection,
+            )
             .bind(&filter.source)
             .bind(&filter.path)
             .bind(&filter.reference)
@@ -674,7 +710,7 @@ pub(crate) async fn read(
         list_policy_changes(&mut transaction, &mut repositories).await?;
     }
     if additions.verdict {
-        state_head_verdicts(&mut transaction, &mut repositories).await?;
+        state_head_verdicts(&mut transaction, &mut repositories, visible).await?;
     }
     transaction.commit().await?;
     Ok(RepositoryOverview {

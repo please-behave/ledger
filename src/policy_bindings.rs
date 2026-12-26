@@ -2,6 +2,8 @@ use crate::contract::{Contract, is_valid};
 use crate::policy_registration::{PolicySource, policy_contract};
 use crate::registration::parse_unique_integer_json;
 use crate::repository_identity::RepositoryIdentity;
+use crate::repository_registry;
+use crate::viewer_access::visible_repositories_sql;
 use anyhow::{Result, ensure};
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -141,6 +143,9 @@ impl BindingRequest {
     ) -> Result<Outcome, sqlx::Error> {
         let mut transaction = pool.begin().await?;
         let owner = &self.owner;
+        // Before the lock of the owner, in the order of a sync. A repository created for an unknown
+        // name lasts only when the binding is stored.
+        let named = repository_registry::identify(&mut transaction, &self.policy.source).await?;
         // The snapshot row serializes this owner's writes with each other and with syncs
         // that replace the administrator list. Check the actor after acquiring it.
         let locked = sqlx::query_scalar::<_, bool>(
@@ -160,45 +165,40 @@ impl BindingRequest {
             return Ok(Outcome::NotAdministrator);
         }
 
-        let (count, bound): (i64, bool) = sqlx::query_as(
-            "select count(*), coalesce(bool_or((source, path, ref) = ($4, $5, $6)), false)
-             from (
-                 select distinct on (source, path, ref) source, path, ref, event
-                 from policy_binding_events where (platform, host, owner) = ($1, $2, $3)
-                 order by source, path, ref, id desc
-             ) as latest
-             where event = 'bound'",
-        )
-        .bind(&owner.platform)
-        .bind(&owner.host)
-        .bind(&owner.name)
-        .bind(&self.policy.source)
-        .bind(&self.policy.path)
-        .bind(&self.policy.branch_ref)
-        .fetch_one(&mut *transaction)
-        .await?;
-        let bind = action == Action::Bind;
-        if bind == bound {
-            return Ok(Outcome::Accepted);
-        }
-        if bind && count.cast_unsigned() >= max_bindings as u64 {
-            return Ok(Outcome::LimitReached);
-        }
+        let active = self.active(&mut transaction, max_age).await?;
+        let bound = match action {
+            Action::Bind => active
+                .iter()
+                .find(|binding| binding.same_branch && binding.repository_id == named),
+            Action::Unbind => Self::binding_to_end(&active, named),
+        };
+        let (repository, source) = match (action, bound) {
+            (Action::Bind, None) if active.len() >= max_bindings => {
+                return Ok(Outcome::LimitReached);
+            }
+            (Action::Bind, None) => (named, &*self.policy.source),
+            // The event that ends a binding carries the name it was bound under, so that no reader
+            // of the history learns another one.
+            (Action::Unbind, Some(bound)) => (bound.repository_id, &*bound.bound_as),
+            _ => return Ok(Outcome::Accepted),
+        };
 
         sqlx::query(
             "insert into policy_binding_events
-                 (platform, host, owner, source, path, ref, event, actor_id, actor_name)
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                 (platform, host, owner, source, path, ref, event, actor_id, actor_name,
+                  repository_id)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
         )
         .bind(&owner.platform)
         .bind(&owner.host)
         .bind(&owner.name)
-        .bind(&self.policy.source)
+        .bind(source)
         .bind(&self.policy.path)
         .bind(&self.policy.branch_ref)
         .bind(action.event())
         .bind(self.actor)
         .bind(&self.actor_name)
+        .bind(repository)
         .execute(&mut *transaction)
         .await?;
         crate::policy_requirements::keep(
@@ -214,6 +214,59 @@ impl BindingRequest {
         transaction.commit().await?;
         Ok(Outcome::Accepted)
     }
+
+    /// The active bindings of the owner, those of the repository registered last first.
+    async fn active(
+        &self,
+        connection: &mut PgConnection,
+        max_age: TimeDelta,
+    ) -> Result<Vec<ActiveBinding>, sqlx::Error> {
+        sqlx::query_as(concat!(
+            "with visible as (",
+            visible_repositories_sql!("$4", "$5"),
+            ")
+             select repository_id, source as bound_as, (path, ref) = ($7, $8) as same_branch,
+                    policy_source_named($6, repository_id, source, visible) as named,
+                    policy_source_shown(repository_id, source, visible) = $6 as shown
+             from (
+                 select distinct on (repository_id, path, ref) repository_id, source, path, ref,
+                        event, repository_id in (select repository_id from visible) as visible
+                 from policy_binding_events where (platform, host, owner) = ($1, $2, $3)
+                 order by repository_id, path, ref, id desc
+             ) as latest
+             where event = 'bound'
+             order by repository_id desc"
+        ))
+        .bind(&self.owner.platform)
+        .bind(&self.owner.host)
+        .bind(&self.owner.name)
+        .bind(self.actor)
+        .bind(max_age.as_seconds_f64())
+        .bind(&self.policy.source)
+        .bind(&self.policy.path)
+        .bind(&self.policy.branch_ref)
+        .fetch_all(connection)
+        .await
+    }
+
+    /// The binding that the request ends: that of the repository its name leads to, or else of an
+    /// earlier one that the actor still reads under that name. An actor who cannot see the
+    /// repository ends its binding only under the name it was bound under.
+    fn binding_to_end(active: &[ActiveBinding], named: i64) -> Option<&ActiveBinding> {
+        let found = || active.iter().filter(|binding| binding.same_branch);
+        found()
+            .find(|binding| binding.named && binding.repository_id == named)
+            .or_else(|| found().find(|binding| binding.named || binding.shown))
+    }
+}
+
+#[derive(FromRow)]
+struct ActiveBinding {
+    repository_id: i64,
+    bound_as: String,
+    same_branch: bool,
+    named: bool,
+    shown: bool,
 }
 
 #[derive(FromRow, Serialize)]
@@ -239,6 +292,8 @@ struct Binding {
     #[serde(flatten)]
     details: BindingDetails,
     registration: Option<Json<Registration>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    deleted_at: Option<DateTime<Utc>>,
 }
 
 #[derive(FromRow, Serialize)]
@@ -277,34 +332,55 @@ pub(crate) async fn read(
     let viewer_administers_owner = owner
         .administered_by(&mut transaction, viewer, max_age)
         .await?;
-    let bindings = sqlx::query_as(
-        "select jsonb_build_object('source', latest.source, 'path', latest.path, 'ref', latest.ref) as policy,
+    let bindings = sqlx::query_as(concat!(
+        "with visible as (",
+        visible_repositories_sql!("$4", "$5"),
+        ")
+         select jsonb_build_object('source', shown.source, 'path', latest.path,
+                                   'ref', latest.ref) as policy,
                 latest.actor_id::text as actor, latest.actor_name, latest.occurred_at,
-                to_jsonb(state) as registration
+                to_jsonb(state) as registration, inventory.gone_at as deleted_at
          from (
-             select distinct on (source, path, ref)
-                    source, path, ref, event, actor_id, actor_name, occurred_at
+             select distinct on (repository_id, path, ref)
+                    repository_id, source, path, ref, event, actor_id, actor_name, occurred_at
              from policy_binding_events where (platform, host, owner) = ($1, $2, $3)
-             order by source, path, ref, id desc
+             order by repository_id, path, ref, id desc
          ) as latest
          left join lateral (
              select id::text as registration, version, commit_sha as commit, registered_at
              from policy_states
-             where (source, path, ref) = (latest.source, latest.path, latest.ref)
+             where (repository_id, path, ref) = (latest.repository_id, latest.path, latest.ref)
                and became_current
              order by registered_at desc, id desc
              limit 1
          ) as state on true
+         left join repository_inventory as inventory
+           on inventory.repository_id = latest.repository_id
+          and inventory.repository_id in (select repository_id from visible)
+         cross join lateral (
+             select policy_source_shown(
+                 latest.repository_id, latest.source,
+                 latest.repository_id in (select repository_id from visible)) as source
+         ) as shown
          where latest.event = 'bound'
-         order by latest.source, latest.path, latest.ref",
-    )
+         order by shown.source, latest.path, latest.ref,
+                  latest.repository_id"
+    ))
     .bind(&owner.platform)
     .bind(&owner.host)
     .bind(&owner.name)
+    .bind(viewer)
+    .bind(max_age.as_seconds_f64())
     .fetch_all(&mut *transaction)
     .await?;
-    let mut history: Vec<BindingEvent> = sqlx::query_as(
-        "select jsonb_build_object('source', source, 'path', path, 'ref', ref) as policy,
+    let mut history: Vec<BindingEvent> = sqlx::query_as(concat!(
+        "with visible as (",
+        visible_repositories_sql!("$6", "$7"),
+        ")
+         select jsonb_build_object('source', policy_source_shown(
+                                       repository_id, source,
+                                       repository_id in (select repository_id from visible)),
+                                   'path', path, 'ref', ref) as policy,
                 actor_id::text as actor, actor_name, occurred_at, id::text as id, event
          from policy_binding_events as events
          where (platform, host, owner) = ($1, $2, $3)
@@ -313,13 +389,15 @@ pub(crate) async fn read(
                where id = $4 and (platform, host, owner) = ($1, $2, $3)
            ))
          order by occurred_at desc, events.id desc
-         limit $5",
-    )
+         limit $5"
+    ))
     .bind(&owner.platform)
     .bind(&owner.host)
     .bind(&owner.name)
     .bind(before)
     .bind(limit + 1)
+    .bind(viewer)
+    .bind(max_age.as_seconds_f64())
     .fetch_all(&mut *transaction)
     .await?;
     transaction.commit().await?;

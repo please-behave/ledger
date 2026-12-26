@@ -13,8 +13,12 @@ version that identifies the same numeric version, or neither does. The version
 has no effect on what applies (why:DEC-0065).
 
 A policy source is the repository, directory and full ref, and its current
-state is the one registered last (why:DEC-0065). Registrations of one source
-are applied one after another. A successful request returns HTTP 200 and a
+state is the one registered last (why:DEC-0065). The repository is the one
+that the name in `source` [leads to](../README.md#names-of-repositories), so
+that the states registered before and after a rename are one history, and a
+repository that takes the name of an earlier one starts without policies
+(why:DEC-0081). Registrations of one source are applied one after another. A
+successful request returns HTTP 200 and a
 [receipt](policy-registration-receipt.schema.json) with one outcome in request
 order. Each outcome contains the submitted document's computed digest.
 `unchanged` means that the current state has the same digest; nothing is

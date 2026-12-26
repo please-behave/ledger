@@ -7,7 +7,7 @@
 -- The counts are materialized so that each is computed once for all assignments instead of once
 -- per bound policy.
 outcome_counts as materialized (
-    select policy_source, policy_path, policy_ref, assignment,
+    select policy_state, assignment,
            count(*) filter (where outcome = 'no_evidence') as no_evidence,
            count(*) filter (where outcome = 'missing') as missing,
            count(*) filter (where outcome = 'outdated') as outdated,
@@ -15,7 +15,7 @@ outcome_counts as materialized (
            count(*) filter (where outcome = 'waived') as waived,
            count(*) filter (where outcome = 'met') as met
     from evaluated
-    group by policy_source, policy_path, policy_ref, assignment
+    group by policy_state, assignment
 ), unknown_properties as (
     select count(*) as repositories
     from repositories as r
@@ -23,13 +23,13 @@ outcome_counts as materialized (
       on p.repository_id = r.repository_id
     where not r.archived and not r.fork and p.coverage = 'unknown'
 ), readiness as materialized (
-    select policy_source, policy_path, policy_ref, assignment,
+    select policy_state, assignment,
            count(*) filter (where ready) as ready, count(*) filter (where not ready) as not_ready
     from upcoming_readiness
-    group by policy_source, policy_path, policy_ref, assignment
+    group by policy_state, assignment
 )
 select coalesce(jsonb_agg(jsonb_build_object(
-    'source', a.source, 'path', a.path, 'ref', a.ref, 'version', p.version,
+    'source', shown.source, 'path', a.path, 'ref', a.ref, 'version', p.version,
     'registration', p.id::text, 'commit', p.commit_sha,
     'registered_at', to_char(p.registered_at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
     'classes', (
@@ -83,13 +83,17 @@ select coalesce(jsonb_agg(jsonb_build_object(
             limit 1
         ) as next_stage on true
         left join stage_days as sc
-          on (sc.policy_source, sc.policy_path, sc.policy_ref, sc.assignment) = (a.source, a.path, a.ref, g.position)
+          on (sc.policy_state, sc.assignment) = (a.state_id, g.position)
         left join outcome_counts as oc
-          on (oc.policy_source, oc.policy_path, oc.policy_ref, oc.assignment) = (a.source, a.path, a.ref, g.position)
+          on (oc.policy_state, oc.assignment) = (a.state_id, g.position)
         left join readiness as r
-          on (r.policy_source, r.policy_path, r.policy_ref, r.assignment) = (a.source, a.path, a.ref, g.position)
+          on (r.policy_state, r.assignment) = (a.state_id, g.position)
         where g.state_id = a.state_id
     )
-) order by a.source, a.path, a.ref), '[]'::jsonb)
+) order by shown.source, a.path, a.ref, a.state_id), '[]'::jsonb)
 from active as a
 join policy_states as p on p.id = a.state_id
+cross join lateral (
+    select policy_source_shown(
+        p.repository_id, a.source, p.repository_id in (select repository_id from visible)) as source
+) as shown

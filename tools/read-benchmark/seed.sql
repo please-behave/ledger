@@ -122,13 +122,14 @@ select 'github.com/benchmark/rules', 'sets', 'set-' || n, '1.0',
 from fixture cross join generate_series(0, 119) n;
 
 insert into policy_states
-    (source, path, ref, version, commit_sha, document, digest, sender, registered_at, became_current)
+    (source, path, ref, version, commit_sha, document, digest, sender, registered_at, became_current,
+     repository_id)
 select p.source, '.', 'refs/heads/main', '1.' || n, r.head,
        jsonb_build_object('kind', 'please-behave/policy', 'format', 2, 'version', '1.' || n,
                           'classes', p.classes, 'assignments', p.assignments,
                           'waivers', p.waivers),
        'v2:sha256:' || encode(sha256((p.source || '@1.' || n)::bytea), 'hex'),
-       p.source, epoch - interval '1 day' * (10 - n), true
+       p.source, epoch - interval '1 day' * (10 - n), true, identify_repository(p.source)
 from fixture_policies p
 join fixture_repositories r on (r.owner, r.name) = (p.owner, p.repository)
 cross join fixture cross join generate_series(1, 10) n;
@@ -142,10 +143,11 @@ select 'github', 'github.com', owner, 1
 from (select distinct owner from fixture_repositories) owners;
 
 insert into policy_binding_events
-    (platform, host, owner, source, path, ref, event, actor_id, actor_name, occurred_at)
+    (platform, host, owner, source, path, ref, event, actor_id, actor_name, occurred_at,
+     repository_id)
 select 'github', 'github.com', owner, source, '.', 'refs/heads/main',
        case when n = 2 then 'unbound' else 'bound' end, 1, 'Benchmark viewer',
-       epoch - interval '1 day' * (3 - n)
+       epoch - interval '1 day' * (3 - n), identify_repository(source)
 from fixture_policies
 cross join fixture cross join generate_series(1, 3) n
 order by n, owner, source;

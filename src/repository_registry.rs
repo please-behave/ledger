@@ -6,15 +6,17 @@ use sqlx::postgres::PgConnection;
 use sqlx::{AssertSqlSafe, FromRow};
 use std::collections::{HashMap, HashSet};
 
-/// The kinds of records that senders report under a name. A collector and an administrator report
-/// the others only for a registered repository.
-const RECEIVED_RECORDS: [&str; 6] = [
+/// The kinds of records that arrive under a name. A collector and an administrator report the others
+/// only for a registered repository.
+const RECEIVED_RECORDS: [&str; 8] = [
     "attestations",
     "commit_links",
     "pushes",
     "push_commits",
     "release_facts",
     "deployment_events",
+    "policy_states",
+    "policy_binding_events",
 ];
 
 /// What the ledger keeps for an unverified repository and computes again for the one it becomes.
@@ -43,6 +45,8 @@ pub(crate) struct Registration {
     pub repositories: HashMap<String, i64>,
     /// The repositories that a name led to before it was given to another one.
     pub displaced: Vec<i64>,
+    /// The repositories that an unverified one was merged into, whose policies may have changed.
+    pub merged: Vec<i64>,
 }
 
 #[derive(FromRow)]
@@ -113,7 +117,7 @@ pub(crate) async fn register(
         });
         let repository = match unchanged {
             Some(repository) => Some(repository.id),
-            None => register_one(connection, &seen, &mut registration.displaced).await?,
+            None => register_one(connection, &seen, &mut registration).await?,
         };
         if let Some(repository) = repository
             && found.insert(repository)
@@ -127,7 +131,7 @@ pub(crate) async fn register(
 async fn register_one(
     connection: &mut PgConnection,
     seen: &Sighting,
-    displaced: &mut Vec<i64>,
+    registration: &mut Registration,
 ) -> Result<Option<i64>, sqlx::Error> {
     lock_name(connection, &seen.name).await?;
     let holder: Option<Registered> = sqlx::query_as(
@@ -155,6 +159,7 @@ async fn register_one(
         (Some(known), Some(holder)) if known.id != holder.id && !holder.is_verified() => {
             merge(connection, holder, &known).await?;
             rename(connection, &known, seen).await?;
+            registration.merged.push(known.id);
             return Ok(Some(known.id));
         }
         (Some(known), _) => {
@@ -170,7 +175,7 @@ async fn register_one(
     };
     if !holder_is_newer {
         lead_name_to(connection, &seen.name, repository).await?;
-        displaced.extend(
+        registration.displaced.extend(
             holder
                 .map(|holder| holder.id)
                 .filter(|holder| *holder != repository),
@@ -276,9 +281,41 @@ async fn lock_kept_state(
     Ok(())
 }
 
+/// Keeps each policy bound to an owner that is bound for one of two repositories about to become one,
+/// also when its binding to the other one ended later: whoever noticed a new name bound the policy
+/// under it and unbound it under the former one.
+async fn keep_bound(
+    connection: &mut PgConnection,
+    unverified: i64,
+    known: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "with latest as (
+             select distinct on (platform, host, owner, path, ref, repository_id) *
+             from policy_binding_events
+             where repository_id in ($1, $2)
+             order by platform, host, owner, path, ref, repository_id, id desc
+         )
+         insert into policy_binding_events
+             (platform, host, owner, source, path, ref, event, actor_id, actor_name, occurred_at,
+              repository_id)
+         select b.platform, b.host, b.owner, b.source, b.path, b.ref, 'bound', b.actor_id,
+                b.actor_name, e.occurred_at, $2
+         from latest as b
+         join latest as e using (platform, host, owner, path, ref)
+         where b.event = 'bound' and e.event = 'unbound' and e.id > b.id
+         order by e.id",
+    )
+    .bind(unverified)
+    .bind(known)
+    .execute(connection)
+    .await
+    .map(drop)
+}
+
 /// Gives the records of an unverified repository, which has one name, to the registered one it
 /// turned out to be, and computes again what the ledger keeps for that one. Nothing else refers to
-/// an unverified repository. The policy state follows with the sync.
+/// an unverified repository. The kept policy state follows with the sync.
 async fn merge(
     connection: &mut PgConnection,
     unverified: &Registered,
@@ -313,6 +350,7 @@ async fn merge(
     .bind(known.id)
     .execute(&mut *connection)
     .await?;
+    keep_bound(connection, unverified.id, known.id).await?;
     for table in RECEIVED_RECORDS {
         sqlx::query(AssertSqlSafe(format!(
             "update {table} set repository_id = $2 where repository_id = $1"

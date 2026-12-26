@@ -21,16 +21,18 @@ enum Backfill {
     RepositoryDays,
     PolicySummaryDates,
     TimeZoneDates,
+    PolicyRepositories,
 }
 
 /// Every backfill, in the order in which the ledger runs them.
-const BACKFILLS: [Backfill; 6] = [
+const BACKFILLS: [Backfill; 7] = [
     Backfill::RuleResultAggregates,
     Backfill::CommitSummaries,
     Backfill::RuleSetCompleteness,
     Backfill::RepositoryDays,
     Backfill::PolicySummaryDates,
     Backfill::TimeZoneDates,
+    Backfill::PolicyRepositories,
 ];
 
 /// The repositories after `after` with an attestation or a push record, in order.
@@ -45,6 +47,13 @@ const REPOSITORIES_WITH_SUMMARIES: &str = "
     select distinct repository_id from repository_policy_summaries where repository_id > $1
     order by 1 limit $2";
 
+/// The repositories after `after` of the owners that ever bound a policy, in order.
+const REPOSITORIES_OF_BINDING_OWNERS: &str = "
+    select repository_id from repository_inventory
+    where repository_id > $1
+      and (platform, host, owner) in (select platform, host, owner from policy_binding_events)
+    order by 1 limit $2";
+
 impl Backfill {
     fn name(self) -> &'static str {
         match self {
@@ -54,6 +63,7 @@ impl Backfill {
             Self::RepositoryDays => "repository-days",
             Self::PolicySummaryDates => "policy-summary-dates",
             Self::TimeZoneDates => "time-zone-dates",
+            Self::PolicyRepositories => "policy-repositories",
         }
     }
 
@@ -62,6 +72,7 @@ impl Backfill {
         match self {
             Self::RepositoryDays => repository_days::REPOSITORIES_WITH_HISTORY,
             Self::PolicySummaryDates | Self::TimeZoneDates => REPOSITORIES_WITH_SUMMARIES,
+            Self::PolicyRepositories => REPOSITORIES_OF_BINDING_OWNERS,
             _ => REPOSITORIES_WITH_FACTS,
         }
     }
@@ -125,7 +136,7 @@ impl Backfill {
                 .await
             }
             Self::RepositoryDays => repository_days::backfill(connection, repositories).await,
-            Self::PolicySummaryDates | Self::TimeZoneDates => {
+            Self::PolicySummaryDates | Self::TimeZoneDates | Self::PolicyRepositories => {
                 policy_requirements::keep(
                     connection,
                     &policy_requirements::Selection::Repositories(repositories),

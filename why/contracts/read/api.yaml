@@ -181,6 +181,7 @@ contracts:
       - REQ-0117
       - REQ-0147
       - REQ-0185
+      - REQ-0192
   - id: CON-0022
     name: Current Deployments
     document: deployments.md
@@ -215,6 +216,7 @@ contracts:
       - REQ-0179
       - REQ-0180
       - REQ-0181
+      - REQ-0192
   - id: CON-0026
     name: Commit Detail
     document: commit-detail.md
@@ -263,6 +265,7 @@ contracts:
       - REQ-0080
       - REQ-0087
       - REQ-0176
+      - REQ-0192
   - id: CON-0030
     name: Newest Attestations by Execution Point
     document: newest-by-point.md
@@ -286,6 +289,7 @@ contracts:
       - REQ-0078
       - REQ-0080
       - REQ-0092
+      - REQ-0191
   - id: CON-0049
     name: Registered Policy State
     document: policy-registration.md
@@ -297,6 +301,7 @@ contracts:
       - REQ-0080
       - REQ-0117
       - REQ-0141
+      - REQ-0191
   - id: CON-0036
     name: Policy Bindings and History
     document: policy-bindings.md
@@ -308,6 +313,8 @@ contracts:
       - REQ-0087
       - REQ-0095
       - REQ-0117
+      - REQ-0191
+      - REQ-0192
   - id: CON-0037
     name: Repository Policy
     document: repository-policy.md
@@ -319,6 +326,7 @@ contracts:
       - REQ-0080
       - REQ-0109
       - REQ-0117
+      - REQ-0192
   - id: CON-0038
     name: Policy Compliance Summary
     document: policy-summary.md
@@ -330,6 +338,7 @@ contracts:
       - REQ-0080
       - REQ-0114
       - REQ-0117
+      - REQ-0192
   - id: CON-0042
     name: Compliance Over Time Report
     document: compliance-report.md
@@ -344,6 +353,7 @@ contracts:
       - REQ-0130
       - REQ-0131
       - REQ-0144
+      - REQ-0192
   - id: CON-0043
     name: Violation Duration Report
     document: violation-report.md
@@ -372,6 +382,7 @@ contracts:
       - REQ-0117
       - REQ-0130
       - REQ-0133
+      - REQ-0192
   - id: CON-0045
     name: Point in Time Report
     document: point-in-time-report.md
@@ -385,6 +396,7 @@ contracts:
       - REQ-0117
       - REQ-0130
       - REQ-0134
+      - REQ-0192
   - id: CON-0046
     name: Rule Effectiveness Report
     document: rule-effectiveness-report.md
@@ -472,6 +484,7 @@ contracts:
       - REQ-0080
       - REQ-0117
       - REQ-0150
+      - REQ-0192
   - id: CON-0054
     name: Rule Set Versions in Use over a Period
     document: rule-set-versions-report.md
@@ -517,6 +530,7 @@ contracts:
       - REQ-0080
       - REQ-0117
       - REQ-0171
+      - REQ-0192
   - id: CON-0058
     name: Deployments of a Scope in a Period
     document: deployments-report.md

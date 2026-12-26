@@ -417,6 +417,9 @@ impl PlatformSync {
             let mut changed: Vec<i64> = present.iter().map(|entry| entry.repository_id).collect();
             changed.extend(deleted);
             changed.extend(registration.displaced);
+            changed.extend(
+                policy_requirements::bound_to(&mut transaction, &registration.merged).await?,
+            );
             policy_requirements::keep(
                 &mut transaction,
                 &policy_requirements::Selection::Repositories(&changed),

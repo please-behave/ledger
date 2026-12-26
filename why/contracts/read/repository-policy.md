@@ -31,8 +31,9 @@ A stage is in force from the day of its date, counted in the
 [time zone of the ledger](viewer-access.md#time-zone), and the stage of
 an assignment with the latest date in force applies. For each Rule Set the
 highest minimum version over the applying assignments is the minimum in force.
-Among equal minimums the earliest stage date, then the lowest policy source,
-directory, branch and assignment position name the source.
+Among equal minimums the earliest stage date, then the lowest policy source
+as bound, directory, branch and assignment position name the source, which is
+shown as the viewer [may read it](../README.md#names-of-repositories).
 
 Waivers of the active policy states of the owner apply to the owner's own
 repositories. A waiver is in force until the day before its `expires` date,

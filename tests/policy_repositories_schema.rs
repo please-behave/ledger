@@ -9,6 +9,7 @@ use support::postgres::{Postgres, postgres};
 const MIGRATIONS: Migrator = sqlx::migrate!();
 const PREVIOUS_RELEASE: i64 = 20_270_103_000_000;
 const EXPANDED: i64 = 20_270_104_000_006;
+const COMBINED: i64 = 20_270_105_000_000;
 
 // `before` was renamed to `after` on 2026-12-10. On the same day `shop` was deleted, and `moved`
 // renamed to `elsewhere`, and other repositories took their names. No collector has seen `unknown`.
@@ -186,4 +187,58 @@ async fn the_expansion_keeps_the_previous_release_working() {
         .expect("read the repositories");
         assert_eq!(numbers, [Some(7); 3], "{table}");
     }
+}
+
+// @verifies REQ-0191, REQ-0094: a policy that was bound under the new name of its repository and unbound under the former one stays bound when both become one binding, and one unbound under both names does not.
+#[tokio::test]
+async fn a_policy_bound_under_another_name_stays_bound() {
+    let (_database, pool) = previous_release().await;
+    MIGRATIONS.run_to(EXPANDED, &pool).await.expect("expand");
+    execute(
+        &pool,
+        "delete from policy_binding_events;
+         insert into policy_binding_events
+             (platform, host, owner, source, path, ref, event, actor_id, actor_name, occurred_at)
+         select 'github', 'github.com', 'acme', 'github.com/acme/' || source, path,
+                'refs/heads/main', event, actor, 'Ada', at::timestamptz
+         from (values ('before', 'moved', 'bound', 1, '2026-12-01'),
+                      ('after', 'moved', 'bound', 2, '2026-12-11'),
+                      ('before', 'moved', 'unbound', 3, '2026-12-12'),
+                      ('before', 'ended', 'bound', 1, '2026-12-01'),
+                      ('after', 'ended', 'bound', 2, '2026-12-11'),
+                      ('after', 'ended', 'unbound', 2, '2026-12-12'),
+                      ('before', 'ended', 'unbound', 3, '2026-12-13'),
+                      ('before', 'both', 'bound', 1, '2026-12-01'),
+                      ('after', 'both', 'bound', 2, '2026-12-11'))
+             as events (source, path, event, actor, at)",
+    )
+    .await;
+
+    MIGRATIONS.run_to(COMBINED, &pool).await.expect("combine");
+
+    let latest: Vec<(String, String, i64, String)> = sqlx::query_as(
+        "select distinct on (repository_id, path, ref)
+                path, event, actor_id, to_char(occurred_at, 'DD')
+         from policy_binding_events
+         order by repository_id, path, ref, id desc",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("read the latest events");
+    let row = |path: &str, event: &str, actor, day: &str| {
+        (path.to_owned(), event.to_owned(), actor, day.to_owned())
+    };
+    assert_eq!(
+        latest,
+        [
+            row("both", "bound", 2, "11"),
+            row("ended", "unbound", 3, "13"),
+            row("moved", "bound", 2, "12"),
+        ]
+    );
+    let events: i64 = sqlx::query_scalar("select count(*) from policy_binding_events")
+        .fetch_one(&pool)
+        .await
+        .expect("count the events");
+    assert_eq!(events, 10);
 }

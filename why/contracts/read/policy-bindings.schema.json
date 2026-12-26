@@ -38,7 +38,8 @@
         "occurred_at": { "$ref": "rule.schema.json#/items/properties/registered_at" },
         "registration": {
           "anyOf": [{ "$ref": "#/$defs/registration" }, { "type": "null" }]
-        }
+        },
+        "deleted_at": { "$ref": "repository-overview.schema.json#/$defs/repository/properties/deleted_at" }
       }
     },
     "event": {

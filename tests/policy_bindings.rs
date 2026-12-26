@@ -226,8 +226,9 @@ async fn validates_binding_inputs_and_serializes_owner_changes() {
 
     sqlx::query(
         "insert into policy_binding_events
-             (platform, host, owner, source, path, ref, event, actor_id, actor_name)
-         select $1, $2, $3, $4, 'policy-' || n, $5, 'bound', $6, $7
+             (platform, host, owner, source, path, ref, event, actor_id, actor_name,
+              repository_id)
+         select $1, $2, $3, $4, 'policy-' || n, $5, 'bound', $6, $7, identify_repository($4)
          from generate_series(1, 99) as n",
     )
     .bind("github")

@@ -66,7 +66,8 @@ const FRESH: &str = concat!(
 );
 
 const KEPT: &str = "
-    select (select name from public.repositories where id = r.repository_id), r.rule_set_id, r.evidenced, s.policy_source, s.policy_ref,
+    select (select name from public.repositories where id = r.repository_id), r.rule_set_id, r.evidenced,
+           repository_name(p.repository_id), p.ref,
            p.version, s.assignment, s.stage_date, s.minimum_version
     from repository_policy_requirements as r
     join repository_policy_requirement_stages as s
@@ -127,7 +128,8 @@ const FRESH_WAIVERS: &str = concat!(
 );
 
 const KEPT_WAIVERS: &str = "
-    select (select name from public.repositories where id = w.repository_id), w.rule_set_id, w.policy_source, p.version, w.reason, w.expires::text
+    select (select name from public.repositories where id = w.repository_id), w.rule_set_id,
+           repository_name(p.repository_id), p.version, w.reason, w.expires::text
     from repository_policy_waivers as w
     join policy_states as p on p.id = w.policy_state
     order by 1, 2";
@@ -135,6 +137,15 @@ const KEPT_WAIVERS: &str = "
 type Waiver = (String, String, String, String, String, String);
 
 // The newest kept row of each repository that applies at the date.
+// Instances of the release before join the kept rows with a binding by the name it was bound under.
+const KEPT_UNDER_ANOTHER_NAME: &str = "
+    select count(*) from (
+        select policy_source, policy_path, policy_ref from repository_policy_requirement_stages
+        union all
+        select policy_source, policy_path, policy_ref from repository_policy_waivers
+    ) as kept
+    where (policy_source, policy_path, policy_ref) is distinct from ($1, '.', $2)";
+
 const KEPT_SUMMARY: &str = "
     select distinct on (name) name, outcome, reasons
     from repository_policy_summaries join repositories on id = repository_id
@@ -275,6 +286,16 @@ impl World {
             .expect("kept rows")
     }
 
+    async fn assert_kept_under_the_bound_name(&self, step: &str) {
+        let others: i64 = sqlx::query_scalar(KEPT_UNDER_ANOTHER_NAME)
+            .bind(POLICY)
+            .bind(REF)
+            .fetch_one(&self.pool)
+            .await
+            .expect("read the kept names");
+        assert_eq!(others, 0, "{step}");
+    }
+
     /// The kept rows equal a fresh evaluation of the current state, and there are `expected`.
     async fn assert_kept_equals_fresh(&self, step: &str, expected: usize) -> Vec<Row> {
         let fresh: Vec<Row> = sqlx::query_as(FRESH)
@@ -286,6 +307,7 @@ impl World {
         assert_eq!(kept.len(), expected, "{step}");
         self.assert_summaries_equal_fresh(step, &[0, 10, 31, 90])
             .await;
+        self.assert_kept_under_the_bound_name(step).await;
         kept
     }
 
@@ -301,6 +323,7 @@ impl World {
             .expect("kept waivers");
         assert_eq!(kept, fresh, "{step}");
         assert_eq!(kept.len(), expected, "{step}");
+        self.assert_kept_under_the_bound_name(step).await;
         kept
     }
 

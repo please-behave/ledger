@@ -295,12 +295,14 @@ async fn assert_owner_administrator_storage(pool: &PgPool) {
 async fn assert_policy_binding_storage(pool: &PgPool) {
     sqlx::query(
         "insert into policy_binding_events
-            (platform, host, owner, source, path, ref, event, actor_id, actor_name, occurred_at)
-         values
-            ('github', 'github.com', 'acme', 'github.com/other/policies', 'shared',
-             'refs/heads/main', 'bound', 42, 'alice', '2026-12-13T10:00:00Z'),
-            ('github', 'github.com', 'acme', 'github.com/other/policies', 'shared',
-             'refs/heads/main', 'unbound', 43, 'bob', '2026-12-13T11:00:00Z')",
+            (platform, host, owner, source, path, ref, event, actor_id, actor_name, occurred_at,
+             repository_id)
+         select 'github', 'github.com', 'acme', 'github.com/other/policies', 'shared',
+                'refs/heads/main', event, actor_id, actor_name, occurred_at::timestamptz,
+                identify_repository('github.com/other/policies')
+         from (values ('bound', 42, 'alice', '2026-12-13T10:00:00Z'),
+                      ('unbound', 43, 'bob', '2026-12-13T11:00:00Z'))
+             as events (event, actor_id, actor_name, occurred_at)",
     )
     .execute(pool)
     .await

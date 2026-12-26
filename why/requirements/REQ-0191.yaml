@@ -1,0 +1,28 @@
+id: REQ-0191
+name: Keep Policies and Bindings with Their Repository
+area: policies
+description: >-
+  A policy must belong to the repository that registered it and a binding to
+  the repository whose policy was bound, by the identity that the received
+  name leads to (REQ-0187). The states registered under several names of one
+  repository must form one history per directory and branch. Every request that
+  names a policy source must accept each name that leads to its repository, and
+  every read must show the current name, both for a viewer who can see that
+  repository (REQ-0192). After a rename, the policy, its
+  bindings and everything derived from them must stay in force. When the
+  repository is deleted (REQ-0186), its policies must stay in force for the
+  owners that bound them, and the binding must state since when the repository
+  is deleted, only to a viewer who may see the deleted repository. A
+  repository that takes the name must start without policies and bindings, its
+  viewers must not see the policies registered by the earlier one, and an
+  administrator must still be able to unbind those. When two repositories
+  become one (REQ-0188), their policy histories and bindings must become one,
+  and the owners that bound them must be evaluated again.
+rationale: >-
+  A rename must not leave an owner on the last policy of the former name
+  unnoticed, and nobody may be governed by the policy of a repository that they
+  did not bind because it reuses a name.
+decisions:
+  - why:DEC-0069
+  - why:DEC-0080
+  - why:DEC-0081

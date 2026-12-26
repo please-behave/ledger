@@ -6,7 +6,7 @@
 // not used.
 
 /// The visible repositories that belong to a class of a policy, as the repository policy read
-/// decides it today.
+/// decides it today. `source` is a name of the policy as `policy_source_named` accepts it.
 pub(crate) struct ClassFilter {
     pub source: String,
     pub path: String,
@@ -48,14 +48,19 @@ impl SelectionFilters {
     }
 }
 
-// A class is evaluated over the visible repositories of the owners whose latest binding event of
-// the class's policy binds it, with the membership rules of `policy_members.sql`, so that no
-// second implementation of them exists.
+// A class is evaluated over the visible repositories of the owners that ever bound the class's
+// policy, with the membership rules of `policy_members.sql`, which leaves out ended bindings, so that
+// no second implementation of them exists. `$viewable` is the CTE of all repositories the viewer may
+// see, which decides by which names they find the policy; `visible` can be narrower.
 macro_rules! repository_selection_sql {
-    ($repository:literal, $source:literal, $path:literal, $reference:literal, $class:literal,
-     $property:literal, $value:literal) => {
+    ($viewable:literal, $repository:literal, $source:literal, $path:literal, $reference:literal,
+     $class:literal, $property:literal, $value:literal) => {
         concat!(
-            "(", $source, "::text is null or ", $repository, " in (
+            "(",
+            $source,
+            "::text is null or ",
+            $repository,
+            " in (
                  with repositories as (
                      select platform, host, owner, repository_id,
                             archived or gone_at is not null as archived, fork
@@ -63,23 +68,50 @@ macro_rules! repository_selection_sql {
                      where repository_id in (select repository_id from visible)
                        and (platform, host, owner) in (
                            select platform, host, owner
-                           from (
-                               select distinct on (platform, host, owner) platform, host, owner, event
-                               from policy_binding_events
-                               where (source, path, ref) = (", $source, ", ", $path, ", ", $reference, ")
-                               order by platform, host, owner, id desc
-                           ) as latest
-                           where event = 'bound')
+                           from policy_binding_events
+                           where event = 'bound' and (path, ref) = (",
+            $path,
+            ", ",
+            $reference,
+            ")
+                             and policy_source_named(",
+            $source,
+            ", repository_id, source,
+                                 repository_id in (select repository_id from ",
+            $viewable,
+            ")))
                  ), ",
             include_str!("policy_members.sql"),
             "
-                 select repository_id from members
-                 where (source, path, ref, class_id) = (", $source, ", ", $path, ", ", $reference, ", ", $class, ")
-             )) and (", $property, "::text is null or ", $repository, " in (
+                 select m.repository_id
+                 from members as m
+                 join policy_states as p on p.id = m.state_id
+                 where (m.path, m.ref, m.class_id) = (",
+            $path,
+            ", ",
+            $reference,
+            ", ",
+            $class,
+            ")
+                   and policy_source_named(",
+            $source,
+            ", p.repository_id, m.source,
+                       p.repository_id in (select repository_id from ",
+            $viewable,
+            "))
+             )) and (",
+            $property,
+            "::text is null or ",
+            $repository,
+            " in (
                  select stored.repository_id
                  from repository_properties as stored
                  where stored.coverage = 'known'
-                   and (stored.properties -> ", $property, "::text) ? ", $value, "::text
+                   and (stored.properties -> ",
+            $property,
+            "::text) ? ",
+            $value,
+            "::text
              ))"
         )
     };

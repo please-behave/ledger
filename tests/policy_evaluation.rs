@@ -194,8 +194,10 @@ impl World {
     ) {
         sqlx::query(
             "insert into policy_states
-                 (source, path, ref, version, commit_sha, document, digest, sender, became_current)
-             values ($1, '.', $2, $3, $4, $5, 'v2:sha256:' || md5($1 || $3), 'cockpit', true)",
+                 (source, path, ref, version, commit_sha, document, digest, sender, became_current,
+                  repository_id)
+             values ($1, '.', $2, $3, $4, $5, 'v2:sha256:' || md5($1 || $3), 'cockpit', true,
+                     identify_repository($1))",
         )
         .bind(source)
         .bind(REF)
@@ -216,8 +218,10 @@ impl World {
     async fn bind(&self, owner: &str, source: &str, event: &str) {
         sqlx::query(
             "insert into policy_binding_events
-                 (platform, host, owner, source, path, ref, event, actor_id, actor_name)
-             values ('github', 'github.com', $1, $2, '.', $3, $4, 5, 'Ada')",
+                 (platform, host, owner, source, path, ref, event, actor_id, actor_name,
+                  repository_id)
+             values ('github', 'github.com', $1, $2, '.', $3, $4, 5, 'Ada',
+                     identify_repository($2))",
         )
         .bind(owner)
         .bind(source)

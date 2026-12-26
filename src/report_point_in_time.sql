@@ -10,17 +10,18 @@ day_end as (
 ), active as materialized (
     select e.platform, e.host, e.owner, e.source, e.path, e.ref, p.state_id
     from (
-        select distinct on (platform, host, owner, source, path, ref)
-               platform, host, owner, source, path, ref, event
+        select distinct on (platform, host, owner, repository_id, path, ref)
+               platform, host, owner, repository_id, source, path, ref, event
         from policy_binding_events
         where (platform, host, owner) in (select platform, host, owner from repositories)
           and occurred_at < (select at from day_end)
-        order by platform, host, owner, source, path, ref, id desc
+        order by platform, host, owner, repository_id, path, ref, id desc
     ) as e
     cross join lateral (
         select id as state_id
         from policy_states
-        where (source, path, ref) = (e.source, e.path, e.ref) and became_current
+        where (repository_id, path, ref) = (e.repository_id, e.path, e.ref)
+          and became_current
           and registered_at < (select at from day_end)
         order by registered_at desc, id desc
         limit 1

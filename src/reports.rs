@@ -116,7 +116,7 @@ macro_rules! report_statement {
             "), filtered as (
                  select repository_id from visible
                  where $3 = 'selection' and ",
-            repository_selection_sql!("repository_id", "$10", "$11", "$12", "$13", "$14", "$15"),
+            repository_selection_sql!("visible", "repository_id", "$10", "$11", "$12", "$13", "$14", "$15"),
             "), pushable as (
                  select repository_id from (",
             pushable_repositories_sql!("$1", "$2"),
@@ -1075,8 +1075,13 @@ pub(crate) async fn releases(
     .try_map(|row| ReleaseRow::from_row(&row))
     .fetch_all(pool)
     .await?;
-    database::add_release_verdicts(pool, rows.iter_mut().map(|row| &mut row.release), false)
-        .await?;
+    database::add_release_verdicts(
+        pool,
+        rows.iter_mut().map(|row| &mut row.release),
+        false,
+        visible,
+    )
+    .await?;
     Ok(json!({
         "total": rows.first().map_or(0, |row| row.total),
         "entries": rows.iter().map(|row| &row.release).collect::<Vec<_>>(),
@@ -1116,7 +1121,12 @@ pub(crate) async fn deployments(
     .try_map(|row| DeploymentRow::from_row(&row))
     .fetch_all(pool)
     .await?;
-    database::add_deployment_verdicts(pool, rows.iter_mut().map(|row| &mut row.deployment)).await?;
+    database::add_deployment_verdicts(
+        pool,
+        rows.iter_mut().map(|row| &mut row.deployment),
+        visible,
+    )
+    .await?;
     Ok(json!({
         "total": rows.first().map_or(0, |row| row.total),
         "entries": rows,

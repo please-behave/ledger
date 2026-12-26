@@ -15,19 +15,22 @@ visible_names as (
 ), day_end as (
     select ($6::date + 1 - interval '1 microsecond')::timestamptz + interval '1 microsecond' as at
 ), active as materialized (
-    select e.source, e.path, e.ref, p.state_id
+    select policy_source_shown(
+               e.repository_id, e.source, e.repository_id in (select repository_id from visible)) as source,
+           e.path, e.ref, p.state_id
     from (
-        select distinct on (source, path, ref) source, path, ref, event
+        select distinct on (repository_id, path, ref) repository_id, source, path, ref, event
         from policy_binding_events
         where (platform, host, owner) = ($1, $2, $3)
           and occurred_at < (select at from day_end)
           and (select owner_seen from seen)
-        order by source, path, ref, id desc
+        order by repository_id, path, ref, id desc
     ) as e
     cross join lateral (
         select id as state_id
         from policy_states
-        where (source, path, ref) = (e.source, e.path, e.ref) and became_current
+        where (repository_id, path, ref) = (e.repository_id, e.path, e.ref)
+          and became_current
           and registered_at < (select at from day_end)
         order by registered_at desc, id desc
         limit 1
@@ -114,7 +117,7 @@ select jsonb_build_object(
                 where w.state_id = a.state_id
                   and w.repository in (select name from visible_names)
             ), '[]'::jsonb))
-            order by a.source, a.path, a.ref)
+            order by a.source, a.path, a.ref, a.state_id)
         from active as a
         join policy_states as p on p.id = a.state_id
     ), '[]'::jsonb)

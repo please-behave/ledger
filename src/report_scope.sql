@@ -1,6 +1,6 @@
 -- Requires the CTEs `visible`, `filtered` and `pushable` (column `repository_id`) and the viewer
 -- ($1, $2) that `visible` and `pushable` read. $3 is the kind of the scope: `repository`, `policy`, `rule_set` or `selection`.
--- $4 to $6 are its identity: a name of the repository; the policy's source, path and ref; the Rule Set's
+-- $4 to $6 are its identity: a name of the repository; a name of the policy as `policy_source_named` accepts it, its path and ref; the Rule Set's
 -- source, path and ID; for a selection the platform, host and owner of its organization filter,
 -- or null without one. $9 is the `mine` filter of a selection; `filtered` holds the visible
 -- repositories that its class ($10 to $13) and property ($14, $15) filters select. $7 and $8 are
@@ -14,12 +14,14 @@
 period as (
     select ($7::date - interval '1 microsecond')::timestamptz + interval '1 microsecond' as starts,
            ($8::date + 1 - interval '1 microsecond')::timestamptz + interval '1 microsecond' as ends
-), bound_owners as (
-    select platform, host, owner
+), bound_policies as (
+    select platform, host, owner, repository_id
     from policy_binding_events
-    where $3 = 'policy' and (source, path, ref) = ($4, $5, $6)
+    where $3 = 'policy' and (path, ref) = ($5, $6)
+      and policy_source_named(
+          $4, repository_id, source, repository_id in (select repository_id from visible))
       and occurred_at < (select ends from period)
-    group by platform, host, owner
+    group by platform, host, owner, repository_id
     having bool_or(occurred_at >= (select starts from period))
         or (array_agg(event order by occurred_at desc, id desc)
                 filter (where occurred_at < (select starts from period)))[1] = 'bound'
@@ -27,7 +29,8 @@ period as (
     select distinct g.rule_set_source, g.rule_set_path, g.rule_set_id
     from policy_states as p
     join policy_state_assignments as g on g.state_id = p.id
-    where $3 = 'policy' and (p.source, p.path, p.ref) = ($4, $5, $6)
+    where $3 = 'policy' and (p.path, p.ref) = ($5, $6)
+      and p.repository_id in (select repository_id from bound_policies)
     union
     select $4, $5, $6 where $3 = 'rule_set'
 ), scoped as materialized (
@@ -46,7 +49,7 @@ period as (
           when 'repository' then i.repository_id = (
               select repository_id from repository_names where name = $4)
           when 'policy' then (i.platform, i.host, i.owner) in (
-              select platform, host, owner from bound_owners)
+              select platform, host, owner from bound_policies)
           else exists (
               select 1 from repository_state_intervals as s
               where s.repository_id = i.repository_id

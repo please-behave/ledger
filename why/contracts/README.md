@@ -19,13 +19,22 @@ they were submitted.
 
 ## Names of repositories
 
-The ledger tells repositories apart by an internal identity (why:DEC-0081),
-and `host/owner/name` is a name of a repository. A name leads to the
-repository that holds it, or to the one that held it last when no other
-repository took it since. This holds for a fact on receipt, for a parameter
-that names a repository and for a list in a policy or waiver. A `repository`
-in a response is the current name, also when the fact arrived under a former
-one. Only a document returned as received carries the name it arrived with.
+The ledger tells repositories apart by an internal identity (why:DEC-0081), and
+`host/owner/name` is a name of a repository. A name leads to the repository that
+holds it, or to the one that held it last when no other repository took it
+since. This holds for a fact on receipt, for a parameter that names a repository
+and for a list in a policy or waiver. A `repository` in a response is the current
+name, also when the fact arrived under a former one. Only a document returned as
+received carries the name it arrived with.
+
+The `source` of a policy is a name of the repository it belongs to. A viewer who
+can [see that repository](read/viewer-access.md#visibility) reads its current
+name and finds the policy by every name that leads to it. Any other viewer reads
+the name that the owner in question bound the policy under and finds it by that
+name alone, also when another repository has taken it. For them every other name
+is one that the ledger does not know, so that they do not learn of a rename
+([REQ-0192](../requirements/REQ-0192.yaml)). Where a response is ordered by
+source, it is ordered by the names it shows.
 
 ## Settings
 

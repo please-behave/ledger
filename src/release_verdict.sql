@@ -1,7 +1,7 @@
 -- Requires the CTEs `verdict_releases` (repository_id, commit_sha, day: the day of a release),
 -- `latest_check` and `compliance` of `rule_set_compliance_query!` for the newest check attestation
--- of each release commit. It evaluates the policies of `report_point_in_time.sql` and
--- `policy_evaluation.sql` as they stood at the end of each day, once per repository and day for all
+-- of each release commit, and `visible` of the viewer. It evaluates the policies of
+-- `report_point_in_time.sql` and `policy_evaluation.sql` as they stood at the end of each day, once per repository and day for all
 -- releases together, and states per release the Rule Sets required then, those of them waived
 -- and those met by the compliance of exactly the release commit, the minimum version included,
 -- with the list of the required Rule Sets behind the counts, a failing one with its members that
@@ -18,16 +18,18 @@ day_repositories as (
     select o.day, o.platform, o.host, o.owner, e.source, e.path, e.ref, p.state_id
     from owner_days as o
     cross join lateral (
-        select distinct on (b.source, b.path, b.ref) b.source, b.path, b.ref, b.event
+        select distinct on (b.repository_id, b.path, b.ref)
+               b.repository_id, b.source, b.path, b.ref, b.event
         from policy_binding_events as b
         where (b.platform, b.host, b.owner) = (o.platform, o.host, o.owner)
           and b.occurred_at < o.day_end
-        order by b.source, b.path, b.ref, b.id desc
+        order by b.repository_id, b.path, b.ref, b.id desc
     ) as e
     cross join lateral (
         select r.id as state_id
         from policy_states as r
-        where (r.source, r.path, r.ref) = (e.source, e.path, e.ref) and r.became_current
+        where (r.repository_id, r.path, r.ref) = (e.repository_id, e.path, e.ref)
+          and r.became_current
           and r.registered_at < o.day_end
         order by r.registered_at desc, r.id desc
         limit 1
@@ -79,9 +81,9 @@ day_repositories as (
     select distinct day, state_id, class_id from members
 ), in_force as materialized (
     select distinct on (k.day, k.state_id, s.position)
-           k.day, k.source, k.path, k.ref, k.state_id, s.position, s.stage_date,
+           k.day, k.state_id, s.position, s.stage_date,
            s.minimum_version, s.minimum_version_key
-    from (select distinct day, source, path, ref, state_id from active) as k
+    from (select distinct day, state_id from active) as k
     join policy_state_assignment_stages as s on s.state_id = k.state_id
     where s.stage_date <= k.day
     order by k.day, k.state_id, s.position, s.stage_date desc
@@ -90,7 +92,7 @@ day_repositories as (
     -- is the one of `policy_evaluation.sql`, which other classes cannot change.
     select distinct on (f.day, ac.state_id, ac.class_id,
                         g.rule_set_source, g.rule_set_path, g.rule_set_id)
-           f.day, f.source, f.path, f.ref, ac.state_id, ac.class_id,
+           f.day, ac.state_id, ac.class_id,
            g.rule_set_source, g.rule_set_path, g.rule_set_id,
            f.minimum_version, f.minimum_version_key, f.stage_date,
            f.position as assignment
@@ -106,13 +108,14 @@ day_repositories as (
 ), strictest as materialized (
     select distinct on (m.day, m.repository_id, q.rule_set_source, q.rule_set_path, q.rule_set_id)
            m.day, m.repository_id, q.rule_set_source, q.rule_set_path, q.rule_set_id,
-           q.minimum_version, q.minimum_version_key, q.source as policy_source,
-           q.path as policy_path, q.ref as policy_ref, q.state_id as policy_state
+           q.minimum_version, q.minimum_version_key, m.source as policy_source,
+           m.path as policy_path, m.ref as policy_ref, q.state_id as policy_state
     from members as m
     join class_requirements as q
       on (q.day, q.state_id, q.class_id) = (m.day, m.state_id, m.class_id)
     order by m.day, m.repository_id, q.rule_set_source, q.rule_set_path, q.rule_set_id,
-             q.minimum_version_key desc, q.stage_date, q.source, q.path, q.ref, q.assignment
+             q.minimum_version_key desc, q.stage_date, m.source, m.path, m.ref,
+             q.state_id, q.assignment
 ), waivers as materialized (
     select distinct on (r.day, r.repository_id, w.rule_set_source, w.rule_set_path, w.rule_set_id)
            r.day, r.repository_id, w.rule_set_source, w.rule_set_path, w.rule_set_id, w.reason,
@@ -123,7 +126,7 @@ day_repositories as (
     join policy_state_waivers as w on w.state_id = a.state_id and w.repository = named.name
     where w.expires > r.day
     order by r.day, r.repository_id, w.rule_set_source, w.rule_set_path, w.rule_set_id,
-             w.expires desc, a.source, a.path, a.ref
+             w.expires desc, a.source, a.path, a.ref, a.state_id
 ), judged as (
     -- Per release and required Rule Set the version of it that the check attestation of the
     -- commit binds, chosen as `policy_outcome.sql` chooses it, and whether it is met.
@@ -173,7 +176,10 @@ select v.repository_id, v.commit_sha, v.day,
                'source', j.rule_set_source, 'path', j.rule_set_path, 'id', j.rule_set_id),
            'minimum_version', j.minimum_version,
            'policy', jsonb_build_object(
-               'source', j.policy_source, 'path', j.policy_path, 'ref', j.policy_ref,
+               'source', policy_source_shown(
+                   p.repository_id, j.policy_source,
+                   p.repository_id in (select repository_id from visible)),
+               'path', j.policy_path, 'ref', j.policy_ref,
                'version', p.version, 'registration', p.id::text, 'commit', p.commit_sha,
                'registered_at', to_char(p.registered_at at time zone 'utc',
                                         'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')),

@@ -144,13 +144,15 @@ async fn a_merged_repository_takes_its_policies_along() {
     world.sync(1, &[("before", Some(7))]).await;
     sqlx::raw_sql(
         "insert into policy_states
-             (source, path, ref, commit_sha, document, digest, sender, became_current)
+             (source, path, ref, commit_sha, document, digest, sender, became_current,
+              repository_id)
          values ('github.com/o/after', '.', 'refs/heads/main', repeat('a', 40), '{}', 'digest',
-                 'github.com/o/after', true);
+                 'github.com/o/after', true, identify_repository('github.com/o/after'));
          insert into policy_binding_events
-             (platform, host, owner, source, path, ref, event, actor_id, actor_name)
+             (platform, host, owner, source, path, ref, event, actor_id, actor_name,
+              repository_id)
          values ('github', 'github.com', 'o', 'github.com/o/after', '.', 'refs/heads/main', 'bound',
-                 5, 'Ada')",
+                 5, 'Ada', identify_repository('github.com/o/after'))",
     )
     .execute(&world.pool)
     .await

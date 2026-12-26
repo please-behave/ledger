@@ -102,7 +102,10 @@ select coalesce(jsonb_agg(jsonb_build_object(
     'set', jsonb_build_object('source', s.rule_set_source, 'path', s.rule_set_path, 'id', s.rule_set_id),
     'minimum', case when e.outcome is not null then jsonb_build_object(
         'version', e.minimum_version, 'date', e.stage_date::text,
-        'policy', jsonb_build_object('source', e.policy_source, 'path', e.policy_path,
+        'policy', jsonb_build_object('source', policy_source_shown(
+                                         m.repository_id, e.policy_source,
+                                         m.repository_id in (select repository_id from visible)),
+                                     'path', e.policy_path,
                                      'ref', e.policy_ref, 'version', m.version,
                                      'registration', m.id::text, 'commit', m.commit_sha,
                                      'registered_at', to_char(m.registered_at at time zone 'utc',
@@ -114,7 +117,10 @@ select coalesce(jsonb_agg(jsonb_build_object(
     'non_passing_members', coalesce(e.non_passing_members, '[]'::jsonb),
     'waiver', case when w.repository_id is not null then jsonb_build_object(
         'reason', w.reason, 'expires', w.expires::text,
-        'policy', jsonb_build_object('source', w.policy_source, 'path', w.policy_path,
+        'policy', jsonb_build_object('source', policy_source_shown(
+                                         x.repository_id, w.policy_source,
+                                         x.repository_id in (select repository_id from visible)),
+                                     'path', w.policy_path,
                                      'ref', w.policy_ref, 'version', x.version,
                                      'registration', x.id::text, 'commit', x.commit_sha,
                                      'registered_at', to_char(x.registered_at at time zone 'utc',

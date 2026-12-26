@@ -1,4 +1,4 @@
--- Requires the CTEs of `report_point_in_time.sql` and `policy_evaluation.sql`. One row for the
+-- Requires the CTEs of `report_point_in_time.sql` and `policy_evaluation.sql`, and `visible`. One row for the
 -- repository, none when it is not visible: the policies in force with the classes the repository
 -- belonged to, the required Rule Sets with their strictest minimum, waiver and recorded outcome,
 -- and the recorded status and monitoring mode, each as at the end of the day. Only intervals and
@@ -55,7 +55,7 @@ select jsonb_build_object(
         where event = 'set'),
     'policies', coalesce((
         select jsonb_agg(jsonb_build_object(
-                   'source', a.source, 'path', a.path, 'ref', a.ref, 'version', p.version,
+                   'source', shown.source, 'path', a.path, 'ref', a.ref, 'version', p.version,
                    'registration', p.id::text, 'commit', p.commit_sha,
                    'registered_at', to_char(p.registered_at at time zone 'utc',
                                             'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
@@ -63,9 +63,13 @@ select jsonb_build_object(
                        select jsonb_agg(distinct m.class_id order by m.class_id)
                        from members as m
                        where m.state_id = a.state_id), '[]'::jsonb))
-               order by a.source, a.path, a.ref)
+               order by shown.source, a.path, a.ref, a.state_id)
         from active as a
-        join policy_states as p on p.id = a.state_id), '[]'::jsonb),
+        join policy_states as p on p.id = a.state_id
+        cross join lateral (
+            select policy_source_shown(
+                p.repository_id, a.source, p.repository_id in (select repository_id from visible)) as source
+        ) as shown), '[]'::jsonb),
     'sets', coalesce((
         select jsonb_agg(jsonb_build_object(
                    'set', jsonb_build_object(
@@ -73,7 +77,10 @@ select jsonb_build_object(
                    'minimum_version', q.minimum_version,
                    'stage_date', q.stage_date::text,
                    'policy', jsonb_build_object(
-                       'source', q.policy_source, 'path', q.policy_path, 'ref', q.policy_ref,
+                       'source', policy_source_shown(
+                           p.repository_id, q.policy_source,
+                           p.repository_id in (select repository_id from visible)),
+                       'path', q.policy_path, 'ref', q.policy_ref,
                        'version', p.version, 'registration', p.id::text, 'commit', p.commit_sha,
                        'registered_at', to_char(p.registered_at at time zone 'utc',
                                                 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')),
