@@ -6,6 +6,8 @@
 
 The ledger of the Please Behave platform.
 
+To run it, use a version of the [Please Behave platform](https://github.com/please-behave/platform): it names versions of all components that were tested together and explains the installation.
+
 ## Running
 
 The ledger stores its data in PostgreSQL and is configured through environment variables. A variable that is set but empty counts as unset:
@@ -21,7 +23,7 @@ The ledger stores its data in PostgreSQL and is configured through environment v
 | `LEDGER_LOG` | Log filter directive in the `tracing` filter syntax, such as `info` or `ledger=debug`. Defaults to `info`. An invalid value fails the start. |
 | `LEDGER_OVERVIEW_OVERDUE_STEP_SECONDS` | Comma-separated step starts in whole seconds after the grace period, beginning at zero and strictly increasing. Defaults to `0,86400,259200,604800` (immediately, then at 1, 3 and 7 days overdue). |
 
-`ledger migrate` applies the embedded migrations and logs each applied migration's version and name. If it applies none, it logs that the schema is already up to date. One migration removes the storage of policy registrations by version; while a registration stored there has no policy state, `ledger migrate` applies nothing and says so, so upgrade from a release before 2.0.0 by running `ledger migrate` of release 2 (image `ghcr.io/please-behave/ledger:v2.0.0`) first. Starting `ledger` never migrates.
+`ledger migrate` applies the embedded migrations and logs each applied migration's version and name. If it applies none, it logs that the schema is already up to date. One migration removes the storage of policy registrations by version; while a registration stored there has no policy state, `ledger migrate` applies nothing and says so, so upgrade from a release before 2.0.0 by running `ledger migrate` of release 2 (image `ghcr.io/please-behave/ledger:v2.0.0`) first. A migration waits one second for a lock; when another session, such as a backup, holds it longer, `ledger migrate` tries again for about a minute before it fails. Starting `ledger` never migrates.
 
 The update to 4.0.0 needs an interruption: stop all instances of earlier releases, back up the database, run `ledger migrate` of the new release and start it. The migration keys everything the ledger keeps by repository instead of by name, in one transaction, so a failure leaves the database as it was. An instance of an earlier release cannot work with the new schema, and going back to one needs the backup. After the start, the backfills below count the stored records again; until they complete, reports over past days can be incomplete.
 
