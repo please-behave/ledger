@@ -18,7 +18,7 @@ jobs:
       packages: write
     env:
       # Public registries limit anonymous pulls from shared runners, so the tests pull this copy.
-      SOURCE: public.ecr.aws/docker/library/postgres:17-alpine
+      SOURCE: mirror.gcr.io/library/postgres:17-alpine
       TARGET: ghcr.io/please-behave/ledger-test-postgres:17-alpine
     steps:
       - name: Sign in to the container registry
