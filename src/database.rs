@@ -25,7 +25,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use serde_json::value::RawValue;
-use sqlx::migrate::{Migrate, Migration, Migrator};
+use sqlx::migrate::{Migrate, MigrateError, Migration, Migrator};
 use sqlx::postgres::PgPoolOptions;
 use sqlx::types::Json;
 use sqlx::{
@@ -33,13 +33,15 @@ use sqlx::{
     Transaction,
 };
 use std::collections::{HashMap, HashSet};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 pub(crate) static MIGRATOR: Migrator = sqlx::migrate!();
 
 const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(2);
 const CHECK_TIME_ZONE_AGAIN: Duration = Duration::from_secs(5);
+const WAIT_FOR_LOCKS: Duration = Duration::from_secs(60);
+const PAUSE_BETWEEN_LOCK_ATTEMPTS: Duration = Duration::from_secs(1);
 
 // An older attestation never replaces a newer one, whatever the order in which they commit.
 macro_rules! keep_newest_attestation {
@@ -218,10 +220,8 @@ pub async fn migrate_with_report(pool: &PgPool) -> Result<Vec<&'static Migration
         migration_checks::require_converted_policy_registrations(&mut connection).await?;
     }
 
-    MIGRATOR
-        .run(&mut *connection)
-        .await
-        .context("cannot apply the migrations")?;
+    drop_unfinished_indexes(&mut connection, &before).await?;
+    apply_despite_short_locks(&mut connection).await?;
 
     let after = applied_versions()
         .fetch_all(&mut *connection)
@@ -235,6 +235,57 @@ pub async fn migrate_with_report(pool: &PgPool) -> Result<Vec<&'static Migration
                 && !before.contains(&migration.version)
         })
         .collect())
+}
+
+/// An index is built outside a transaction, so an interrupted run leaves it behind unrecorded and
+/// the next run would fail on its name.
+async fn drop_unfinished_indexes(connection: &mut PgConnection, applied: &[i64]) -> Result<()> {
+    let built_outside_transaction = MIGRATOR
+        .iter()
+        .filter(|migration| migration.no_tx && !applied.contains(&migration.version))
+        .filter_map(|migration| {
+            migration_checks::concurrently_created_index(migration.sql.as_str())
+        });
+    for index in built_outside_transaction {
+        let exists: bool = sqlx::query_scalar("select to_regclass($1) is not null")
+            .bind(index)
+            .fetch_one(&mut *connection)
+            .await
+            .context("cannot look for unfinished indexes")?;
+        if exists {
+            tracing::warn!(index, "removing the index of an interrupted migration");
+            sqlx::raw_sql(AssertSqlSafe(format!("drop index concurrently {index}")))
+                .execute(&mut *connection)
+                .await
+                .context("cannot remove an unfinished index")?;
+        }
+    }
+    Ok(())
+}
+
+/// A migration gives up a lock that it does not get at once, so that nobody queues behind it.
+/// Another session, such as a backup, can hold that lock for a while.
+async fn apply_despite_short_locks(connection: &mut PgConnection) -> Result<()> {
+    let began = Instant::now();
+    loop {
+        match MIGRATOR.run(&mut *connection).await {
+            Err(MigrateError::ExecuteMigration(error, version))
+                if lock_is_held(&error) && began.elapsed() < WAIT_FOR_LOCKS =>
+            {
+                tracing::warn!(version, "another session holds a lock, trying again");
+                tokio::time::sleep(PAUSE_BETWEEN_LOCK_ATTEMPTS).await;
+            }
+            result => return result.context("cannot apply the migrations"),
+        }
+    }
+}
+
+fn lock_is_held(error: &sqlx::Error) -> bool {
+    const LOCK_NOT_AVAILABLE: &str = "55P03";
+    error
+        .as_database_error()
+        .and_then(sqlx::error::DatabaseError::code)
+        .is_some_and(|code| code == LOCK_NOT_AVAILABLE)
 }
 
 pub async fn schema_ready(pool: &PgPool) -> bool {

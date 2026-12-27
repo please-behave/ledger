@@ -5,11 +5,15 @@ description: >-
   The `migrate` subcommand must create the complete schema on an empty
   database and succeed without further change when run again. On success it
   must log the version and name of each migration it applied or report that
-  the schema is already up to date when it applied none.
+  the schema is already up to date when it applied none. A migration that does
+  not get a lock because another session holds it must be tried again for about
+  a minute before `migrate` fails. A run after an interrupted one must
+  complete the schema, also when the interruption left an unfinished index.
 rationale: >-
   A deployment can run the migration on every release without knowing whether
   an earlier run already applied it. The output tells operators whether a
-  release changed the schema.
+  release changed the schema. Updates run without a person who could start the
+  migration again, and a backup or a read can hold a lock for a moment.
 decisions:
   - DEC-0001
   - DEC-0003

@@ -15,6 +15,8 @@ const MIGRATIONS: Migrator = sqlx::migrate!();
 const BEFORE_POLICY_STATES: i64 = 20_261_227_000_001;
 const POLICY_STATES: i64 = 20_261_228_000_005;
 const COMPATIBLE: i64 = POLICY_STATES;
+const INDEX: i64 = 20_261_231_000_001;
+const REPEATABLE: i64 = 20_261_227_000_001;
 const CONTRACTING: i64 = 20_261_229_000_000;
 const UNREACHABLE_DATABASE: &str = "postgres://ledger:ledger@127.0.0.1:1/ledger";
 const REGISTRATION: &str = "
@@ -215,6 +217,75 @@ async fn unconverted_registrations_refuse_every_migration_until_converted() {
     let updated = ledger(&server.url, &["migrate"]);
     assert!(updated.status.success(), "{updated:?}");
     assert!(database::schema_ready(&pool).await);
+}
+
+// @verifies REQ-0002: a lock that another session holds for a moment does not fail the migration
+#[tokio::test(flavor = "multi_thread")]
+async fn a_short_lock_delays_the_migration() {
+    let server = postgres().await;
+    let pool = database::connect(&server.url).await.expect("connect");
+    database::migrate(&pool).await.expect("migrate");
+    forget(&pool, REPEATABLE).await;
+    let mut other_session = pool.begin().await.expect("begin");
+    sqlx::query("lock table attestations in access exclusive mode")
+        .execute(&mut *other_session)
+        .await
+        .expect("lock the table");
+
+    let url = server.url.clone();
+    let migration = tokio::task::spawn_blocking(move || ledger(&url, &["migrate"]));
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(!migration.is_finished(), "the lock must still be held");
+    other_session.commit().await.expect("release the lock");
+
+    let migrated = migration.await.expect("run the migration");
+    assert!(migrated.status.success(), "{migrated:?}");
+    let log = String::from_utf8_lossy(&migrated.stderr);
+    assert!(
+        log.contains("another session holds a lock, trying again"),
+        "{log}"
+    );
+    assert!(database::schema_ready(&pool).await);
+}
+
+// @verifies REQ-0002: an interrupted index migration, whose index is there but not recorded
+#[tokio::test(flavor = "multi_thread")]
+async fn an_interrupted_index_migration_is_repeated() {
+    let server = postgres().await;
+    let pool = database::connect(&server.url).await.expect("connect");
+    database::migrate(&pool).await.expect("migrate");
+    forget(&pool, INDEX).await;
+    execute(
+        &pool,
+        "update pg_index set indisvalid = false
+         where indexrelid = 'attestations_delivery_idx'::regclass",
+    )
+    .await;
+
+    let migrated = ledger(&server.url, &["migrate"]);
+
+    assert!(migrated.status.success(), "{migrated:?}");
+    let valid: bool = sqlx::query_scalar(
+        "select indisvalid from pg_index
+         where indexrelid = 'attestations_delivery_idx'::regclass",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("read the index");
+    assert!(valid);
+    assert!(database::schema_ready(&pool).await);
+}
+
+// An index migration in another form would not be repeated after an interruption.
+#[test]
+fn every_migration_outside_a_transaction_creates_one_index() {
+    for migration in MIGRATIONS.iter().filter(|migration| migration.no_tx) {
+        assert!(
+            migration_checks::concurrently_created_index(migration.sql.as_str()).is_some(),
+            "{}: start with `create index concurrently <name>`",
+            migration.version
+        );
+    }
 }
 
 // @verifies REQ-0173: a migration that removes, renames or requires is listed or excused.

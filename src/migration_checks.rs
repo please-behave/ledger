@@ -49,6 +49,19 @@ pub fn oldest_running_release(version: i64) -> Option<&'static str> {
         .map(|(_, release)| release.trim())
 }
 
+#[must_use]
+pub fn concurrently_created_index(migration: &str) -> Option<&str> {
+    let statement = migration
+        .lines()
+        .find(|line| !line.is_empty() && !line.starts_with("--"))?;
+    let (action, rest) = statement.split_once(" index concurrently ")?;
+    action
+        .starts_with("create")
+        .then_some(rest)?
+        .split(' ')
+        .next()
+}
+
 /// Reads only: unlike a migration run it does not even create the migrations table.
 pub async fn preview(pool: &PgPool) -> Result<Preview> {
     let recorded: Vec<(i64, bool)> =

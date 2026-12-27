@@ -10,9 +10,13 @@ decision: >-
   are applied by a separate subcommand, never by starting an instance, and an
   instance reports itself ready only when the schema it needs is present. Each
   contracting migration is listed beside the migrations with the oldest release
-  whose instances may still run while it is applied.
+  whose instances may still run while it is applied. A step that converts data
+  once, such as a backfill, is removed only in a major release, only after a
+  platform version contained it, and together with a check that makes `migrate`
+  refuse a database that did not go through it.
 rationale: >-
   Each release then works with the schema of the release before it, a new
   instance can start while a migration runs, and an old instance keeps
   working. Readiness keeps traffic away from an instance whose schema is
-  missing.
+  missing. Operators may skip platform versions within a major, so a build that
+  silently lacked a conversion would leave their data incomplete.
