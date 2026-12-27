@@ -1,0 +1,39 @@
+name: Test database image
+on:
+  schedule:
+    - cron: '43 4 * * 1' # UTC
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+jobs:
+  copy:
+    name: Copy the PostgreSQL image
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      packages: write
+    env:
+      # Public registries limit anonymous pulls from shared runners, so the tests pull this copy.
+      SOURCE: public.ecr.aws/docker/library/postgres:17-alpine
+      TARGET: ghcr.io/please-behave/ledger-test-postgres:17-alpine
+    steps:
+      - name: Sign in to the container registry
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Copy the image for all platforms
+        run: |
+          for pause in 60 300 600 0; do
+            if docker buildx imagetools create \
+              --annotation "index:org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+              --tag "$TARGET" "$SOURCE"; then
+              exit 0
+            fi
+            sleep "$pause"
+          done
+          echo "::error::The image could not be copied; the tests keep using the previous copy."
+          exit 1
