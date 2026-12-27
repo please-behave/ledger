@@ -773,9 +773,9 @@ async fn an_unknown_time_zone_stops_the_start() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let failure: Value = stderr
             .lines()
-            .last()
-            .and_then(|line| serde_json::from_str(line).ok())
-            .expect("a JSON log line");
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .find(|line| line["message"] == "the ledger failed")
+            .expect("the logged failure");
         assert_eq!(
             failure["error"],
             format!(
