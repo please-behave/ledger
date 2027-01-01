@@ -5,7 +5,8 @@ mod support {
     pub mod postgres;
 }
 
-use ledger::{database, http};
+use chrono::Utc;
+use ledger::{database, http, repository_days};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::migrate::{Migration, Migrator};
@@ -353,8 +354,7 @@ impl Drop for Started {
     }
 }
 
-/// Waits longer than the 30 seconds after which the ledger retries a backfill that could not start,
-/// as the one of the days cannot before the first daily close.
+/// Waits longer than the 30 seconds after which the ledger retries a backfill that could not start.
 async fn wait_until(what: &str, mut condition: impl AsyncFnMut() -> bool) {
     for _ in 0..900 {
         if condition().await {
@@ -372,6 +372,10 @@ async fn starting_the_ledger_backfills_in_the_background() {
     let postgres = postgres().await;
     let pool = database::connect(&postgres.url).await.expect("connect");
     database::migrate(&pool).await.expect("migrate");
+    // The backfill of the days waits for the first daily close, which the ledger runs at the same time.
+    repository_days::close_at(&pool, Utc::now())
+        .await
+        .expect("close the days");
     let address = TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind")
@@ -402,13 +406,20 @@ async fn starting_the_ledger_backfills_in_the_background() {
     wait_until(
         "the ledger records every backfill as complete",
         async || {
-            sqlx::query_scalar::<_, i64>(
-                "select count(*) from backfills where completed_at is not null",
+            sqlx::query_scalar::<_, String>(
+                "select name from backfills where completed_at is not null order by name collate \"C\"",
             )
-            .fetch_one(&pool)
+            .fetch_all(&pool)
             .await
-            .expect("count the completed backfills")
-                == 5
+            .expect("read the completed backfills")
+                == [
+                    "commit-summaries",
+                    "enabled-rule-set-completeness",
+                    "policy-repositories",
+                    "policy-summary-dates",
+                    "repository-days",
+                    "rule-result-aggregates",
+                ]
         },
     )
     .await;
