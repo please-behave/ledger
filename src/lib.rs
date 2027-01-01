@@ -24,6 +24,7 @@ mod push;
 mod registration;
 mod release_fact;
 mod reports;
+pub mod repository_conditions;
 pub mod repository_days;
 pub mod repository_identity;
 mod repository_monitoring;

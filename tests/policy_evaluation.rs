@@ -1973,6 +1973,12 @@ async fn the_overview_dates_since_when_the_policy_is_unmet() {
         Some(midnight(-5)),
         "first, not the waived third"
     );
+    assert_eq!(
+        app["conditions"]["full"],
+        json!({
+            "state": "to_fix", "reason": "requirement", "since": app["policy"]["unmet_since"]
+        })
+    );
     assert!(app["policy_next"].get("unmet_since").is_none(), "{app}");
     let detail = world.detail("acme/app", "1").await;
     let first = detail

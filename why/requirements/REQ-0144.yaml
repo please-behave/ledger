@@ -18,8 +18,8 @@ description: >-
 rationale: >-
   The cockpit follows the trend of the states it shows each repository in,
   which it cannot derive without every repository's state on every day. The
-  order is the one in which the cockpit derives the current state from the
-  repository overview, so that the last day of a history agrees with the
+  order is the one in which the repository overview states the current
+  conditions (REQ-0193), so that the last day of a history agrees with the
   overview, and deriving on read lets the mapping change
   without rewriting kept rows. Only `ignored` makes a repository Exempt:
   `lenient` keeps it on the dashboard, and a head that is overdue only for

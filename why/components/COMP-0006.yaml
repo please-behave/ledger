@@ -6,7 +6,7 @@ scope:
   - >-
     Validates and stores complete platform syncs atomically.
   - >-
-    Reads one overview entry per visible inventory repository, with its derived status and policy summary.
+    Reads one overview entry per visible inventory repository, with its derived status, policy summary and conditions.
   - >-
     Narrows the overview to a policy assignment and outcome, and selects the repositories of a policy class or custom property value for the overview and the reports.
   - >-
@@ -29,6 +29,7 @@ files:
   - src/platform_facts.rs
   - src/repository_overview.rs
   - src/repository_overview.sql
+  - src/repository_conditions.rs
   - src/overview_details.rs
   - src/repository_selection.rs
   - src/repository_monitoring.rs
@@ -70,3 +71,4 @@ requirements:
   - REQ-0188
   - REQ-0189
   - REQ-0192
+  - REQ-0193

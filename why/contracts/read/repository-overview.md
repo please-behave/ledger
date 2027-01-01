@@ -75,6 +75,32 @@ repository of the owner, which makes a public repository visible, does not
 count. The field is optional in the schema, so adding it keeps the
 compatibility version.
 
+## Conditions
+
+`conditions` is the state that the repository has today under each monitoring
+mode (why:DEC-0083): an object with the keys `full`, `lenient` and `ignored`.
+The current state is the one under the entry's `monitoring`; the others state
+what another mode would give (why:DEC-0064). Each has `state` (`in_order`,
+`to_fix`, `not_checked` or `exempt`, the names of the
+[compliance report](compliance-report.md)), `reason` (`null` for `in_order`)
+and `since`, a time or `null`. The first matching row applies.
+
+| Condition | `state` | `reason` | `since` |
+| --- | --- | --- | --- |
+| The mode is `ignored` | `exempt` | `ignored` | `null` |
+| `policy.reasons` has a Rule Set that is `missing`, `outdated` or `failing` | `to_fix` | `requirement` | `policy.unmet_since` |
+| `latest_check.overall` is `FAIL` | `to_fix` | `ci_failed` | `since` of the entry |
+| `latest_check.overall` is `ERROR` | `to_fix` | `ci_error` | `since` of the entry |
+| `state` is `never_integrated` | `not_checked` | `never` | `since` of the entry |
+| `state` is `unknown` without a `head` | `not_checked` | `no_commit` | `since` of the entry |
+| `state` is `unknown` with a `head` | `not_checked` | `not_synced` | `since` of the entry |
+| `state` is `overdue` and the mode is `full` | `not_checked` | `unchecked` | `since` of the entry |
+| Any other | `in_order` | `null` | `null` |
+
+An archived, deleted or unverified entry omits the field, because it takes part
+in no state. The field is derived on read and never stored. It is optional in
+the schema, so adding it keeps the compatibility version.
+
 ## Ownership file
 
 `ownership_file` is the repository-relative path of the CODEOWNERS file on

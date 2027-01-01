@@ -3268,6 +3268,44 @@ async fn repository_monitoring_round_trips_through_the_overview() {
     }
 }
 
+// @verifies REQ-0193: each present entry states its conditions from its own fields, and an
+// archived one has none.
+#[tokio::test]
+async fn the_overview_states_the_conditions_of_present_repositories() {
+    let postgres = migrated_postgres().await;
+    let pool = migrated_pool(&postgres).await;
+    let address = start_service(pool.clone()).await;
+    let now = database_now(&pool).await;
+    let mut check = envelope("github.com/owner/failing", &["check"], COMMIT, &["FAIL"]);
+    check["attestation"]["overall"] = json!("FAIL");
+    ingest(address, check).await;
+    ingest(
+        address,
+        envelope("github.com/owner/unobserved", &["check"], COMMIT, &[]),
+    )
+    .await;
+    sync_at(
+        address,
+        "owner/*",
+        now,
+        &[("failing", false), ("unobserved", false), ("old", true)],
+        &[],
+    )
+    .await;
+
+    let response = overview_at(address, "/v1/repositories/overview?include_archived=true").await;
+    let failing = overview_entry(&response, "github.com/owner/failing");
+    assert!(failing["since"].is_string(), "{failing}");
+    let expected = json!({"state": "to_fix", "reason": "ci_failed", "since": failing["since"]});
+    assert_eq!(failing["conditions"]["full"], expected);
+    assert_eq!(failing["conditions"]["lenient"], expected);
+    assert_eq!(failing["conditions"]["ignored"]["reason"], "ignored");
+    let unobserved = overview_entry(&response, "github.com/owner/unobserved");
+    assert_eq!(unobserved["conditions"]["full"]["reason"], "no_commit");
+    let archived = overview_entry(&response, "github.com/owner/old");
+    assert!(archived.get("conditions").is_none(), "{archived}");
+}
+
 const MONITORING_HISTORY: &str = "/v1/repositories/monitoring-history";
 
 async fn monitoring_history(address: SocketAddr, query: &str) -> Vec<Value> {

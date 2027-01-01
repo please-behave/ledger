@@ -1,0 +1,19 @@
+id: REQ-0193
+name: State Today's Condition of Each Repository in the Overview
+area: platform
+description: >-
+  Each entry of the repository overview of a repository that is neither
+  archived, deleted nor unverified must carry the state that the repository
+  has today under each monitoring mode, `full`, `lenient` and `ignored`, with
+  the reason for a state other than `in_order` and the time since which it
+  holds, where known. The states, their names and their order must be those of
+  the compliance report (REQ-0144). The conditions must be derived on read and
+  never stored.
+rationale: >-
+  The pages of the cockpit and its MCP endpoint must say the same about a
+  repository, so the ledger determines the state and its reasons
+  (why:DEC-0083). The states under the other modes let a consumer say what
+  ending an exemption or changing the mode would do (why:DEC-0064).
+decisions:
+  - why:DEC-0064
+  - why:DEC-0083

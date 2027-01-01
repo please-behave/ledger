@@ -73,7 +73,8 @@
         "viewer_administers": { "type": "boolean" },
         "ownership_file": { "enum": [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS", null] },
         "viewer_permission": { "enum": ["pull", "triage", "push", "maintain", "admin", null] },
-        "viewer_administers_owner": { "type": "boolean" }
+        "viewer_administers_owner": { "type": "boolean" },
+        "conditions": { "$ref": "#/$defs/conditions" }
       },
       "if": { "properties": { "monitoring": { "const": "full" } } },
       "then": {
@@ -92,6 +93,34 @@
           "monitoring_set_at": { "type": "string" }
         }
       }
+    },
+    "conditions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["full", "lenient", "ignored"],
+      "properties": {
+        "full": { "$ref": "#/$defs/condition" },
+        "lenient": { "$ref": "#/$defs/condition" },
+        "ignored": { "$ref": "#/$defs/condition" }
+      }
+    },
+    "condition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "reason", "since"],
+      "properties": {
+        "state": { "enum": ["in_order", "to_fix", "not_checked", "exempt"] },
+        "reason": {
+          "enum": [
+            "ignored", "requirement", "ci_failed", "ci_error",
+            "never", "no_commit", "not_synced", "unchecked", null
+          ]
+        },
+        "since": { "$ref": "#/$defs/optional_timestamp" }
+      },
+      "if": { "properties": { "state": { "const": "in_order" } } },
+      "then": { "properties": { "reason": { "type": "null" }, "since": { "type": "null" } } },
+      "else": { "properties": { "reason": { "type": "string" } } }
     },
     "check": {
       "type": "object",

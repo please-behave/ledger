@@ -2,6 +2,7 @@ use crate::config::OverviewConfig;
 use crate::database;
 use crate::overview_details::{self, FailingSets, Named};
 use crate::policy_changes::{self, PolicyChange as LaterChange};
+use crate::repository_conditions::{self, Conditions, Facts};
 use crate::repository_identity::RepositoryIdentity;
 use crate::repository_selection::{SelectionFilters, repository_selection_sql};
 use crate::viewer_access::{Visibility, unverified_repositories_sql, visible_repositories_sql};
@@ -59,6 +60,8 @@ struct RepositoryEntry {
     latest_release: Option<Release>,
     latest_deployment: Option<Deployment>,
     ownership_file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    conditions: Option<Conditions>,
     #[serde(flatten)]
     monitoring: CurrentSetting,
     #[serde(flatten)]
@@ -153,6 +156,14 @@ struct PolicySummary {
     outcome: String,
     reasons: Vec<PolicyReason>,
     unmet_since: Option<DateTime<Utc>>,
+}
+
+impl PolicySummary {
+    fn unmet(&self) -> bool {
+        self.reasons
+            .iter()
+            .any(|reason| matches!(reason.outcome.as_str(), "missing" | "outdated" | "failing"))
+    }
 }
 
 #[derive(Serialize)]
@@ -297,6 +308,26 @@ impl RepositoryFacts {
                     .status_outcome
                     .map(|outcome| (outcome, self.status_step))
         });
+        let policy =
+            self.policy_outcome
+                .zip(self.policy_reasons)
+                .map(|(outcome, Json(reasons))| PolicySummary {
+                    outcome,
+                    reasons,
+                    unmet_since: self.policy_unmet_since,
+                });
+        // An archived, deleted or unverified repository takes part in no state.
+        let present = !self.archived && self.deleted_at.is_none() && self.platform.is_some();
+        let conditions = present.then(|| {
+            repository_conditions::conditions(Facts {
+                state: state.name(),
+                has_head: head.is_some(),
+                overall: latest_check.as_ref().map(|check| check.overall.as_str()),
+                unmet: policy.as_ref().is_some_and(PolicySummary::unmet),
+                unmet_since: self.policy_unmet_since,
+                since,
+            })
+        });
         RepositoryEntry {
             identity: self.repository_id,
             repository: self.repository,
@@ -311,14 +342,7 @@ impl RepositoryFacts {
             heartbeat_completed_at: self.completed_at,
             latest_check,
             head,
-            policy: self
-                .policy_outcome
-                .zip(self.policy_reasons)
-                .map(|(outcome, Json(reasons))| PolicySummary {
-                    outcome,
-                    reasons,
-                    unmet_since: self.policy_unmet_since,
-                }),
+            policy,
             policy_next: self
                 .policy_next_date
                 .zip(self.policy_next_outcome)
@@ -356,6 +380,7 @@ impl RepositoryFacts {
                     received_at,
                 }),
             ownership_file: self.ownership_file,
+            conditions,
             monitoring: self.monitoring,
             administration: self.administration,
             permission: self.permission,

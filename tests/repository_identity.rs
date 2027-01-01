@@ -468,6 +468,8 @@ async fn a_deleted_repository_is_visible_to_administrators_of_its_owner() {
     let deleted = world.overview(ADMINISTRATOR, "include_deleted=true").await;
     assert_eq!(repositories(&deleted), ["github.com/acme/gone"]);
     assert!(deleted[0].get("repository_id").is_none());
+    // @verifies REQ-0193: a deleted repository has no conditions.
+    assert!(deleted[0].get("conditions").is_none(), "{deleted:?}");
     assert!(states(&world.details(ADMINISTRATOR, "gone").await, 'a'));
 }
 
@@ -499,6 +501,8 @@ async fn an_unverified_repository_is_visible_only_to_administrators_who_ask_for_
         .await;
     assert_eq!(repositories(&asked), ["github.com/acme/ghost"]);
     assert_eq!(asked[0]["unverified"], true);
+    // @verifies REQ-0193: an unverified repository has no conditions.
+    assert!(asked[0].get("conditions").is_none(), "{asked:?}");
     assert_eq!(asked[0]["managed"], false);
     assert_eq!(asked[0]["platform"], Value::Null);
     assert_eq!(asked[0]["state"], "unknown");
